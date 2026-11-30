@@ -1349,13 +1349,33 @@ export const deleteCommission = async (id) => {
   return response.data;
 };
 
-// 50. Create Offer / Coupon (POST /api/super-admin/offers-coupons/create)
-export const createOfferCoupon = async (data = {}) => {
-  const { type = 'OFFER', title, discount, status = 'Active', ...extra } = data;
+const dataUrlToImageFile = (dataUrl, filename = 'offer-image.jpg') => {
+  if (!dataUrl || typeof dataUrl !== 'string' || !dataUrl.startsWith('data:')) return null;
+  try {
+    const parts = dataUrl.split(',');
+    const mime = parts[0].match(/:(.*?);/)?.[1] || 'image/jpeg';
+    const ext = mime.includes('png') ? 'png' : mime.includes('webp') ? 'webp' : mime.includes('gif') ? 'gif' : 'jpg';
+    const baseName = filename.replace(/\.[^.]+$/, '');
+    const finalName = `${baseName}.${ext}`;
+    const bstr = atob(parts[1]);
+    let n = bstr.length;
+    const u8arr = new Uint8Array(n);
+    while (n--) {
+      u8arr[n] = bstr.charCodeAt(n);
+    }
+    return new File([u8arr], finalName, { type: mime });
+  } catch (e) {
+    console.warn('Failed to convert data URL to File:', e);
+    return null;
+  }
+};
+
+const buildOfferCouponPayload = (data = {}, { includeDefaultDates = false, defaultStatus } = {}) => {
+  const { type = 'OFFER', title, discount, status = defaultStatus, imageFile, ...extra } = data;
 
   let finalStatus = status;
   if (finalStatus === undefined || finalStatus === null) {
-    finalStatus = 'Active';
+    finalStatus = defaultStatus;
   } else if (typeof finalStatus === 'boolean') {
     finalStatus = finalStatus ? 'Active' : 'Inactive';
   }
@@ -1375,13 +1395,125 @@ export const createOfferCoupon = async (data = {}) => {
     value: extra.value || (discountNum > 0 ? `${discountNum}% off` : 'Special Offer'),
     location: extra.location || 'Home',
     description: extra.description || (itemTitle ? `${itemTitle} special offer` : 'Special promotional offer'),
-    startDate: extra.startDate || todayStr,
-    endDate: extra.endDate || defaultEndStr,
-    status: finalStatus,
+    ...(includeDefaultDates ? { startDate: extra.startDate || todayStr, endDate: extra.endDate || defaultEndStr } : {}),
+    ...(finalStatus ? { status: finalStatus } : {}),
     ...extra,
   };
-  const response = await api.post('/super-admin/offers-coupons/create', payload);
-  return response.data;
+
+  return { payload, imageFile };
+};
+
+const buildOfferCouponFormData = (payload, fileObj, fileFieldName = 'image') => {
+  const fd = new FormData();
+  Object.entries(payload).forEach(([key, val]) => {
+    if (val === undefined || val === null) return;
+    if (fileObj && key === fileFieldName) return;
+    if (fileObj && typeof val === 'string' && val.startsWith('data:')) return;
+    fd.append(key, typeof val === 'object' ? JSON.stringify(val) : String(val));
+  });
+  if (fileObj) {
+    fd.append(fileFieldName, fileObj);
+  }
+  return fd;
+};
+
+const isImageOrMultipartError = (err) => {
+  const status = err?.response?.status;
+  const msg = String(err?.response?.data?.message || err?.response?.data?.error || '').toLowerCase();
+  if (status === 415) return true;
+  if (msg.includes('image') || msg.includes('file') || msg.includes('multipart') || msg.includes('unexpected field')) {
+    return true;
+  }
+  return status === 400 && !msg;
+};
+
+const submitOfferCouponWithMedia = async (method, endpoint, data = {}, options = {}) => {
+  if (typeof FormData !== 'undefined' && data instanceof FormData) {
+    const response = await api[method](endpoint, data);
+    return response.data;
+  }
+
+  const { payload, imageFile } = buildOfferCouponPayload(data, options);
+  const rawImage = payload.offerImage || payload.image || payload.banner || '';
+  const fileCandidate =
+    (typeof File !== 'undefined' && imageFile instanceof File) || (typeof Blob !== 'undefined' && imageFile instanceof Blob)
+      ? imageFile
+      : dataUrlToImageFile(rawImage, 'offer-image.jpg');
+
+  let resolvedImageUrl = '';
+  if (typeof rawImage === 'string' && (rawImage.startsWith('http://') || rawImage.startsWith('https://'))) {
+    resolvedImageUrl = rawImage.trim();
+  } else if (fileCandidate) {
+    try {
+      const s3Res = await uploadToS3(fileCandidate, 'offers');
+      if (s3Res?.url) {
+        resolvedImageUrl = s3Res.url;
+      }
+    } catch (s3Err) {
+      console.warn('Direct S3 upload notice for offer:', s3Err?.message || s3Err);
+    }
+  }
+
+  const jsonPayload = { ...payload };
+  if (resolvedImageUrl) {
+    jsonPayload.image = resolvedImageUrl;
+    jsonPayload.offerImage = resolvedImageUrl;
+    jsonPayload.banner = resolvedImageUrl;
+  } else if (rawImage) {
+    jsonPayload.image = rawImage;
+    jsonPayload.offerImage = rawImage;
+  }
+
+  const attachResolvedImage = (resData) => {
+    if (resolvedImageUrl && resData && typeof resData === 'object') {
+      if (resData.data && typeof resData.data === 'object' && !resData.data.image && !resData.data.offerImage) {
+        resData.data.image = resolvedImageUrl;
+      }
+    }
+    return resData;
+  };
+
+  let lastError = null;
+
+  // 1. Try JSON payload when we have a clean URL or no binary file
+  if (resolvedImageUrl || !fileCandidate) {
+    try {
+      const response = await api[method](endpoint, jsonPayload);
+      return attachResolvedImage(response.data);
+    } catch (err) {
+      lastError = err;
+      if (!fileCandidate || !isImageOrMultipartError(err)) {
+        throw err;
+      }
+    }
+  }
+
+  // 2. Fallback to multipart/form-data if backend requires req.file (multer)
+  if (fileCandidate) {
+    const fieldNames = ['image', 'offerImage', 'banner'];
+    for (const fieldName of fieldNames) {
+      try {
+        const fd = buildOfferCouponFormData(jsonPayload, fileCandidate, fieldName);
+        const response = await api[method](endpoint, fd);
+        return attachResolvedImage(response.data);
+      } catch (err) {
+        lastError = err;
+        if (!isImageOrMultipartError(err)) {
+          throw err;
+        }
+      }
+    }
+  }
+
+  throw lastError;
+};
+
+// 50. Create Offer / Coupon (POST /api/super-admin/offers-coupons/create)
+export const createOfferCoupon = async (data = {}) => {
+  return submitOfferCouponWithMedia('post', '/super-admin/offers-coupons/create', data, {
+    includeDefaultDates: true,
+    defaultStatus: 'Active',
+  });
 };
 
 export const VENDOR_SYNC_TITLE = 'SYSTEM_VENDOR_SYNC';
@@ -1482,31 +1614,9 @@ export const getCouponById = (id) => getOfferCouponById(id, 'COUPON');
 
 // 53. Update Offer / Coupon (PUT /api/super-admin/offers-coupons/update/:id)
 export const updateOfferCoupon = async (id, data = {}) => {
-  const { type = 'OFFER', title, discount, status, ...extra } = data;
-
-  let finalStatus = status;
-  if (finalStatus !== undefined && typeof finalStatus === 'boolean') {
-    finalStatus = finalStatus ? 'Active' : 'Inactive';
-  }
-
-  const itemTitle = (title || extra.offerName || extra.name || extra.code || '').trim();
-  const discountNum = typeof discount === 'string' ? parseFloat(discount.replace(/[^0-9.]/g, '')) || 0 : Number(discount || 0);
-
-  const payload = {
-    type: type ? type.toUpperCase() : 'OFFER',
-    title: itemTitle,
-    offerName: (extra.offerName || itemTitle).trim(),
-    name: (extra.name || itemTitle).trim(),
-    code: (extra.code || itemTitle).trim(),
-    discount: discountNum,
-    value: extra.value || (discountNum > 0 ? `${discountNum}% off` : 'Special Offer'),
-    location: extra.location || 'Home',
-    description: extra.description || (itemTitle ? `${itemTitle} special offer` : 'Special promotional offer'),
-    ...(finalStatus ? { status: finalStatus } : {}),
-    ...extra,
-  };
-  const response = await api.put(`/super-admin/offers-coupons/update/${id}`, payload);
-  return response.data;
+  return submitOfferCouponWithMedia('put', `/super-admin/offers-coupons/update/${id}`, data, {
+    includeDefaultDates: false,
+  });
 };
 
 export const updateOffer = (id, data) => updateOfferCoupon(id, { ...data, type: 'OFFER' });
