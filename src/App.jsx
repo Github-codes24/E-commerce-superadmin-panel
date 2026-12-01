@@ -1,15 +1,34 @@
 import { useState, useEffect, useCallback } from 'react'
+import { Routes, Route, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { CheckCircle2, AlertCircle, X } from 'lucide-react'
 import './App.css'
 import Login from './pages/Login'
 import AdminLayout from './pages/AdminLayout'
 import { isSessionValid, touchSession, clearSession } from './utils/sessionManager'
+import { AUTH_ROUTES, AUTH_PATH_TO_PAGE, ADMIN_ROUTES } from './routes/routeConfig'
+
+function ProtectedRoute({ isLoggedIn }) {
+  const location = useLocation()
+  if (!isLoggedIn) {
+    return <Navigate to={AUTH_ROUTES.login} state={{ from: location }} replace />
+  }
+  return <Outlet />
+}
+
+function PublicRoute({ isLoggedIn }) {
+  if (isLoggedIn) {
+    return <Navigate to={ADMIN_ROUTES.dashboard} replace />
+  }
+  return <Outlet />
+}
 
 function App() {
   const [isLoggedIn, setIsLoggedIn] = useState(() => {
     return isSessionValid()
   })
   const [toastMessage, setToastMessage] = useState(null)
+  const location = useLocation()
+  const navigate = useNavigate()
 
   const showToast = useCallback((text, type = 'success') => {
     setToastMessage({ text, type })
@@ -21,10 +40,11 @@ function App() {
   const handleLogout = useCallback((reason = null) => {
     clearSession()
     setIsLoggedIn(false)
+    navigate(AUTH_ROUTES.login, { replace: true })
     if (reason && typeof reason === 'string') {
       showToast(reason, 'error')
     }
-  }, [showToast])
+  }, [showToast, navigate])
 
   useEffect(() => {
     document.title = 'ShopNow4U - Superadmin Dashboard'
@@ -85,6 +105,12 @@ function App() {
     touchSession()
     showToast('Login Successfully', 'success')
     setIsLoggedIn(true)
+    const fromPath = location.state?.from?.pathname
+    const targetPath =
+      fromPath && !AUTH_PATH_TO_PAGE[fromPath] && fromPath !== '/'
+        ? fromPath
+        : ADMIN_ROUTES.dashboard
+    navigate(targetPath, { replace: true })
   }
 
   return (
@@ -116,11 +142,23 @@ function App() {
           </button>
         </div>
       )}
-      {isLoggedIn ? (
-        <AdminLayout onLogout={handleLogout} />
-      ) : (
-        <Login onLogin={handleLoginSuccess} showToast={showToast} />
-      )}
+      <Routes>
+        {/* Public Auth Routes */}
+        <Route element={<PublicRoute isLoggedIn={isLoggedIn} />}>
+          <Route element={<Login onLogin={handleLoginSuccess} showToast={showToast} />}>
+            <Route path={AUTH_ROUTES.login} element={null} />
+            <Route path={AUTH_ROUTES.forgot} element={null} />
+            <Route path={AUTH_ROUTES.otp} element={null} />
+            <Route path={AUTH_ROUTES.reset} element={null} />
+            <Route path={AUTH_ROUTES.success} element={null} />
+          </Route>
+        </Route>
+
+        {/* Protected Super Admin Routes */}
+        <Route element={<ProtectedRoute isLoggedIn={isLoggedIn} />}>
+          <Route path="/*" element={<AdminLayout onLogout={handleLogout} />} />
+        </Route>
+      </Routes>
     </>
   )
 }
