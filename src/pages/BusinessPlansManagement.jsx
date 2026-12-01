@@ -821,7 +821,7 @@ export default function BusinessPlansManagement({ onNavigate }) {
         <div className="plans-empty-state">
           <Briefcase size={44} />
           <h3>Loading business plans</h3>
-          <p>Fetching the latest plans…</p>
+          <p>Fetching the latest plansâ€¦</p>
         </div>
       ) : filteredPlans.length === 0 ? (
         <div className="plans-empty-state">
