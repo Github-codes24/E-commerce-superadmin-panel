@@ -5322,7 +5322,7 @@ function ProductManagement() {
                             <select
                               className="product-review-select"
                               value={approval}
-                              disabled={isUpdating || approval !== 'pending'}
+                              disabled={isUpdating}
                               aria-label={`Review ${product.name || 'product'}`}
                               onChange={event => {
                                 const action = event.target.value
