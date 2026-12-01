@@ -1419,9 +1419,20 @@ const buildOfferCouponFormData = (payload, fileObj, fileFieldName = 'image') => 
 
 const isImageOrMultipartError = (err) => {
   const status = err?.response?.status;
-  const msg = String(err?.response?.data?.message || err?.response?.data?.error || '').toLowerCase();
+  const rawData = err?.response?.data;
+  const msg = (
+    typeof rawData === 'string'
+      ? rawData
+      : (rawData?.message || rawData?.error || '')
+  ).toString().toLowerCase();
   if (status === 415) return true;
-  if (msg.includes('image') || msg.includes('file') || msg.includes('multipart') || msg.includes('unexpected field')) {
+  if (
+    msg.includes('image') ||
+    msg.includes('file') ||
+    msg.includes('multipart') ||
+    msg.includes('unexpected field') ||
+    msg.includes('multer')
+  ) {
     return true;
   }
   return status === 400 && !msg;
@@ -1462,6 +1473,7 @@ const submitOfferCouponWithMedia = async (method, endpoint, data = {}, options =
   } else if (rawImage) {
     jsonPayload.image = rawImage;
     jsonPayload.offerImage = rawImage;
+    jsonPayload.banner = rawImage;
   }
 
   const attachResolvedImage = (resData) => {
@@ -1474,9 +1486,11 @@ const submitOfferCouponWithMedia = async (method, endpoint, data = {}, options =
   };
 
   let lastError = null;
+  let triedJson = false;
 
-  // 1. Try JSON payload when we have a clean URL or no binary file
+  // 1. Try JSON payload first when we have a clean URL or no binary file
   if (resolvedImageUrl || !fileCandidate) {
+    triedJson = true;
     try {
       const response = await api[method](endpoint, jsonPayload);
       return attachResolvedImage(response.data);
@@ -1490,7 +1504,7 @@ const submitOfferCouponWithMedia = async (method, endpoint, data = {}, options =
 
   // 2. Fallback to multipart/form-data if backend requires req.file (multer)
   if (fileCandidate) {
-    const fieldNames = ['image', 'offerImage', 'banner'];
+    const fieldNames = ['image', 'offerImage', 'banner', 'file', 'offerBanner', 'coverImage'];
     for (const fieldName of fieldNames) {
       try {
         const fd = buildOfferCouponFormData(jsonPayload, fileCandidate, fieldName);
@@ -1502,6 +1516,16 @@ const submitOfferCouponWithMedia = async (method, endpoint, data = {}, options =
           throw err;
         }
       }
+    }
+  }
+
+  // 3. Final JSON fallback if S3 upload failed on this origin and backend parses JSON without multer
+  if (!triedJson && rawImage) {
+    try {
+      const response = await api[method](endpoint, jsonPayload);
+      return attachResolvedImage(response.data);
+    } catch (err) {
+      lastError = err;
     }
   }
 
