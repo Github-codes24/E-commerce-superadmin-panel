@@ -583,6 +583,28 @@ export const updateProductStatus = async (id, status) => {
   }
 };
 
+// 20b. Approve / reject a product submitted for SuperAdmin review
+const reviewProduct = async (id, action) => {
+  if (!id) throw new Error('A product ID is required to update its review status.');
+
+  const encodedId = encodeURIComponent(String(id));
+  const response = await api.patch(`/superadmin/products/${encodedId}/${action}`);
+  return response.data;
+};
+
+export const approveProduct = (id) => reviewProduct(id, 'approve');
+
+export const rejectProduct = (id, rejectionReason) => {
+  const reason = String(rejectionReason || '').trim();
+  if (!reason) throw new Error('A rejection reason is required.');
+  if (!id) throw new Error('A product ID is required to update its review status.');
+
+  return api.patch(
+    `/superadmin/products/${encodeURIComponent(String(id))}/reject`,
+    { reason, rejectionReason: reason }
+  ).then(response => response.data);
+};
+
 // 21. Get All Customers (GET /api/superadmin/customers)
 export const getAllCustomers = async (params = {}) => {
   const response = await api.get('/superadmin/customers', { params });
@@ -986,6 +1008,41 @@ export const createCategory = async (categoryData) => {
   throw lastErr || new Error('Failed to create category');
 };
 
+// Subcategories used by Category Management
+export const getSuperAdminSubcategories = async (params = {}) => {
+  const response = await api.get('/superadmin/subcategories', { params });
+  return response.data;
+};
+
+export const getSuperAdminSubcategoryById = async (id) => {
+  const response = await api.get(`/superadmin/subcategories/${encodeURIComponent(String(id))}`);
+  return response.data;
+};
+
+export const createSuperAdminSubcategory = async (data) => {
+  const response = await api.post('/superadmin/subcategories', data);
+  return response.data;
+};
+
+export const updateSuperAdminSubcategory = async (id, data) => {
+  const response = await api.put(`/superadmin/subcategories/${encodeURIComponent(String(id))}`, data);
+  return response.data;
+};
+
+export const updateSuperAdminSubcategoryStatus = async (id, status) => {
+  const normalizedStatus = String(status).toLowerCase() === 'active' ? 'ACTIVE' : 'INACTIVE';
+  const response = await api.patch(
+    `/superadmin/subcategories/${encodeURIComponent(String(id))}/status`,
+    { status: normalizedStatus }
+  );
+  return response.data;
+};
+
+export const deleteSuperAdminSubcategory = async (id) => {
+  const response = await api.delete(`/superadmin/subcategories/${encodeURIComponent(String(id))}`);
+  return response.data;
+};
+
 // 35. Get Category By ID (GET /api/superadmin/categories/:id with fallbacks)
 export const getCategoryById = async (id) => {
   const routes = [`/superadmin/categories/${id}`, `/categories/${id}`, `/admin/categories/${id}`];
@@ -1009,18 +1066,35 @@ export const getCategoryById = async (id) => {
 export const updateCategory = async (id, data) => {
   const isFormData = typeof FormData !== 'undefined' && data instanceof FormData;
   const reqHeaders = isFormData ? { 'Content-Type': 'multipart/form-data' } : { 'Content-Type': 'application/json' };
-  const routes = [`/superadmin/categories/${id}`, `/categories/${id}`, `/admin/categories/${id}`];
+  const routes = [`/superadmin/categories/${id}`, `/categories/${id}`, `/admin/categories/${id}`, `/super-admin/categories/${id}`];
   let lastErr = null;
   for (const route of routes) {
     try {
       const response = await api.put(route, data, { headers: reqHeaders });
       return response.data;
     } catch (err) {
-      if (err?.response?.status === 404) {
-        lastErr = err;
-        continue;
+      if (err?.response?.status === 404 || err?.response?.status === 405) {
+        try {
+          const patchRes = await api.patch(route, data, { headers: reqHeaders });
+          return patchRes.data;
+        } catch (patchErr) {
+          lastErr = patchErr;
+          continue;
+        }
       }
-      throw err;
+      if (!isFormData && (err?.response?.status === 415 || (err?.response?.status === 400 && String(err?.response?.data?.message).toLowerCase().includes('multipart')))) {
+        try {
+          const fd = new FormData();
+          Object.keys(data).forEach(k => {
+            if (data[k] !== undefined && data[k] !== null) {
+              fd.append(k, data[k]);
+            }
+          });
+          const fdRes = await api.put(route, fd, { headers: { 'Content-Type': 'multipart/form-data' } });
+          return fdRes.data;
+        } catch {}
+      }
+      lastErr = err;
     }
   }
   throw lastErr;
@@ -1317,13 +1391,33 @@ export const deleteCommission = async (id) => {
   return response.data;
 };
 
-// 50. Create Offer / Coupon (POST /api/super-admin/offers-coupons/create)
-export const createOfferCoupon = async (data = {}) => {
-  const { type = 'OFFER', title, discount, status = 'Active', ...extra } = data;
+const dataUrlToImageFile = (dataUrl, filename = 'offer-image.jpg') => {
+  if (!dataUrl || typeof dataUrl !== 'string' || !dataUrl.startsWith('data:')) return null;
+  try {
+    const parts = dataUrl.split(',');
+    const mime = parts[0].match(/:(.*?);/)?.[1] || 'image/jpeg';
+    const ext = mime.includes('png') ? 'png' : mime.includes('webp') ? 'webp' : mime.includes('gif') ? 'gif' : 'jpg';
+    const baseName = filename.replace(/\.[^.]+$/, '');
+    const finalName = `${baseName}.${ext}`;
+    const bstr = atob(parts[1]);
+    let n = bstr.length;
+    const u8arr = new Uint8Array(n);
+    while (n--) {
+      u8arr[n] = bstr.charCodeAt(n);
+    }
+    return new File([u8arr], finalName, { type: mime });
+  } catch (e) {
+    console.warn('Failed to convert data URL to File:', e);
+    return null;
+  }
+};
+
+const buildOfferCouponPayload = (data = {}, { includeDefaultDates = false, defaultStatus } = {}) => {
+  const { type = 'OFFER', title, discount, status = defaultStatus, imageFile, ...extra } = data;
 
   let finalStatus = status;
   if (finalStatus === undefined || finalStatus === null) {
-    finalStatus = 'Active';
+    finalStatus = defaultStatus;
   } else if (typeof finalStatus === 'boolean') {
     finalStatus = finalStatus ? 'Active' : 'Inactive';
   }
@@ -1343,13 +1437,149 @@ export const createOfferCoupon = async (data = {}) => {
     value: extra.value || (discountNum > 0 ? `${discountNum}% off` : 'Special Offer'),
     location: extra.location || 'Home',
     description: extra.description || (itemTitle ? `${itemTitle} special offer` : 'Special promotional offer'),
-    startDate: extra.startDate || todayStr,
-    endDate: extra.endDate || defaultEndStr,
-    status: finalStatus,
+    ...(includeDefaultDates ? { startDate: extra.startDate || todayStr, endDate: extra.endDate || defaultEndStr } : {}),
+    ...(finalStatus ? { status: finalStatus } : {}),
     ...extra,
   };
-  const response = await api.post('/super-admin/offers-coupons/create', payload);
-  return response.data;
+
+  return { payload, imageFile };
+};
+
+const buildOfferCouponFormData = (payload, fileObj, fileFieldName = 'image') => {
+  const fd = new FormData();
+  Object.entries(payload).forEach(([key, val]) => {
+    if (val === undefined || val === null) return;
+    if (fileObj && key === fileFieldName) return;
+    if (fileObj && typeof val === 'string' && val.startsWith('data:')) return;
+    fd.append(key, typeof val === 'object' ? JSON.stringify(val) : String(val));
+  });
+  if (fileObj) {
+    fd.append(fileFieldName, fileObj);
+  }
+  return fd;
+};
+
+const isImageOrMultipartError = (err) => {
+  const status = err?.response?.status;
+  const rawData = err?.response?.data;
+  const msg = (
+    typeof rawData === 'string'
+      ? rawData
+      : (rawData?.message || rawData?.error || '')
+  ).toString().toLowerCase();
+  if (status === 415) return true;
+  if (
+    msg.includes('image') ||
+    msg.includes('file') ||
+    msg.includes('multipart') ||
+    msg.includes('unexpected field') ||
+    msg.includes('multer')
+  ) {
+    return true;
+  }
+  return status === 400 && !msg;
+};
+
+const submitOfferCouponWithMedia = async (method, endpoint, data = {}, options = {}) => {
+  if (typeof FormData !== 'undefined' && data instanceof FormData) {
+    const response = await api[method](endpoint, data);
+    return response.data;
+  }
+
+  const { payload, imageFile } = buildOfferCouponPayload(data, options);
+  const rawImage = payload.offerImage || payload.image || payload.banner || '';
+  const fileCandidate =
+    (typeof File !== 'undefined' && imageFile instanceof File) || (typeof Blob !== 'undefined' && imageFile instanceof Blob)
+      ? imageFile
+      : dataUrlToImageFile(rawImage, 'offer-image.jpg');
+
+  let resolvedImageUrl = '';
+  if (typeof rawImage === 'string' && (rawImage.startsWith('http://') || rawImage.startsWith('https://'))) {
+    resolvedImageUrl = rawImage.trim();
+  } else if (fileCandidate) {
+    try {
+      const s3Res = await uploadToS3(fileCandidate, 'offers');
+      if (s3Res?.url) {
+        resolvedImageUrl = s3Res.url;
+      }
+    } catch (s3Err) {
+      console.warn('Direct S3 upload notice for offer:', s3Err?.message || s3Err);
+    }
+  }
+
+  const jsonPayload = { ...payload };
+  if (resolvedImageUrl) {
+    jsonPayload.image = resolvedImageUrl;
+    jsonPayload.offerImage = resolvedImageUrl;
+    jsonPayload.banner = resolvedImageUrl;
+  } else if (rawImage) {
+    jsonPayload.image = rawImage;
+    jsonPayload.offerImage = rawImage;
+    jsonPayload.banner = rawImage;
+  }
+
+  const attachResolvedImage = (resData) => {
+    if (resolvedImageUrl && resData && typeof resData === 'object') {
+      if (resData.data && typeof resData.data === 'object' && !resData.data.image && !resData.data.offerImage) {
+        resData.data.image = resolvedImageUrl;
+      }
+    }
+    return resData;
+  };
+
+  let lastError = null;
+  let triedJson = false;
+
+  // 1. Try JSON payload first when we have a clean URL or no binary file
+  if (resolvedImageUrl || !fileCandidate) {
+    triedJson = true;
+    try {
+      const response = await api[method](endpoint, jsonPayload);
+      return attachResolvedImage(response.data);
+    } catch (err) {
+      lastError = err;
+      if (!fileCandidate || !isImageOrMultipartError(err)) {
+        throw err;
+      }
+    }
+  }
+
+  // 2. Fallback to multipart/form-data if backend requires req.file (multer)
+  if (fileCandidate) {
+    const fieldNames = ['image', 'offerImage', 'banner', 'file', 'offerBanner', 'coverImage'];
+    for (const fieldName of fieldNames) {
+      try {
+        const fd = buildOfferCouponFormData(jsonPayload, fileCandidate, fieldName);
+        const response = await api[method](endpoint, fd);
+        return attachResolvedImage(response.data);
+      } catch (err) {
+        lastError = err;
+        if (!isImageOrMultipartError(err)) {
+          throw err;
+        }
+      }
+    }
+  }
+
+  // 3. Final JSON fallback if S3 upload failed on this origin and backend parses JSON without multer
+  if (!triedJson && rawImage) {
+    try {
+      const response = await api[method](endpoint, jsonPayload);
+      return attachResolvedImage(response.data);
+    } catch (err) {
+      lastError = err;
+    }
+  }
+
+  throw lastError;
+};
+
+// 50. Create Offer / Coupon (POST /api/super-admin/offers-coupons/create)
+export const createOfferCoupon = async (data = {}) => {
+  return submitOfferCouponWithMedia('post', '/super-admin/offers-coupons/create', data, {
+    includeDefaultDates: true,
+    defaultStatus: 'Active',
+  });
 };
 
 export const VENDOR_SYNC_TITLE = 'SYSTEM_VENDOR_SYNC';
@@ -1450,31 +1680,9 @@ export const getCouponById = (id) => getOfferCouponById(id, 'COUPON');
 
 // 53. Update Offer / Coupon (PUT /api/super-admin/offers-coupons/update/:id)
 export const updateOfferCoupon = async (id, data = {}) => {
-  const { type = 'OFFER', title, discount, status, ...extra } = data;
-
-  let finalStatus = status;
-  if (finalStatus !== undefined && typeof finalStatus === 'boolean') {
-    finalStatus = finalStatus ? 'Active' : 'Inactive';
-  }
-
-  const itemTitle = (title || extra.offerName || extra.name || extra.code || '').trim();
-  const discountNum = typeof discount === 'string' ? parseFloat(discount.replace(/[^0-9.]/g, '')) || 0 : Number(discount || 0);
-
-  const payload = {
-    type: type ? type.toUpperCase() : 'OFFER',
-    title: itemTitle,
-    offerName: (extra.offerName || itemTitle).trim(),
-    name: (extra.name || itemTitle).trim(),
-    code: (extra.code || itemTitle).trim(),
-    discount: discountNum,
-    value: extra.value || (discountNum > 0 ? `${discountNum}% off` : 'Special Offer'),
-    location: extra.location || 'Home',
-    description: extra.description || (itemTitle ? `${itemTitle} special offer` : 'Special promotional offer'),
-    ...(finalStatus ? { status: finalStatus } : {}),
-    ...extra,
-  };
-  const response = await api.put(`/super-admin/offers-coupons/update/${id}`, payload);
-  return response.data;
+  return submitOfferCouponWithMedia('put', `/super-admin/offers-coupons/update/${id}`, data, {
+    includeDefaultDates: false,
+  });
 };
 
 export const updateOffer = (id, data) => updateOfferCoupon(id, { ...data, type: 'OFFER' });
@@ -2373,6 +2581,8 @@ export default {
   updateProduct,
   deleteProduct,
   updateProductStatus,
+  approveProduct,
+  rejectProduct,
   getAllCustomers,
   getCustomerById,
   updateCustomer,
@@ -2391,6 +2601,12 @@ export default {
   deleteVendor,
   getAllCategories,
   createCategory,
+  getSuperAdminSubcategories,
+  getSuperAdminSubcategoryById,
+  createSuperAdminSubcategory,
+  updateSuperAdminSubcategory,
+  updateSuperAdminSubcategoryStatus,
+  deleteSuperAdminSubcategory,
   getCategoryById,
   updateCategory,
   deleteCategory,

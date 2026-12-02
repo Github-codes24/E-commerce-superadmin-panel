@@ -1,7 +1,9 @@
 import { useState, useEffect, useRef } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { Eye, EyeOff, CheckCircle2 } from 'lucide-react'
 import { loginSuperAdmin, loginAdmin, forgotPassword, verifyOtp } from '../services/superAdminService'
 import { touchSession } from '../utils/sessionManager'
+import { AUTH_ROUTES, AUTH_PATH_TO_PAGE } from '../routes/routeConfig'
 import './login.css'
 import loginArt from '../assets/Mobile login-panal.png'
 import forgotArt from '../assets/Forgot password-pana 1.png'
@@ -317,7 +319,11 @@ function SuccessContent() {
 }
 
 function Login({ onLogin, showToast }) {
-  const [page, setPage] = useState('login')
+  const location = useLocation()
+  const navigate = useNavigate()
+  const page = AUTH_PATH_TO_PAGE[location.pathname] || 'login'
+  const prevPageRef = useRef(page)
+
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [emailError, setEmailError] = useState('')
@@ -342,45 +348,16 @@ function Login({ onLogin, showToast }) {
     setOtpError('')
     setResetError('')
 
-    if (pushHistory) {
-      const url = targetPage === 'login' ? window.location.pathname : `${window.location.pathname}#${targetPage}`
-      window.history.pushState({ authPage: targetPage }, '', url)
-    }
-    setPage(targetPage)
+    const targetPath = AUTH_ROUTES[targetPage] || AUTH_ROUTES.login
+    navigate(targetPath, { replace: !pushHistory })
   }
 
-  // Handle browser Back / Forward buttons and page restoration
+  // Redirect legacy hash URLs (e.g. #forgot) and handle bfcache pageshow
   useEffect(() => {
-    const initialHash = window.location.hash ? window.location.hash.replace('#', '') : ''
+    const initialHash = location.hash ? location.hash.replace('#', '') : ''
     const validPages = ['login', 'forgot', 'otp', 'reset']
-    const initialPage = validPages.includes(initialHash) ? initialHash : 'login'
-
-    const url = initialPage === 'login' ? window.location.pathname : `${window.location.pathname}#${initialPage}`
-    window.history.replaceState({ authPage: initialPage }, '', url)
-    setPage(initialPage)
-
-    const handlePopState = (event) => {
-      const targetPage = event.state?.authPage ||
-        (window.location.hash ? window.location.hash.replace('#', '') : 'login')
-      const valid = ['login', 'forgot', 'otp', 'reset', 'success']
-      const newPage = valid.includes(targetPage) ? targetPage : 'login'
-
-      // Cancel any ongoing loading or error states
-      setLoading(false)
-      setGeneralError('')
-      setGeneralSuccess('')
-      setEmailError('')
-      setPasswordError('')
-      setOtpError('')
-      setResetError('')
-
-      // When returning to login screen via browser back button,
-      // reset password so no automatic login or validation is triggered
-      if (newPage === 'login') {
-        setPassword('')
-      }
-
-      setPage(newPage)
+    if (validPages.includes(initialHash) && AUTH_ROUTES[initialHash] !== location.pathname) {
+      navigate(AUTH_ROUTES[initialHash], { replace: true })
     }
 
     const handlePageShow = (event) => {
@@ -391,16 +368,15 @@ function Login({ onLogin, showToast }) {
       }
     }
 
-    window.addEventListener('popstate', handlePopState)
     window.addEventListener('pageshow', handlePageShow)
     return () => {
-      window.removeEventListener('popstate', handlePopState)
       window.removeEventListener('pageshow', handlePageShow)
     }
-  }, [])
+  }, [location.hash, location.pathname, navigate])
 
   useEffect(() => {
-    // Reset errors whenever page changes
+    // Reset errors and transient fields whenever route/page changes
+    setLoading(false)
     setEmailError('')
     setPasswordError('')
     setGeneralError('')
@@ -410,6 +386,11 @@ function Login({ onLogin, showToast }) {
     setOtp(['', '', '', '', '', ''])
     setNewPassword('')
     setConfirmPassword('')
+
+    if (prevPageRef.current !== page && page === 'login') {
+      setPassword('')
+    }
+    prevPageRef.current = page
   }, [page])
 
 

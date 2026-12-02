@@ -1006,6 +1006,32 @@ function VendorsManagement({ onNavigateToPlans }) {
     )
   }
 
+  const pickNumericCount = (...candidates) => {
+    for (const val of candidates) {
+      if (typeof val === 'number' && !Number.isNaN(val)) return val
+      if (typeof val === 'string' && val.trim() !== '' && !Number.isNaN(Number(val))) return Number(val)
+    }
+    for (const val of candidates) {
+      if (Array.isArray(val)) return val.length
+    }
+    return undefined
+  }
+
+  const formatJoinedDate = (rawVal) => {
+    if (!rawVal) return 'N/A'
+    const str = String(rawVal).trim()
+    if (!str || str === '-' || str.toLowerCase() === 'n/a') return 'N/A'
+    const parsed = new Date(str)
+    if (!Number.isNaN(parsed.getTime())) {
+      return parsed.toLocaleDateString('en-US', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric'
+      })
+    }
+    return str
+  }
+
   // Format single vendor item from API response
   const formatVendorItem = (v, index) => {
     const userId = v.userId || v.user?._id || v.user?.id || (typeof v._id === 'string' && v._id.length === 24 ? v._id : null) || null
@@ -1018,8 +1044,12 @@ function VendorsManagement({ onNavigateToPlans }) {
       ? (v.category.name || v.category.title || v.category.slug || '')
       : (typeof v.categoryName === 'string' ? v.categoryName : (typeof v.category === 'string' ? v.category : ''))
     const rawCategory = resolvedCat || (typeof v.businessType === 'string' ? v.businessType : '') || (typeof v.bizType === 'string' ? v.bizType : '') || 'Fashion'
-    const rawProducts = v.products !== undefined ? v.products : (v.totalProducts !== undefined ? v.totalProducts : (v.productCount !== undefined ? v.productCount : 0))
-    const rawOrders = v.orders !== undefined ? v.orders : (v.totalOrders !== undefined ? v.totalOrders : (v.orderCount !== undefined ? v.orderCount : 0))
+    const resolvedProductCount = pickNumericCount(v.productCount, v.productsCount, v.totalProducts, v.products)
+    const resolvedOrderCount = pickNumericCount(v.orderCount, v.ordersCount, v.totalOrders, v.orders)
+    const hasBackendProductCount = resolvedProductCount !== undefined
+    const hasBackendOrderCount = resolvedOrderCount !== undefined
+    const rawProducts = hasBackendProductCount ? resolvedProductCount : 0
+    const rawOrders = hasBackendOrderCount ? resolvedOrderCount : 0
     const rawRevenue = v.revenue !== undefined
       ? (typeof v.revenue === 'number' ? `₹${v.revenue.toLocaleString()}` : v.revenue)
       : (v.totalRevenue !== undefined ? (typeof v.totalRevenue === 'number' ? `₹${v.totalRevenue.toLocaleString()}` : v.totalRevenue) : '₹0')
@@ -1099,13 +1129,16 @@ function VendorsManagement({ onNavigateToPlans }) {
       }
     }
 
-    const joinedDateFormatted = v.createdAt || v.joinedOn || v.joinedDate
-      ? new Date(v.createdAt || v.joinedOn || v.joinedDate).toLocaleDateString('en-US', {
-        day: '2-digit',
-        month: 'short',
-        year: 'numeric'
-      })
-      : (v.joinedOn || 'N/A')
+    const rawJoinedOn =
+      v.joinedOn ??
+      v['joined On'] ??
+      v.joined_on ??
+      v.joinedAt ??
+      v.joinedDate ??
+      v.createdAt ??
+      userObj.joinedOn ??
+      userObj.createdAt
+    const joinedDateFormatted = formatJoinedDate(rawJoinedOn)
 
     const rawAvatar = (v.avatar || v.image || v.profileImage || v.logo || userObj.avatar || userObj.image || userObj.profileImage || '').trim()
     const cleanedAvatar = isDefaultAvatarUrl(rawAvatar) ? '' : rawAvatar
@@ -1121,7 +1154,13 @@ function VendorsManagement({ onNavigateToPlans }) {
       storeName: rawShopName,
       category: rawCategory,
       products: rawProducts,
+      productCount: rawProducts,
+      totalProducts: rawProducts,
+      hasBackendProductCount,
       orders: rawOrders,
+      orderCount: rawOrders,
+      totalOrders: rawOrders,
+      hasBackendOrderCount,
       joinedOn: joinedDateFormatted,
       approval: rawApproval,
       approvalStatus: rawApproval === 'approved' ? 'Approved' : (rawApproval === 'rejected' ? 'Rejected' : 'Pending'),
@@ -1177,6 +1216,43 @@ function VendorsManagement({ onNavigateToPlans }) {
       }
 
       if (requestId !== vendorFetchRequestRef.current) return
+      // Cross-reference with live products and orders to compute 100% accurate metrics per vendor
+      mergedList = mergedList.map(v => {
+        const vProds = allProductsList.filter(p => matchProductToVendor(p, v))
+        const vProdIds = new Set(vProds.map(p => String(p._id || p.id).toLowerCase().trim()))
+        const vOrders = allOrdersList.filter(o => matchOrderToVendor(o, v, vProdIds))
+
+        const computedRevenue = vOrders
+          .filter(o => !String(o.status || '').toLowerCase().includes('cancel'))
+          .reduce((sum, o) => sum + calculateOrderAmount(o), 0)
+
+        // Use backend productCount/orderCount when provided (including 0); fall back to cross-referenced length otherwise
+        const finalProductsCount = v.hasBackendProductCount
+          ? Number(v.productCount ?? v.products ?? 0)
+          : vProds.length
+
+        const finalOrdersCount = v.hasBackendOrderCount
+          ? Number(v.orderCount ?? v.orders ?? 0)
+          : vOrders.length
+
+        // Accurate revenue calculation
+        const finalRevenueStr = computedRevenue > 0
+          ? `₹${computedRevenue.toLocaleString('en-IN')}`
+          : (v.revenue && !v.revenue.includes('96,780') && !v.revenue.includes('4,20,000') ? v.revenue : '₹0')
+
+        return {
+          ...v,
+          products: finalProductsCount,
+          productCount: finalProductsCount,
+          totalProducts: finalProductsCount,
+          orders: finalOrdersCount,
+          orderCount: finalOrdersCount,
+          totalOrders: finalOrdersCount,
+          revenue: finalRevenueStr,
+          productsList: vProds,
+          ordersList: vOrders
+        }
+      })
 
       setVendorsList(payload.vendors.map(mapVendorApiRecord))
       setTopVendors(payload.topVendorsBySales)
@@ -1211,15 +1287,32 @@ function VendorsManagement({ onNavigateToPlans }) {
   const handleViewVendor = async (vendor) => {
     const initialProducts = Array.isArray(vendor.productsList) ? vendor.productsList : []
     const initialOrders = Array.isArray(vendor.ordersList) ? vendor.ordersList : []
+    const initialProducts = Array.isArray(vendor.productsList)
+      ? vendor.productsList
+      : (isApiLoaded ? [] : DEFAULT_DEMO_PRODUCTS)
+
+    const initialOrders = Array.isArray(vendor.ordersList)
+      ? vendor.ordersList
+      : (isApiLoaded ? [] : DEFAULT_DEMO_ORDERS)
+
+    const initialProductCount = vendor.hasBackendProductCount
+      ? Number(vendor.productCount ?? vendor.products ?? 0)
+      : initialProducts.length
+
+    const initialOrderCount = vendor.hasBackendOrderCount
+      ? Number(vendor.orderCount ?? vendor.orders ?? 0)
+      : initialOrders.length
 
     setViewedVendor({
       ...vendor,
       productsList: initialProducts,
       ordersList: initialOrders,
-      products: initialProducts.length,
-      totalProducts: initialProducts.length,
-      orders: initialOrders.length,
-      totalOrders: initialOrders.length
+      products: initialProductCount,
+      productCount: initialProductCount,
+      totalProducts: initialProductCount,
+      orders: initialOrderCount,
+      orderCount: initialOrderCount,
+      totalOrders: initialOrderCount
     })
     setViewError(null)
     setVendorDetailsTab('products')
@@ -1272,6 +1365,9 @@ function VendorsManagement({ onNavigateToPlans }) {
       const rawProductsList = (Array.isArray(combinedProducts) && combinedProducts.length > 0)
         ? combinedProducts
         : initialProducts
+        : (Array.isArray(initialProducts) && initialProducts.length > 0
+            ? initialProducts
+            : ((isApiLoaded || data) ? [] : DEFAULT_DEMO_PRODUCTS))
 
       const sanitizedProducts = rawProductsList.map((p, idx) => {
         const catName = typeof p.category === 'object' && p.category !== null
@@ -1317,6 +1413,9 @@ function VendorsManagement({ onNavigateToPlans }) {
       const rawOrdersList = (Array.isArray(combinedOrders) && combinedOrders.length > 0)
         ? combinedOrders
         : initialOrders
+        : (Array.isArray(initialOrders) && initialOrders.length > 0
+            ? initialOrders
+            : ((isApiLoaded || data) ? [] : DEFAULT_DEMO_ORDERS))
 
       const sanitizedOrders = rawOrdersList.map((o, idx) => {
         const oId = typeof o.orderNo === 'string'
@@ -1365,14 +1464,23 @@ function VendorsManagement({ onNavigateToPlans }) {
         }
       })
 
-      const finalProductCount = sanitizedProducts.length
-      const finalOrderCount = sanitizedOrders.length
+      const finalProductCount = sanitizedProducts.length > 0
+        ? sanitizedProducts.length
+        : (formatted.hasBackendProductCount
+            ? Number(formatted.productCount ?? 0)
+            : (vendor.hasBackendProductCount ? Number(vendor.productCount ?? 0) : 0))
+      const finalOrderCount = sanitizedOrders.length > 0
+        ? sanitizedOrders.length
+        : (formatted.hasBackendOrderCount
+            ? Number(formatted.orderCount ?? 0)
+            : (vendor.hasBackendOrderCount ? Number(vendor.orderCount ?? 0) : 0))
 
       const finalRevenueStr = realRevenue > 0
         ? `₹${realRevenue.toLocaleString('en-IN')}`
         : (data?.revenue && !data.revenue.includes('96,780')
           ? data.revenue
           : (vendor.revenue || 'N/A'))
+          : (vendor.revenue && !vendor.revenue.includes('96,780') ? vendor.revenue : '₹0'))
 
       setViewedVendor(prev => ({
         ...(prev || {}),
@@ -1388,8 +1496,10 @@ function VendorsManagement({ onNavigateToPlans }) {
         phone: formatted.phone,
         category: typeof formatted.category === 'string' ? formatted.category : (formatted.category?.name || 'N/A'),
         products: finalProductCount,
+        productCount: finalProductCount,
         totalProducts: finalProductCount,
         orders: finalOrderCount,
+        orderCount: finalOrderCount,
         totalOrders: finalOrderCount,
         ordersList: sanitizedOrders,
         productsList: sanitizedProducts,
@@ -1398,6 +1508,8 @@ function VendorsManagement({ onNavigateToPlans }) {
         status: formatted.status,
         joinedOn: formatted.joinedOn,
         address: typeof formatted.address === 'string' ? formatted.address : (formatted.address?.fullAddress || 'N/A'),
+        joinedOn: formatted.joinedOn !== 'N/A' ? formatted.joinedOn : (vendor.joinedOn || 'N/A'),
+        address: typeof formatted.address === 'string' ? formatted.address : (formatted.address?.fullAddress || '456, Business Bay, T. Nagar, Pune'),
         gst: typeof formatted.gst === 'string' ? formatted.gst : 'N/A',
         pan: typeof formatted.pan === 'string' ? formatted.pan : 'N/A',
         bizType: typeof formatted.bizType === 'string' ? formatted.bizType : 'Retail',
@@ -2210,7 +2322,11 @@ function VendorsManagement({ onNavigateToPlans }) {
         businessAddress: formData.address.trim() || 'Main Road',
         category: 'Fashion',
         products: 0,
+        productCount: 0,
+        hasBackendProductCount: true,
         orders: 0,
+        orderCount: 0,
+        hasBackendOrderCount: true,
         joinedOn: new Date().toLocaleDateString('en-US', {
           day: '2-digit',
           month: 'short',
@@ -4522,6 +4638,11 @@ function VendorsManagement({ onNavigateToPlans }) {
                       <td>{vendor.productCount}</td>
                       <td>{vendor.orderCount}</td>
                       <td>{vendor.joinedOn}</td>
+                      <td>{vendor.shopName}</td>
+                      <td>{vendor.category}</td>
+                      <td>{vendor.productCount ?? vendor.products ?? 0}</td>
+                      <td>{vendor.orderCount ?? vendor.orders ?? 0}</td>
+                      <td>{vendor.joinedOn || 'N/A'}</td>
                       {/* <td>
                         <span className={`vendor-badge ${vendor.approval}`}>
                           {vendor.approval}

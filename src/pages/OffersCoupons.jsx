@@ -224,6 +224,21 @@ const INITIAL_COUPONS = [
   },
 ]
 
+const extractOfferImage = (item, fallback = '') => {
+  const candidates = [item?.image, item?.offerImage, item?.banner, item?.imageUrl, item?.offerBanner, fallback]
+  for (const url of candidates) {
+    if (typeof url === 'string' && url.trim() && !url.includes('photo-1505740420928-5e560c06d30e')) {
+      return url.trim()
+    }
+  }
+  return ''
+}
+
+const normalizeOfferStatus = (status, fallback = 'Active') => {
+  if (typeof status === 'boolean') return status ? 'Active' : 'Inactive'
+  return status || fallback
+}
+
 /* ─────────────────────────────────────────
    Helper: Format Date as "Jun 1 2026"
 ───────────────────────────────────────── */
@@ -617,10 +632,8 @@ function OffersCoupons() {
               name: detail.title || detail.name || prev?.name,
               value: detail.discount !== undefined ? `${detail.discount}% off` : prev?.value,
               discount: detail.discount !== undefined ? detail.discount : prev?.discount,
-              image: (detail.image && !detail.image.includes('photo-1505740420928-5e560c06d30e'))
-                ? detail.image
-                : (detail.banner || detail.offerImage || (prev?.image && !prev.image.includes('photo-1505740420928-5e560c06d30e') ? prev.image : '')),
-              status: typeof detail.status === 'boolean' ? (detail.status ? 'Active' : 'Inactive') : (detail.status || prev?.status),
+              image: extractOfferImage(detail, prev?.image),
+              status: normalizeOfferStatus(detail.status, prev?.status),
             }))
           } else {
             setViewedCoupon((prev) => ({
@@ -707,9 +720,7 @@ function OffersCoupons() {
             startDate: item.startDate || '-',
             endDate: item.endDate || '-',
             description: item.description || (item.title || item.name || ''),
-            image: (item.image && !item.image.includes('photo-1505740420928-5e560c06d30e'))
-              ? item.image
-              : (item.banner || item.offerImage || ''),
+            image: extractOfferImage(item),
             raw: item,
           }
         })
@@ -794,6 +805,7 @@ function OffersCoupons() {
     type: 'OFFER',
     title: '',
     name: '',
+    offerName: '',
     value: '',
     location: 'Home',
     tags: '',
@@ -801,6 +813,7 @@ function OffersCoupons() {
     endDate: '',
     description: '',
     image: '',
+    imageFile: null,
     code: '',
     discount: '',
     status: 'Active',
@@ -809,6 +822,7 @@ function OffersCoupons() {
   // Open Add modal
   const handleOpenAdd = () => {
     setFormError(null)
+    if (fileInputRef.current) fileInputRef.current.value = ''
     const todayStr = new Date().toISOString().split('T')[0]
     const nextMonthStr = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0]
     setFormData({
@@ -823,6 +837,7 @@ function OffersCoupons() {
       endDate: nextMonthStr,
       description: '',
       image: '',
+      imageFile: null,
       code: '',
       discount: '',
       status: 'Active',
@@ -833,6 +848,7 @@ function OffersCoupons() {
   // Open Edit modal
   const handleOpenEdit = (item, type) => {
     setFormError(null)
+    if (fileInputRef.current) fileInputRef.current.value = ''
     const todayStr = new Date().toISOString().split('T')[0]
     const nextMonthStr = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0]
     if (type === 'offer') {
@@ -850,6 +866,7 @@ function OffersCoupons() {
         endDate: item.endDate && item.endDate !== '-' ? item.endDate : nextMonthStr,
         description: item.description || '',
         image: item.image || '',
+        imageFile: null,
         status: item.status || 'Active',
       })
     } else {
@@ -864,6 +881,8 @@ function OffersCoupons() {
         startDate: item.startDate && item.startDate !== '-' ? item.startDate : todayStr,
         endDate: item.endDate && item.endDate !== '-' ? item.endDate : nextMonthStr,
         description: item.description || '',
+        image: '',
+        imageFile: null,
         status: item.status || 'Active',
       })
     }
@@ -881,6 +900,12 @@ function OffersCoupons() {
 
     if (!itemTitle) {
       setFormError(`Please enter a ${isOffer ? 'Offer Title / Name' : 'Coupon Code / Title'}`)
+      setIsSubmitting(false)
+      return
+    }
+
+    if (isOffer && !formData.image && !formData.imageFile) {
+      setFormError('Offer image is required.')
       setIsSubmitting(false)
       return
     }
@@ -914,7 +939,10 @@ function OffersCoupons() {
         endDate,
         status: statusVal,
         tags: formData.tags || '',
-        image: formData.image || '',
+        ...(isOffer ? {
+          image: formData.image || '',
+          imageFile: formData.imageFile || null,
+        } : {}),
       }
 
       const response = await createOfferCoupon(payload)
@@ -929,13 +957,13 @@ function OffersCoupons() {
           subtitle: formData.subtitle || 'Promo',
           value: dataObj?.value || valueStr,
           discount: dataObj?.discount ?? discountNum,
-          status: dataObj?.status || statusVal,
+          status: normalizeOfferStatus(dataObj?.status, statusVal),
           location: dataObj?.location || location,
           tags: formData.tags || '',
           startDate,
           endDate,
           description: dataObj?.description || descriptionStr,
-          image: formData.image || '',
+          image: extractOfferImage(dataObj, formData.image || ''),
         }
         setOffersList((prev) => [newOffer, ...prev.map((o, idx) => ({ ...o, srNo: idx + 2 }))])
       } else {
@@ -949,7 +977,7 @@ function OffersCoupons() {
           location: dataObj?.location || location,
           startDate,
           endDate,
-          status: dataObj?.status || statusVal,
+          status: normalizeOfferStatus(dataObj?.status, statusVal),
         }
         setCouponsList((prev) => [newCoupon, ...prev.map((c, idx) => ({ ...c, srNo: idx + 2 }))])
       }
@@ -1014,7 +1042,10 @@ function OffersCoupons() {
         endDate,
         status: statusVal,
         tags: formData.tags || '',
-        image: formData.image || '',
+        ...(isOffer ? {
+          image: formData.image || '',
+          imageFile: formData.imageFile || null,
+        } : {}),
       }
 
       const response = await updateOfferCoupon(itemId, payload)
@@ -1034,8 +1065,8 @@ function OffersCoupons() {
                   startDate,
                   endDate,
                   description: dataObj?.description || descriptionStr,
-                  image: formData.image !== undefined ? formData.image : (o.image || ''),
-                  status: dataObj?.status || statusVal,
+                  image: extractOfferImage(dataObj, formData.image !== undefined ? formData.image : (o.image || '')),
+                  status: normalizeOfferStatus(dataObj?.status, statusVal),
                 }
               : o
           )
@@ -1053,7 +1084,7 @@ function OffersCoupons() {
                   location: dataObj?.location || location,
                   startDate,
                   endDate,
-                  status: dataObj?.status || statusVal,
+                  status: normalizeOfferStatus(dataObj?.status, statusVal),
                 }
               : c
           )
@@ -1126,11 +1157,13 @@ function OffersCoupons() {
   }
 
   const handleFileChange = (e) => {
-    const file = e.target.files[0]
+    const file = e.target.files?.[0]
     if (file) {
+      setFormError(null)
+      setFormData((prev) => ({ ...prev, imageFile: file }))
       const reader = new FileReader()
       reader.onloadend = () => {
-        setFormData((prev) => ({ ...prev, image: reader.result }))
+        setFormData((prev) => ({ ...prev, image: reader.result, imageFile: file }))
       }
       reader.readAsDataURL(file)
     }
@@ -1715,7 +1748,7 @@ function OffersCoupons() {
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation()
-                          setFormData((prev) => ({ ...prev, image: '' }))
+                          setFormData((prev) => ({ ...prev, image: '', imageFile: null }))
                           if (fileInputRef.current) fileInputRef.current.value = ''
                         }}
                         style={{

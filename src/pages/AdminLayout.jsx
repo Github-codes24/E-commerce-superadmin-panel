@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react'
+import { Routes, Route, Navigate, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import {
   LayoutGrid,
   BarChart3,
@@ -42,10 +43,12 @@ import PaymentMonitoring from './PaymentMonitoring'
 import ShopnowShoppingGuide from './ShopnowShoppingGuide'
 import logoImg from '../assets/Updated logo.png'
 import logoIcon from '../assets/Updated logo icon.png'
+import { ADMIN_ROUTES, UTILITY_ADMIN_PATHS, resolveAdminPath } from '../routes/routeConfig'
 
 function AdminLayout({ onLogout }) {
-  const [activeTab, setActiveTab] = useState('Dashboard')
-  const [prevTab, setPrevTab] = useState('Dashboard')
+  const location = useLocation()
+  const navigate = useNavigate()
+  const lastNonUtilityPathRef = useRef(ADMIN_ROUTES.dashboard)
   const [showProfileDropdown, setShowProfileDropdown] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
   const [showChangePasswordModal, setShowChangePasswordModal] = useState(false)
@@ -107,130 +110,48 @@ function AdminLayout({ onLogout }) {
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false)
   const pageContainerRef = useRef(null)
 
+  const menuItems = [
+    { name: 'Dashboard', path: ADMIN_ROUTES.dashboard, icon: LayoutGrid },
+    { name: 'Reports', path: ADMIN_ROUTES.reports, icon: BarChart3 },
+    { name: 'Admin Management', path: ADMIN_ROUTES.admins, icon: UserCheck },
+    { name: 'Vendor Management', path: ADMIN_ROUTES.vendors, icon: Store },
+    { name: 'Vendor Business Plans', path: ADMIN_ROUTES.businessPlans, icon: Briefcase },
+    { name: 'Customer Management', path: ADMIN_ROUTES.customers, icon: Users },
+    { name: 'Product Management', path: ADMIN_ROUTES.products, icon: Package },
+    { name: 'Category Management', path: ADMIN_ROUTES.categories, icon: Layers },
+    { name: 'Order Management', path: ADMIN_ROUTES.orders, icon: ClipboardList },
+    { name: 'Permission Management', path: ADMIN_ROUTES.permissions, icon: Key },
+    { name: 'Offers & Coupons', path: ADMIN_ROUTES.offersCoupons, icon: Percent },
+    { name: 'Commission Management', path: ADMIN_ROUTES.commissions, icon: Coins },
+    { name: 'Payment Monitoring', path: ADMIN_ROUTES.payments, icon: CreditCard },
+    { name: 'Shopnow4u Shopping Guide', path: ADMIN_ROUTES.shoppingGuide, icon: BookOpen }
+  ]
+
   useEffect(() => {
     if (pageContainerRef.current) {
       pageContainerRef.current.scrollTo({ top: 0, left: 0, behavior: 'instant' })
     }
-  }, [activeTab])
+    const isKnownRoute = Object.values(ADMIN_ROUTES).includes(location.pathname)
+    if (isKnownRoute && !UTILITY_ADMIN_PATHS.has(location.pathname)) {
+      lastNonUtilityPathRef.current = location.pathname
+    }
+  }, [location.pathname])
 
-  const menuItems = [
-    { name: 'Dashboard', icon: LayoutGrid },
-    { name: 'Reports', icon: BarChart3 },
-    { name: 'Admin Management', icon: UserCheck },
-    { name: 'Vendor Management', icon: Store },
-    { name: 'Vendor Business Plans', icon: Briefcase },
-    { name: 'Customer Management', icon: Users },
-    { name: 'Product Management', icon: Package },
-    { name: 'Category Management', icon: Layers },
-    { name: 'Order Management', icon: ClipboardList },
-    { name: 'Permission Management', icon: Key }, // lowercase 'p' as in screenshot
-    { name: 'Offers & Coupons', icon: Percent },
-    { name: 'Commission Management', icon: Coins },
-    { name: 'Payment Monitoring', icon: CreditCard },
-    { name: 'Shopnow4u Shopping Guide', icon: BookOpen }
-  ]
-
-  const normalizeTabName = (tab) => {
-    if (!tab) return 'Dashboard'
-    if (tab === 'Admins Management') return 'Admin Management'
-    if (tab === 'Vendors Management') return 'Vendor Management'
-    if (tab === 'Customers Management') return 'Customer Management'
-    if (tab === 'Orders Management') return 'Order Management'
-    if (tab === 'Permissions Management') return 'Permission Management'
-    if (tab === 'Products Management') return 'Product Management'
-    if (tab === 'Categories Management') return 'Category Management'
-    if (tab === 'Business Plans') return 'Vendor Business Plans'
-    return tab
-  }
-
-  const handleTabClick = (tabName) => {
-    const normalized = normalizeTabName(tabName)
-    if (normalized !== activeTab) {
-      setPrevTab(activeTab)
-      setActiveTab(normalized)
+  const handleTabClick = (target) => {
+    const targetPath = resolveAdminPath(target)
+    if (targetPath !== location.pathname) {
+      navigate(targetPath)
     }
     setShowProfileDropdown(false)
   }
 
-  const renderContent = () => {
-    switch (activeTab) {
-      case 'Dashboard':
-        return <Dashboard onViewAllOrders={() => handleTabClick('Order Management')} onNavigate={handleTabClick} />
-      case 'Reports':
-        return <Reports />
-      case 'Admin Management':
-      case 'Admins Management':
-        return <AdminsManagement />
-      case 'Vendor Management':
-      case 'Vendors Management':
-        return <VendorsManagement onNavigateToPlans={() => handleTabClick('Vendor Business Plans')} />
-      case 'Vendor Business Plans':
-      case 'Business Plans':
-        return <BusinessPlansManagement onNavigate={handleTabClick} />
-      case 'Customer Management':
-      case 'Customers Management':
-        return <CustomersManagement />
-      case 'Product Management':
-      case 'Products Management':
-        return <ProductManagement />
-      case 'Category Management':
-      case 'Categories Management':
-        return <CategoryManagement />
-      case 'Order Management':
-      case 'Orders Management':
-        return <OrdersManagement initialSearchQuery={searchQuery} />
-      case 'Permission Management':
-      case 'Permissions Management':
-        return <PermissionsManagement />
-      case 'Offers & Coupons':
-        return <OffersCoupons />
-      case 'Commission Management':
-        return <CommissionManagement />
-      case 'Payment Monitoring':
-        return <PaymentMonitoring />
-      case 'Shopnow4u Shopping Guide':
-        return <ShopnowShoppingGuide />
-      case 'Notifications':
-        return <Notifications onBack={() => handleTabClick(prevTab && prevTab !== 'Notifications' ? prevTab : 'Dashboard')} />
-      case 'Profile':
-        return (
-          <Profile
-            profileData={profileData}
-            setProfileData={setProfileData}
-            onChangePassword={() => setShowChangePasswordModal(true)}
-            onBack={() => handleTabClick(prevTab && prevTab !== 'Profile' ? prevTab : 'Dashboard')}
-          />
-        )
-      case 'Change Password':
-        return (
-          <ChangePassword
-            isModal={false}
-            profileData={profileData}
-            setProfileData={setProfileData}
-            onLogout={onLogout}
-            onBack={() => handleTabClick(prevTab && prevTab !== 'Change Password' ? prevTab : 'Dashboard')}
-          />
-        )
-      default:
-        // Render a premium looking placeholder for other tabs
-        return (
-          <div className="empty-tab-view">
-            <div className="empty-tab-icon">
-              {React.createElement(
-                (menuItems.find(item => item.name === activeTab)?.icon) || LayoutGrid
-              )}
-            </div>
-            <h2>{activeTab}</h2>
-            <p>This module is currently connected to the live database in read-only sandbox mode. Full management capabilities will be active in production.</p>
-            <button
-              className="edit-profile-btn"
-              onClick={() => setActiveTab('Dashboard')}
-            >
-              Go to Dashboard
-            </button>
-          </div>
-        )
-    }
+  const handleBackFromUtility = () => {
+    const fallbackPath = lastNonUtilityPathRef.current
+    navigate(
+      fallbackPath && !UTILITY_ADMIN_PATHS.has(fallbackPath)
+        ? fallbackPath
+        : ADMIN_ROUTES.dashboard
+    )
   }
 
   return (
@@ -243,16 +164,18 @@ function AdminLayout({ onLogout }) {
         <ul className="sidebar-menu">
           {menuItems.map((item) => {
             const IconComponent = item.icon
-            const isTabActive = normalizeTabName(activeTab) === normalizeTabName(item.name)
             return (
-              <li
-                key={item.name}
-                className={`sidebar-item ${isTabActive ? 'active' : ''}`}
-                onClick={() => handleTabClick(item.name)}
-                title={isSidebarCollapsed ? item.name : undefined}
-              >
-                <IconComponent className="sidebar-item-icon" />
-                {!isSidebarCollapsed && <span className="sidebar-item-text">{item.name}</span>}
+              <li key={item.name} style={{ listStyle: 'none' }}>
+                <NavLink
+                  to={item.path}
+                  className={({ isActive }) => `sidebar-item ${isActive ? 'active' : ''}`}
+                  style={{ textDecoration: 'none' }}
+                  onClick={() => setShowProfileDropdown(false)}
+                  title={isSidebarCollapsed ? item.name : undefined}
+                >
+                  <IconComponent className="sidebar-item-icon" />
+                  {!isSidebarCollapsed && <span className="sidebar-item-text">{item.name}</span>}
+                </NavLink>
               </li>
             )
           })}
@@ -384,7 +307,93 @@ function AdminLayout({ onLogout }) {
 
         {/* Page Content Rendering Area */}
         <main className="page-container" ref={pageContainerRef}>
-          {renderContent()}
+          <Routes>
+            <Route index element={<Navigate to={ADMIN_ROUTES.dashboard} replace />} />
+            <Route
+              path="dashboard"
+              element={
+                <Dashboard
+                  onViewAllOrders={() => handleTabClick('Order Management')}
+                  onNavigate={handleTabClick}
+                />
+              }
+            />
+            <Route path="reports" element={<Reports />} />
+            <Route path="admins" element={<AdminsManagement />} />
+            <Route path="admin-management" element={<Navigate to={ADMIN_ROUTES.admins} replace />} />
+            <Route
+              path="vendors"
+              element={
+                <VendorsManagement
+                  onNavigateToPlans={() => handleTabClick('Vendor Business Plans')}
+                />
+              }
+            />
+            <Route path="vendor-management" element={<Navigate to={ADMIN_ROUTES.vendors} replace />} />
+            <Route
+              path="business-plans"
+              element={<BusinessPlansManagement onNavigate={handleTabClick} />}
+            />
+            <Route path="vendor-business-plans" element={<Navigate to={ADMIN_ROUTES.businessPlans} replace />} />
+            <Route path="customers" element={<CustomersManagement />} />
+            <Route path="customer-management" element={<Navigate to={ADMIN_ROUTES.customers} replace />} />
+            <Route path="products" element={<ProductManagement />} />
+            <Route path="product-management" element={<Navigate to={ADMIN_ROUTES.products} replace />} />
+            <Route path="categories" element={<CategoryManagement />} />
+            <Route path="category-management" element={<Navigate to={ADMIN_ROUTES.categories} replace />} />
+            <Route path="orders" element={<OrdersManagement initialSearchQuery={searchQuery} />} />
+            <Route path="order-management" element={<Navigate to={ADMIN_ROUTES.orders} replace />} />
+            <Route path="permissions" element={<PermissionsManagement />} />
+            <Route path="permission-management" element={<Navigate to={ADMIN_ROUTES.permissions} replace />} />
+            <Route path="offers-coupons" element={<OffersCoupons />} />
+            <Route path="commissions" element={<CommissionManagement />} />
+            <Route path="commission-management" element={<Navigate to={ADMIN_ROUTES.commissions} replace />} />
+            <Route path="payments" element={<PaymentMonitoring />} />
+            <Route path="payment-monitoring" element={<Navigate to={ADMIN_ROUTES.payments} replace />} />
+            <Route path="shopping-guide" element={<ShopnowShoppingGuide />} />
+            <Route path="notifications" element={<Notifications onBack={handleBackFromUtility} />} />
+            <Route
+              path="profile"
+              element={
+                <Profile
+                  profileData={profileData}
+                  setProfileData={setProfileData}
+                  onChangePassword={() => setShowChangePasswordModal(true)}
+                  onBack={handleBackFromUtility}
+                />
+              }
+            />
+            <Route
+              path="change-password"
+              element={
+                <ChangePassword
+                  isModal={false}
+                  profileData={profileData}
+                  setProfileData={setProfileData}
+                  onLogout={onLogout}
+                  onBack={handleBackFromUtility}
+                />
+              }
+            />
+            <Route
+              path="*"
+              element={
+                <div className="empty-tab-view">
+                  <div className="empty-tab-icon">
+                    <LayoutGrid />
+                  </div>
+                  <h2>Page Not Found</h2>
+                  <p>The requested route could not be found.</p>
+                  <button
+                    className="edit-profile-btn"
+                    onClick={() => navigate(ADMIN_ROUTES.dashboard, { replace: true })}
+                  >
+                    Go to Dashboard
+                  </button>
+                </div>
+              }
+            />
+          </Routes>
         </main>
       </div>
 

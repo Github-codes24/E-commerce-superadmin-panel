@@ -1,6 +1,9 @@
 import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react'
 import { LayoutGrid, Eye, Edit, Trash2, Search, ArrowLeft, Upload, Plus, X, ChevronLeft, ChevronRight, ChevronDown, Palette, Calendar, Layers, Tag, Package, CheckCircle2, RotateCw, Mail, Phone, AlertCircle, Check, Maximize2, ZoomIn, ZoomOut, Star, ThumbsUp, MessageSquare, Filter, Sparkles, Truck, Clock, DollarSign, EyeOff } from 'lucide-react'
 import { getAllProducts, getProductById, approveProduct, rejectProduct, createProduct, updateProduct, deleteProduct, updateProductStatus, getAllCategories, createCategory, getAllVendors } from '../services/superAdminService'
+import React, { useState, useRef, useEffect, useMemo } from 'react'
+import { LayoutGrid, Users, UserCheck, ShieldAlert, Eye, Edit, Trash2, Search, ArrowLeft, Upload, Plus, X, ChevronLeft, ChevronRight, ChevronDown, Palette, Calendar, Layers, Tag, Package, CheckCircle2, RotateCw, Mail, Phone, AlertCircle, ToggleLeft, ToggleRight, Check, Maximize2, ZoomIn, ZoomOut, Star, ThumbsUp, MessageSquare, Filter, Sparkles, PackageX, Truck, Clock, DollarSign, EyeOff } from 'lucide-react'
+import { getAllProducts, getProductById, createProduct, updateProduct, deleteProduct, updateProductStatus, approveProduct, rejectProduct, getAllCategories, createCategory, getAllVendors } from '../services/superAdminService'
 import { uploadFileToS3 } from '../services/s3Service'
 import './ProductManagement.css'
 
@@ -1624,6 +1627,91 @@ function ProductManagement() {
         ? new Date(joinedOnValue).toLocaleDateString('en-US', { day: '2-digit', month: 'long', year: 'numeric' })
         : '',
       sales: product.sales ?? product.totalSales ?? 0
+      id: rawId,
+      _id: rawId,
+      name: rawName,
+      productName: rawName,
+      brand: rawBrand,
+      brandName: rawBrand,
+      price: rawPrice,
+      discountPrice: rawDiscountPrice,
+      stock: rawStock,
+      sku: rawSku,
+      color: rawColor,
+      category: rawCategory,
+      vendor: rawVendor,
+      vendorId: p.vendorId,
+      categoryId: p.categoryId,
+      status: rawStatus,
+      approvalStatus: p.adminApprovalStatus || p.approvalStatus || p.productApprovalStatus || (['pending', 'approved', 'rejected'].includes(String(p.status || '').toLowerCase()) ? String(p.status).toLowerCase() : 'pending'),
+      tag: Array.isArray(p.tags) ? p.tags.join(', ') : (p.tag || `${rawCategory}, ${rawBrand}`),
+      returnPolicy: p.returnPolicy || '7 Days Replacement',
+      deliveryTime: p.deliveryTime || p.estimatedDelivery || (rawCategory.toLowerCase().includes('furniture') ? 'Delivery within 5–7 business days' : rawCategory.toLowerCase().includes('jewel') ? 'Delivery within 2–3 business days' : 'Delivery within 3–5 business days'),
+      desc: p.description || p.desc || p.details || `High quality ${rawName} by ${rawBrand}.`,
+      image: primaryImage,
+      images: imagesList,
+      joinedOn: joinedDateFormatted,
+      sales: p.sales || p.totalSales || (rawStock > 0 ? 12 : 0),
+      checked: false
+    }
+  }
+
+  // Fetch All Products from API (/api/superadmin/products)
+  const fetchProducts = async () => {
+    try {
+      setLoading(true)
+      setFetchError(null)
+      const res = await getAllProducts()
+
+      // Robust extraction of products data from any backend response format
+      const productsData = extractProductsList(res)
+
+      const custom = getStoredCustomProducts()
+      const apiFormatted = productsData.map((item, idx) => formatProductItem(item, idx)).filter(Boolean)
+
+      const mergedMap = new Map()
+      // Custom created products first so admin creations always stay at the top
+      custom.forEach(p => {
+        const key = String(p._id || p.id || p.sku || p.name)
+        mergedMap.set(key, p)
+      })
+      apiFormatted.forEach(p => {
+        const key = String(p._id || p.id || p.sku || p.name)
+        if (!mergedMap.has(key)) {
+          mergedMap.set(key, p)
+        }
+      })
+
+      let mergedList = Array.from(mergedMap.values())
+      if (mergedList.length === 0 && !isApiLoaded) {
+        mergedList = custom.length > 0 ? [...custom, ...DEFAULT_PRODUCTS] : DEFAULT_PRODUCTS
+      }
+
+      setProductsList(mergedList)
+      setIsApiLoaded(true)
+
+      const pagination = res?.data?.pagination || res?.pagination || res?.message?.pagination
+      if (pagination) {
+        setPaginationData({
+          currentPage: pagination.currentPage || pagination.page || 1,
+          totalPages: pagination.totalPages || Math.ceil((pagination.total || pagination.totalProducts || mergedList.length) / 10) || 1,
+          totalProducts: pagination.totalProducts !== undefined ? pagination.totalProducts : (pagination.total !== undefined ? pagination.total : mergedList.length),
+          limit: pagination.limit || 10
+        })
+      } else {
+        setPaginationData(prev => ({
+          ...prev,
+          totalProducts: mergedList.length,
+          totalPages: Math.ceil(mergedList.length / 10) || 1
+        }))
+      }
+    } catch (err) {
+      console.error('Failed to fetch products:', err)
+      const errorMsg = err?.response?.data?.message || err?.message || 'Failed to fetch products.'
+      setFetchError(errorMsg)
+      // Keep custom + default products so UI remains interactive
+    } finally {
+      setLoading(false)
     }
   }
 
@@ -1733,6 +1821,9 @@ function ProductManagement() {
   const [productDetailsLoading, setProductDetailsLoading] = useState(false)
   const [productDetailsError, setProductDetailsError] = useState(null)
   const [statusUpdatingId, setStatusUpdatingId] = useState(null)
+  const [approvalUpdatingId, setApprovalUpdatingId] = useState(null)
+  const [rejectionTarget, setRejectionTarget] = useState(null)
+  const [rejectionReason, setRejectionReason] = useState('')
   const [toastMessage, setToastMessage] = useState(null)
 
   // Customer Reviews & Ratings state for View Details page
@@ -1772,6 +1863,47 @@ function ProductManagement() {
     setTimeout(() => {
       setToastMessage(prev => (prev?.text === text ? null : prev))
     }, 4000)
+  }
+
+  const handleProductApproval = async (product, action, reason = '') => {
+    const productId = product._id || product.id
+    if (!productId) return
+    setApprovalUpdatingId(productId)
+    try {
+      const actionRequest = {
+        approved: approveProduct,
+        rejected: rejectProduct
+      }[action]
+      if (!actionRequest) throw new Error('Unsupported product review status.')
+      const result = action === 'rejected'
+        ? await actionRequest(productId, reason)
+        : await actionRequest(productId)
+      const approvalStatus = action
+      setProductsList(prev => prev.map(item =>
+        String(item._id || item.id) === String(productId) ? { ...item, approvalStatus } : item
+      ))
+      showToast(result?.message || `Product ${approvalStatus} successfully.`, 'success')
+      await fetchProducts()
+      return true
+    } catch (err) {
+      console.error(`Failed to set product review status to ${action}:`, err)
+      showToast(err?.response?.data?.message || err?.message || `Failed to set product status to ${action}.`, 'error')
+      return false
+    } finally {
+      setApprovalUpdatingId(null)
+    }
+  }
+
+  const handleRejectSubmit = async (event) => {
+    event.preventDefault()
+    const reason = rejectionReason.trim()
+    if (!reason || !rejectionTarget) return
+
+    const rejected = await handleProductApproval(rejectionTarget, 'rejected', reason)
+    if (rejected) {
+      setRejectionTarget(null)
+      setRejectionReason('')
+    }
   }
 
   const renderToast = () => {
@@ -2160,6 +2292,8 @@ function ProductManagement() {
         return true
       })
   }, [backendCategories])
+    setCurrentPage(1)
+  }, [searchQuery, categoryFilter, statusFilter, approvalFilter])
 
   // Form input states
   const [formData, setFormData] = useState({
@@ -3027,6 +3161,32 @@ function ProductManagement() {
   const displayedPage = Number(paginationData.currentPage) || currentPage
   const startIndex = (displayedPage - 1) * pageLimit
   const paginatedProducts = productsList
+  // Filter products list
+  const filteredProducts = productsList.filter((product) => {
+    const matchesSearch =
+      (product.name || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
+      (product.productName || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
+      (product.vendor || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
+      (product.sku || '').toLowerCase().includes(searchQuery.toLowerCase())
+    const matchesCategory =
+      categoryFilter === 'all'
+        ? true
+        : getCanonicalCategoryKey(product.category) === getCanonicalCategoryKey(categoryFilter)
+    const matchesStatus =
+      statusFilter === 'all' ? true : (product.status || '').trim().toLowerCase() === statusFilter.trim().toLowerCase()
+    const rawApproval = String(product.approvalStatus || product.adminApprovalStatus || '').trim().toLowerCase()
+    const approval = ['pending', 'approved', 'rejected'].includes(rawApproval)
+      ? rawApproval
+      : (['pending', 'approved', 'rejected'].includes(String(product.status || '').trim().toLowerCase()) ? String(product.status).trim().toLowerCase() : '')
+    const matchesApproval = approvalFilter === 'all' || approval === approvalFilter
+    return matchesSearch && matchesCategory && matchesStatus && matchesApproval
+  })
+
+  // Pagination index slicing
+  const totalItems = filteredProducts.length
+  const totalPages = Math.ceil(totalItems / itemsPerPage) || 1
+  const startIndex = (currentPage - 1) * itemsPerPage
+  const paginatedProducts = filteredProducts.slice(startIndex, startIndex + itemsPerPage)
 
   // Reviews stats calculations (memoized)
   const reviewsStats = useMemo(() => {
@@ -4911,6 +5071,7 @@ function ProductManagement() {
             </div>
 
             {/* Approval Filter */}
+            {/* Product approval filter */}
             <div className="product-filter-select-wrapper" style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
               <select
                 className="status-select status-select-input"
@@ -4938,6 +5099,15 @@ function ProductManagement() {
                 <option value="PENDING">Pending</option>
                 <option value="APPROVED">Approved</option>
                 <option value="REJECTED">Rejected</option>
+                onChange={(e) => setApprovalFilter(e.target.value)}
+                style={{ width: '155px', maxWidth: '155px', minWidth: '140px', paddingRight: '30px', textTransform: 'capitalize', appearance: 'none', WebkitAppearance: 'none', cursor: 'pointer' }}
+                title="Filter by approval status"
+                aria-label="Filter by approval status"
+              >
+                <option value="all">All approvals</option>
+                <option value="pending">Pending</option>
+                <option value="approved">Approved</option>
+                <option value="rejected">Rejected</option>
               </select>
               <ChevronDown className="product-filter-chevron" style={{ position: 'absolute', right: '10px', pointerEvents: 'none', width: '14px', height: '14px', color: '#64748b' }} />
             </div>
@@ -4957,6 +5127,7 @@ function ProductManagement() {
                 <th>Status</th>
                 <th>Approval</th>
                 <th style={{ width: '220px', textAlign: 'center' }}>Actions</th>
+                <th style={{ width: '150px', textAlign: 'center' }}>Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -5087,6 +5258,51 @@ function ProductManagement() {
                             </button>
                           </>
                         )}
+                      {(() => {
+                        const approvalValue = String(product.approvalStatus || '').toLowerCase()
+                        const productStatus = String(product.status || '').toLowerCase()
+                        const approval = ['pending', 'approved', 'rejected'].includes(approvalValue)
+                          ? approvalValue
+                          : (['pending', 'approved', 'rejected'].includes(productStatus) ? productStatus : 'pending')
+                        const pending = approval === 'pending'
+                        return (
+                          <span className={`product-approval-badge ${pending ? 'pending' : approval}`}>
+                            {approval ? approval : '—'}
+                          </span>
+                        )
+                      })()}
+                    </td>
+                    <td style={{ textAlign: 'center' }}>
+                      <div className="action-icon-group">
+                        {(() => {
+                          const approvalValue = String(product.approvalStatus || '').toLowerCase()
+                          const productStatus = String(product.status || '').toLowerCase()
+                          const approval = ['pending', 'approved', 'rejected'].includes(approvalValue)
+                            ? approvalValue
+                            : (['pending', 'approved', 'rejected'].includes(productStatus) ? productStatus : 'pending')
+                          const isUpdating = approvalUpdatingId === (product._id || product.id)
+                          return (
+                            <select
+                              className="product-review-select"
+                              value={approval}
+                              disabled={isUpdating}
+                              aria-label={`Review ${product.name || 'product'}`}
+                              onChange={event => {
+                                const action = event.target.value
+                                if (action === 'rejected') {
+                                  setRejectionTarget(product)
+                                  setRejectionReason('')
+                                } else if (action === 'approved') {
+                                  handleProductApproval(product, action)
+                                }
+                              }}
+                            >
+                              <option value="pending" disabled>{isUpdating ? 'Updating…' : 'Pending'}</option>
+                              <option value="approved">{approval === 'approved' ? 'Approved' : 'Approve'}</option>
+                              <option value="rejected">{approval === 'rejected' ? 'Rejected' : 'Reject'}</option>
+                            </select>
+                          )
+                        })()}
                         {/* Eye View details icon */}
                         <button
                           className="btn-action-icon view-details"
@@ -5249,6 +5465,59 @@ function ProductManagement() {
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {rejectionTarget && (
+        <div
+          className="modal-overlay"
+          onClick={() => {
+            if (!approvalUpdatingId) {
+              setRejectionTarget(null)
+              setRejectionReason('')
+            }
+          }}
+        >
+          <form
+            className="product-rejection-modal"
+            onSubmit={handleRejectSubmit}
+            onClick={event => event.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="product-rejection-title"
+          >
+            <h2 id="product-rejection-title">Rejection Reason</h2>
+            <textarea
+              autoFocus
+              value={rejectionReason}
+              onChange={event => setRejectionReason(event.target.value)}
+              placeholder="Enter the reason for rejecting this product"
+              aria-label="Rejection reason"
+              required
+              rows={4}
+              disabled={Boolean(approvalUpdatingId)}
+            />
+            <div className="product-rejection-actions">
+              <button
+                type="button"
+                className="product-rejection-cancel"
+                onClick={() => {
+                  setRejectionTarget(null)
+                  setRejectionReason('')
+                }}
+                disabled={Boolean(approvalUpdatingId)}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="product-rejection-submit"
+                disabled={!rejectionReason.trim() || Boolean(approvalUpdatingId)}
+              >
+                {approvalUpdatingId ? 'Submitting…' : 'Submit'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>
