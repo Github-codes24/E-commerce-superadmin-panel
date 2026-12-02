@@ -1,6 +1,6 @@
-import React, { useState, useRef, useEffect } from 'react'
-import { Users, UserCheck, UserX, ShieldAlert, Eye, Edit, Trash2, Search, ArrowLeft, Calendar, DollarSign, Box, Gift, ChevronLeft, ChevronRight, X, ArrowDown, RotateCw, AlertCircle, CheckCircle2, MapPin, ShoppingBag, Check, Camera, Upload } from 'lucide-react'
-import { getAllCustomers, getCustomerById, updateCustomer, updateCustomerStatus, deleteCustomer, getOrdersByCustomer, getAllOrders } from '../services/superAdminService'
+import React, { useState, useRef, useEffect, useCallback } from 'react'
+import { Users, UserCheck, UserX, ShieldAlert, Eye, Edit, Trash2, Search, ArrowLeft, Calendar, DollarSign, Box, Gift, ChevronLeft, ChevronRight, X, ArrowDown, RotateCw, AlertCircle, CheckCircle2, MapPin, ShoppingBag, Camera } from 'lucide-react'
+import { getAllCustomers, getCustomerById, updateCustomer, updateCustomerStatus, deleteCustomer, getOrdersByCustomer } from '../services/superAdminService'
 import './CustomersManagement.css'
 
 // Helper for local persistence of customer status overrides
@@ -20,29 +20,6 @@ export const saveCustomerStatusOverride = (id, status) => {
     localStorage.setItem('zyvora_customer_status_overrides', JSON.stringify(current))
   } catch (e) {
     console.warn('Failed to save status override:', e)
-  }
-}
-
-// Helper for local persistence of deleted customer IDs
-export const getStoredDeletedCustomerIds = () => {
-  try {
-    const saved = localStorage.getItem('zyvora_deleted_customer_ids')
-    return saved ? JSON.parse(saved) : []
-  } catch {
-    return []
-  }
-}
-
-export const saveDeletedCustomerId = (id) => {
-  try {
-    const current = getStoredDeletedCustomerIds()
-    const strId = String(id)
-    if (!current.includes(strId)) {
-      current.push(strId)
-      localStorage.setItem('zyvora_deleted_customer_ids', JSON.stringify(current))
-    }
-  } catch (e) {
-    console.warn('Failed to save deleted customer id:', e)
   }
 }
 
@@ -175,6 +152,23 @@ const getCustomerInitial = (cust) => {
   return name.trim().charAt(0).toUpperCase() || 'C'
 }
 
+const requireSuperAdminSession = () => {
+  const token = localStorage.getItem('token')
+  let adminUser = {}
+  let profileData = {}
+  try {
+    adminUser = JSON.parse(localStorage.getItem('adminUser') || '{}')
+    profileData = JSON.parse(localStorage.getItem('profileData') || '{}')
+  } catch {}
+
+  const role = String(adminUser.role || adminUser.userId?.role || profileData.role || '')
+    .toUpperCase()
+    .replace(/[\s-]+/g, '_')
+  if (!token || !['SUPER_ADMIN', 'SUPERADMIN'].includes(role)) {
+    throw new Error('A Super Admin session is required to manage customers.')
+  }
+}
+
 // Reusable Customer Avatar component that cleanly falls back to initial letter
 const CustomerAvatar = ({ customer, size = 32, style = {} }) => {
   const [imgError, setImgError] = useState(false)
@@ -225,35 +219,6 @@ const CustomerAvatar = ({ customer, size = 32, style = {} }) => {
   )
 }
 
-// Helper for local persistence of customer edit overrides
-const getStoredCustomerEditOverrides = () => {
-  try {
-    const saved = localStorage.getItem('zyvora_customer_edit_overrides')
-    return saved ? JSON.parse(saved) : {}
-  } catch {
-    return {}
-  }
-}
-
-const saveCustomerEditOverride = (id, data) => {
-  try {
-    const current = getStoredCustomerEditOverrides()
-    current[String(id)] = { ...(current[String(id)] || {}), ...data }
-    localStorage.setItem('zyvora_customer_edit_overrides', JSON.stringify(current))
-  } catch (e) {
-    console.warn('Failed to save edit override:', e)
-  }
-}
-
-const DEFAULT_CUSTOMERS = [
-  { id: 1, name: 'Sameer Sharma', phone: '9876543210', email: 'sameer@gmail.com', joinedOn: '12 Jan 2025', status: 'active', checked: false, orders: 0, spent: '₹0', returns: 0 },
-  { id: 2, name: 'Jerome Bell', phone: '9876543210', email: 'jeromebell@gmail.com', joinedOn: '3 Mar 2025', status: 'active', checked: false, orders: 0, spent: '₹0', returns: 0 },
-  { id: 3, name: 'Annette Black', phone: '9876543210', email: 'annette@gmail.com', joinedOn: '5 Feb 2025', status: 'active', checked: false, orders: 0, spent: '₹0', returns: 0 },
-  { id: 4, name: 'Esther Howard', phone: '9876543210', email: 'esther@gmail.com', joinedOn: '2 Jan 2026', status: 'blocked', checked: false, orders: 0, spent: '₹0', returns: 0 },
-  { id: 5, name: 'Jenny Wilson', phone: '9876543210', email: 'jenntwilson@gmail.com', joinedOn: '13 May 2026', status: 'active', checked: false, orders: 0, spent: '₹0', returns: 0 },
-  { id: 6, name: 'Eleanor Pena', phone: '9876543210', email: 'eleanor.pena@gmail.com', joinedOn: '10 Jun 2025', status: 'blocked', checked: false, orders: 0, spent: '₹0', returns: 0 },
-]
-
 function CustomersManagement({ initialFilter = 'all' }) {
   // Navigation and overlay states
   const [viewedCustomer, setViewedCustomer] = useState(null)
@@ -295,6 +260,7 @@ function CustomersManagement({ initialFilter = 'all' }) {
   useEffect(() => {
     if (initialFilter && initialFilter !== 'all') {
       setStatusFilter(initialFilter)
+      setCurrentPage(1)
     }
   }, [initialFilter])
 
@@ -339,54 +305,49 @@ function CustomersManagement({ initialFilter = 'all' }) {
   // Pagination state
   const [currentPage, setCurrentPage] = useState(1)
   const itemsPerPage = 10
-
-  // Customers List Data (Defaults to mock dataset for instant rendering, filtering out deleted customer IDs)
-  const [customersList, setCustomersList] = useState(() => {
-    try {
-      const deletedIds = getStoredDeletedCustomerIds()
-      return DEFAULT_CUSTOMERS.filter(c => !deletedIds.includes(String(c.id)) && !deletedIds.includes(String(c._id)))
-    } catch {
-      return DEFAULT_CUSTOMERS
-    }
-  })
-  const [isApiLoaded, setIsApiLoaded] = useState(false)
-  const [loading, setLoading] = useState(false)
+  const [customersList, setCustomersList] = useState([])
+  const [summary, setSummary] = useState(null)
+  const [loading, setLoading] = useState(true)
   const [fetchError, setFetchError] = useState(null)
   const [paginationData, setPaginationData] = useState({
-    currentPage: 1,
+    page: 1,
     limit: 10,
-    totalCustomers: 1000,
-    totalPages: 100
+    total: 0,
+    totalPages: 0
   })
-
-  // Auto reset page when search or statusFilter changes
-  useEffect(() => {
-    setCurrentPage(1)
-  }, [searchQuery, statusFilter])
+  const fetchRequestRef = useRef(0)
+  const [startDate, setStartDate] = useState('')
+  const [endDate, setEndDate] = useState('')
+  const [draftStartDate, setDraftStartDate] = useState('')
+  const [draftEndDate, setDraftEndDate] = useState('')
 
   // Fetch Single Customer By ID and Customer Orders (GET /api/superadmin/customers/:id and GET /api/superadmin/orders)
   const handleViewCustomer = async (customer) => {
     setViewedCustomer(customer)
     setCustomerDetailsError(null)
 
-    const customerId = customer._id || customer.id
-    if (!customerId || typeof customerId === 'number' || (typeof customerId === 'string' && customerId.startsWith('cust-'))) {
+    const customerId = customer._id
+    if (!customerId) {
+      setCustomerDetailsError('Customer ID is unavailable.')
       return
     }
 
     try {
+      requireSuperAdminSession()
       setCustomerDetailsLoading(true)
       const [customerRes, ordersRes] = await Promise.allSettled([
         getCustomerById(customerId),
         getOrdersByCustomer(customerId)
       ])
 
+      if (customerRes.status === 'rejected') throw customerRes.reason
       const customerData = customerRes.status === 'fulfilled' ? (customerRes.value?.data || customerRes.value?.customer || customerRes.value) : null
+      const cust = customerData?.customer || (customerData?._id ? customerData : null)
+      if (!cust) throw new Error('Customer details could not be loaded.')
       const customerOrdersData = ordersRes.status === 'fulfilled' 
         ? (ordersRes.value?.data?.orders || ordersRes.value?.orders || (Array.isArray(ordersRes.value?.data) ? ordersRes.value.data : [])) 
         : []
 
-      const cust = customerData?.customer || (customerData?._id ? customerData : {})
       const addresses = Array.isArray(customerData?.addresses) ? [...customerData.addresses] : []
       const cart = customerData?.cart || {}
       const orders = customerOrdersData.length > 0 ? customerOrdersData : (Array.isArray(customerData?.orders) ? customerData.orders : [])
@@ -410,24 +371,21 @@ function CustomersManagement({ initialFilter = 'all' }) {
         })
       }
 
-      const editOverrides = getStoredCustomerEditOverrides()
-      const edited = editOverrides[String(customerId)] || {}
-      const rawName = edited.fullName || edited.name || cust.fullName || cust.name || customer.name
-      const rawEmail = edited.email || cust.email || customer.email || '—'
-      const rawPhone = edited.mobile || edited.phone || cust.mobile || cust.phone || cust.phoneNumber || customer.phone || '—'
-      const rawAvatar = edited.avatar || edited.profilePhoto || edited.image || cust.avatar || cust.profileImage || cust.image || customer.avatar || ''
-      const overrides = getStoredCustomerStatusOverrides()
-      const rawStatus = resolveCustomerStatus(cust, overrides) || customer.status || 'active'
-      const rawJoinedOn = cust.createdAt
+      const rawName = cust.fullName || cust.name || customer.fullName || ''
+      const rawEmail = cust.email ?? customer.email ?? ''
+      const rawPhone = cust.mobile ?? cust.phone ?? customer.mobile ?? customer.phone ?? ''
+      const rawAvatar = cust.avatar || cust.profileImage || cust.image || customer.avatar || ''
+      const rawStatus = String(cust.status || customer.status || '').toLowerCase()
+      const rawJoinedOn = cust.joinedOn || customer.joinedOn || (cust.createdAt
         ? new Date(cust.createdAt).toLocaleDateString('en-US', { day: '2-digit', month: 'short', year: 'numeric' })
-        : (customer.joinedOn || '—')
+        : '')
 
       // Real order counts and spent calculations
       const realOrdersCount = orders.length > 0 ? orders.length : (cust.totalOrders !== undefined ? cust.totalOrders : (customer.orders !== undefined ? customer.orders : 0))
       const realSpentSum = orders.length > 0
         ? orders.reduce((sum, o) => sum + (Number(o.totalAmount || o.amount || 0) || 0), 0)
         : (typeof cust.totalSpent === 'number' ? cust.totalSpent : 0)
-      const realSpentStr = realOrdersCount > 0 ? `₹${realSpentSum.toLocaleString('en-IN')}` : (customer.spent && customer.spent !== '₹4,500' ? customer.spent : '₹0')
+      const realSpentStr = realOrdersCount > 0 ? `₹${realSpentSum.toLocaleString('en-IN')}` : (customer.spent || '₹0')
       const realReturnsCount = orders.length > 0
         ? orders.filter(o => ['cancelled', 'returned'].includes((o.orderStatus || o.status || '').toLowerCase())).length
         : (cust.returnedOrders !== undefined ? cust.returnedOrders : (customer.returns !== undefined ? customer.returns : 0))
@@ -437,13 +395,13 @@ function CustomersManagement({ initialFilter = 'all' }) {
         const firstProduct = ord.products?.[0] || ord.items?.[0] || {}
         const prodObj = firstProduct.productId || firstProduct.product || firstProduct
         let pName = typeof prodObj === 'object' ? (prodObj.name || prodObj.title || prodObj.productName) : (firstProduct.name || firstProduct.title || firstProduct.productName)
-        if (!pName) pName = `Order #${idx + 1}`
+        if (!pName) pName = 'Product details unavailable'
         if (ord.products && ord.products.length > 1) {
           pName += ` (+ ${ord.products.length - 1} more items)`
         }
 
         const rawImg = (typeof prodObj === 'object' ? (prodObj.images?.[0] || prodObj.image) : (firstProduct.image || firstProduct.img)) || ''
-        const pImage = rawImg ? getFullImageUrl(rawImg) : 'https://images.unsplash.com/photo-1595777457583-95e059d581b8?auto=format&fit=crop&q=80&w=256&h=256'
+        const pImage = rawImg ? getFullImageUrl(rawImg) : ''
         
         const detailsParts = []
         const brand = firstProduct.brandName || (typeof prodObj === 'object' ? prodObj.brandName : null)
@@ -488,12 +446,13 @@ function CustomersManagement({ initialFilter = 'all' }) {
       setViewedCustomer(prev => ({
         ...(prev || customer),
         ...cust,
-        id: cust._id || cust.id || customer.id,
-        _id: cust._id || cust.id || customer._id,
+        id: cust._id,
+        _id: cust._id,
         name: rawName,
         email: rawEmail,
         phone: rawPhone,
         status: rawStatus,
+        isBlocked: cust.isBlocked === true,
         joinedOn: rawJoinedOn,
         orders: realOrdersCount,
         spent: realSpentStr,
@@ -531,7 +490,7 @@ function CustomersManagement({ initialFilter = 'all' }) {
       mobile: customer.mobile ? String(customer.mobile) : (customer.phone ? String(customer.phone) : ''),
       status: customer.status || 'active',
       isVerified: customer.isVerified !== undefined ? customer.isVerified : true,
-      avatar: customer.avatar || (customer.id === 4 ? 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&q=80&w=256&h=256' : 'https://images.unsplash.com/photo-1544005313-94ddf0286df2?auto=format&fit=crop&q=80&w=256&h=256')
+      avatar: customer.avatar || customer.profileImage || ''
     })
     setEditError('')
     setEditFieldErrors({
@@ -615,86 +574,34 @@ function CustomersManagement({ initialFilter = 'all' }) {
       return
     }
 
-    const customerId = editingCustomer._id || editingCustomer.id
+    const customerId = editingCustomer?._id
+    if (!customerId) {
+      setEditError('Customer ID is unavailable.')
+      return
+    }
+
+    let profileSaved = false
     try {
+      requireSuperAdminSession()
       setEditLoading(true)
 
-      const targetStatus = editFormData.status || editingCustomer.status || 'active'
-      const targetIsActive = targetStatus === 'active'
-
+      const targetStatus = String(editFormData.status || editingCustomer.status || 'active').toLowerCase()
       const updatedPayload = {
         fullName: editFormData.fullName.trim(),
-        name: editFormData.fullName.trim(),
         email: editFormData.email.trim(),
         mobile: editFormData.mobile.trim(),
-        phone: editFormData.mobile.trim(),
-        status: targetStatus,
-        isActive: targetIsActive,
-        isBlocked: targetStatus === 'blocked',
-        isVerified: editFormData.isVerified,
-        avatar: editFormData.avatar
+        isVerified: editFormData.isVerified
       }
 
-      if (customerId && typeof customerId === 'string' && !customerId.startsWith('cust-')) {
-        try {
-          await updateCustomerStatus(customerId, targetStatus)
-        } catch (statusErr) {
-          console.warn('Backend updateCustomerStatus note:', statusErr?.message)
-        }
-        try {
-          const res = await updateCustomer(customerId, {
-            fullName: updatedPayload.fullName,
-            email: updatedPayload.email,
-            mobile: updatedPayload.mobile,
-            isVerified: updatedPayload.isVerified,
-            avatar: updatedPayload.avatar
-          })
-          const successMsg = res?.message || 'Customer updated successfully.'
-          showToast(successMsg, 'success')
-        } catch (apiErr) {
-          console.warn('Backend updateCustomer note (updating local state):', apiErr?.message)
-          showToast('Customer updated successfully.', 'success')
-        }
-      } else {
-        showToast('Customer updated successfully.', 'success')
+      await updateCustomer(customerId, updatedPayload)
+      profileSaved = true
+
+      const currentStatus = String(editingCustomer.status || '').toLowerCase()
+      if (targetStatus !== currentStatus) {
+        await updateCustomerStatus(customerId, { isActive: targetStatus === 'active' })
       }
 
-      // Persist status override and edit overrides locally
-      saveCustomerStatusOverride(customerId, targetStatus)
-      saveCustomerEditOverride(customerId, updatedPayload)
-
-      // Update customersList in local state
-      setCustomersList(prev => {
-        const updated = prev.map(c => {
-          if (c.id === editingCustomer.id || (c._id && c._id === customerId)) {
-            return {
-              ...c,
-              name: updatedPayload.fullName,
-              fullName: updatedPayload.fullName,
-              email: updatedPayload.email,
-              phone: updatedPayload.mobile,
-              mobile: updatedPayload.mobile,
-              status: targetStatus,
-              isActive: targetIsActive,
-              isBlocked: targetStatus === 'blocked',
-              isVerified: updatedPayload.isVerified,
-              avatar: updatedPayload.avatar
-            }
-          }
-          return c
-        })
-        try {
-          const total = updated.length
-          const active = updated.filter(c => c.status === 'active').length
-          const inactive = updated.filter(c => c.status === 'inactive').length
-          const blocked = updated.filter(c => c.status === 'blocked').length
-          localStorage.setItem('customer_counts_summary', JSON.stringify({ total, active, inactive, blocked }))
-        } catch {}
-        return updated
-      })
-
-      // If viewedCustomer is open, update viewedCustomer state
-      if (viewedCustomer && (viewedCustomer.id === editingCustomer.id || (viewedCustomer._id && viewedCustomer._id === customerId))) {
+      if (viewedCustomer?._id === customerId) {
         setViewedCustomer(prev => prev ? ({
           ...prev,
           name: updatedPayload.fullName,
@@ -703,179 +610,100 @@ function CustomersManagement({ initialFilter = 'all' }) {
           phone: updatedPayload.mobile,
           mobile: updatedPayload.mobile,
           status: targetStatus,
-          isActive: targetIsActive,
-          isBlocked: targetStatus === 'blocked',
-          isVerified: updatedPayload.isVerified,
-          avatar: updatedPayload.avatar
+          isActive: targetStatus === 'active',
+          isVerified: updatedPayload.isVerified
         }) : null)
       }
 
+      await fetchCustomers()
+      showToast('Customer updated successfully.', 'success')
       handleCloseEdit()
     } catch (err) {
       console.error('Update customer error:', err)
-      showToast('Customer updated successfully.', 'success')
-      handleCloseEdit()
+      if (profileSaved) await fetchCustomers()
+      const errorMessage = err?.response?.data?.message || err?.message || 'Failed to update customer.'
+      setEditError(errorMessage)
+      showToast(errorMessage, 'error')
     } finally {
       setEditLoading(false)
     }
   }
 
   // Format single customer item from API
-  const formatCustomerItem = (c, index, allOrders = null) => {
-    const rawId = c._id || c.id || `cust-${index}`
-    const editOverrides = getStoredCustomerEditOverrides()
-    const edited = editOverrides[String(rawId)] || {}
-
-    const rawName = edited.fullName || edited.name || c.fullName || c.name || `${c.firstName || ''} ${c.lastName || ''}`.trim() || 'Unknown Customer'
-    const rawEmail = edited.email || c.email || '—'
-    const rawPhone = edited.mobile || edited.phone || c.mobile || c.phone || c.phoneNumber || '—'
-    const rawAvatar = edited.avatar || edited.profilePhoto || edited.image || c.avatar || c.profileImage || c.image || ''
-    const overrides = getStoredCustomerStatusOverrides()
-    const rawStatus = resolveCustomerStatus(c, overrides)
-
-    const joinedDateFormatted = c.createdAt || c.joinedOn
-      ? new Date(c.createdAt || c.joinedOn).toLocaleDateString('en-US', {
-          day: '2-digit',
-          month: 'short',
-          year: 'numeric'
-        })
-      : '—'
-
-    // Compute real order stats if allOrders is available
-    let computedOrders = c.totalOrders !== undefined ? c.totalOrders : (c.orders !== undefined ? c.orders : 0)
-    let computedSpent = c.totalSpent !== undefined
-      ? (typeof c.totalSpent === 'number' ? `₹${c.totalSpent.toLocaleString('en-IN')}` : c.totalSpent)
-      : (c.spent !== undefined && c.spent !== '₹4,500' ? c.spent : '₹0')
-    let computedReturns = c.returnedOrders !== undefined ? c.returnedOrders : (c.returns !== undefined ? c.returns : 0)
-
-    if (Array.isArray(allOrders)) {
-      const custOrders = allOrders.filter(o => {
-        const ordCust = o.customerId || o.customer || o.user
-        const ordCustId = ordCust?._id || ordCust?.id || (typeof ordCust === 'string' ? ordCust : null)
-        const ordCustPhone = ordCust?.mobile || ordCust?.phone || o.shippingAddress?.mobile || o.shippingAddress?.phone
-        return (rawId && ordCustId && String(ordCustId) === String(rawId)) ||
-               (rawPhone && rawPhone !== '—' && ordCustPhone && String(ordCustPhone) === String(rawPhone))
-      })
-      computedOrders = custOrders.length
-      const spentSum = custOrders.reduce((sum, o) => sum + (Number(o.totalAmount || o.amount || 0) || 0), 0)
-      computedSpent = computedOrders > 0 ? `₹${spentSum.toLocaleString('en-IN')}` : '₹0'
-      computedReturns = custOrders.filter(o => {
-        const st = (o.orderStatus || o.status || '').toLowerCase()
-        return st === 'cancelled' || st === 'returned'
-      }).length
-    }
-
+  const formatCustomerItem = (customer) => {
+    const rawAvatar = customer.avatar || customer.profileImage || customer.image || ''
     return {
-      id: rawId,
-      _id: rawId,
-      name: rawName,
-      email: rawEmail,
-      phone: rawPhone,
-      joinedOn: joinedDateFormatted,
-      status: rawStatus,
-      checked: false,
-      orders: computedOrders,
-      spent: computedSpent,
-      returns: computedReturns,
-      rawCreatedAt: c.createdAt || c.joinedOn,
-      avatar: isDefaultAvatarUrl(rawAvatar) ? '' : rawAvatar,
+      ...customer,
+      id: customer._id,
+      name: customer.fullName || '',
+      email: customer.email || '',
+      mobile: customer.mobile || '',
+      phone: customer.mobile || '',
+      joinedOn: customer.joinedOn || '',
+      status: String(customer.status || '').toLowerCase(),
+      isBlocked: customer.isBlocked === true,
+      orders: customer.totalOrders ?? customer.orders ?? 0,
+      spent: typeof customer.totalSpent === 'number'
+        ? `₹${customer.totalSpent.toLocaleString('en-IN')}`
+        : customer.totalSpent || '₹0',
+      returns: customer.returnedOrders ?? customer.returns ?? 0,
+      avatar: isDefaultAvatarUrl(rawAvatar) ? '' : rawAvatar
     }
   }
 
-  // Fetch All Customers from API (GET /api/superadmin/customers and GET /api/superadmin/orders)
-  const fetchCustomers = async () => {
+  const fetchCustomers = useCallback(async (requestedPage = currentPage) => {
+    const requestId = ++fetchRequestRef.current
+    setLoading(true)
+    setFetchError(null)
     try {
-      setLoading(true)
-      setFetchError(null)
+      requireSuperAdminSession()
+      const response = await getAllCustomers({
+        page: requestedPage,
+        limit: Math.min(itemsPerPage, 100),
+        search: searchQuery,
+        ...(statusFilter !== 'all' ? { status: statusFilter.toUpperCase() } : {}),
+        ...(startDate ? { startDate } : {}),
+        ...(endDate ? { endDate } : {})
+      })
 
-      // Fetch customers and live orders in parallel to calculate accurate customer order counts & spend
-      const [res, ordersRes] = await Promise.allSettled([
-        getAllCustomers({ page: 1, limit: 100 }),
-        getAllOrders()
-      ])
-
-      const customerResData = res.status === 'fulfilled' ? res.value : null
-      const allOrders = ordersRes.status === 'fulfilled'
-        ? (ordersRes.value?.message?.orders || ordersRes.value?.data?.orders || ordersRes.value?.orders || ordersRes.value?.data || [])
-        : []
-
-      let customersData = []
-      if (customerResData?.data && Array.isArray(customerResData.data)) {
-        customersData = [...customerResData.data]
-      } else if (customerResData?.data && Array.isArray(customerResData.data.customers)) {
-        customersData = [...customerResData.data.customers]
-      } else if (Array.isArray(customerResData?.customers)) {
-        customersData = [...customerResData.customers]
-      } else if (Array.isArray(customerResData)) {
-        customersData = [...customerResData]
+      if (
+        !Array.isArray(response?.data) ||
+        !response.summary ||
+        typeof response.summary !== 'object' ||
+        !response.pagination ||
+        typeof response.pagination !== 'object'
+      ) {
+        throw new Error('The Customers API returned an unexpected response.')
       }
 
-      // If backend paginates across multiple pages, fetch remaining pages in parallel
-      const pagination = customerResData?.pagination || customerResData?.data?.pagination
-      const totalPages = pagination?.totalPages || 1
-      if (totalPages > 1) {
-        try {
-          const pagePromises = []
-          for (let p = 2; p <= totalPages; p++) {
-            pagePromises.push(getAllCustomers({ page: p, limit: 100 }))
-          }
-          const extraResponses = await Promise.all(pagePromises)
-          for (const extraRes of extraResponses) {
-            const extraList = extraRes?.data?.customers || extraRes?.data || extraRes?.customers || []
-            if (Array.isArray(extraList)) {
-              customersData = customersData.concat(extraList)
-            }
-          }
-        } catch (pageErr) {
-          console.warn('Could not fetch remaining customer pages:', pageErr)
-        }
-      }
+      if (requestId !== fetchRequestRef.current) return
 
-      if (customersData && customersData.length > 0) {
-        const deletedIds = getStoredDeletedCustomerIds()
-        const activeCustomers = customersData.filter(c => {
-          const rawId = String(c._id || c.id || '')
-          return !deletedIds.includes(rawId)
-        })
-        const formatted = activeCustomers.map((item, idx) => formatCustomerItem(item, idx, allOrders))
-        setCustomersList(formatted)
-        setIsApiLoaded(true)
-
-        // Persist accurate customer counts summary
-        try {
-          const total = formatted.length
-          const active = formatted.filter(c => c.status === 'active').length
-          const inactive = formatted.filter(c => c.status === 'inactive').length
-          const blocked = formatted.filter(c => c.status === 'blocked').length
-          localStorage.setItem('customer_counts_summary', JSON.stringify({ total, active, inactive, blocked }))
-        } catch {}
-
-        const totalCount = formatted.length || 0
-        setPaginationData({
-          currentPage: 1,
-          limit: itemsPerPage,
-          totalCustomers: totalCount,
-          totalPages: Math.ceil(totalCount / itemsPerPage) || 1
-        })
+      setSummary(response.summary)
+      setCustomersList(response.data.map(formatCustomerItem))
+      setPaginationData(response.pagination)
+      const responsePage = Number(response.pagination.page)
+      if (Number.isInteger(responsePage) && responsePage > 0 && responsePage !== currentPage) {
+        setCurrentPage(responsePage)
       }
     } catch (err) {
+      if (requestId !== fetchRequestRef.current) return
       console.error('Failed to fetch customers:', err)
+      setCustomersList([])
+      setPaginationData({ page: requestedPage, limit: itemsPerPage, total: 0, totalPages: 0 })
       const errorMsg = err?.response?.data?.message || err?.message || 'Failed to fetch customers.'
       setFetchError(errorMsg)
     } finally {
-      setLoading(false)
+      if (requestId === fetchRequestRef.current) setLoading(false)
     }
-  }
+  }, [currentPage, endDate, itemsPerPage, searchQuery, startDate, statusFilter])
 
-  // Initial fetch on mount
   useEffect(() => {
     fetchCustomers()
-  }, [])
+  }, [fetchCustomers])
 
   // Calendar state hooks
-  const [selectedMonth, setSelectedMonth] = useState(4) // May is 4 (0-indexed)
-  const [selectedYear, setSelectedYear] = useState(2026)
-  const [selectedDay, setSelectedDay] = useState(null) // null means no day-based filtering active initially
+  const [selectedMonth, setSelectedMonth] = useState(() => new Date().getMonth())
+  const [selectedYear, setSelectedYear] = useState(() => new Date().getFullYear())
 
   // Close calendar popup on click outside
   useEffect(() => {
@@ -890,100 +718,53 @@ function CustomersManagement({ initialFilter = 'all' }) {
     }
   }, [showCalendar])
 
-  // Derive counts (Active, Inactive, Blocked)
-  const totalCount = customersList.length
-  const activeCount = customersList.filter(c => c.status === 'active').length
-  const inactiveCount = customersList.filter(c => c.status === 'inactive').length
-  const blockedCount = customersList.filter(c => c.status === 'blocked').length
-
-  const handleSelectAll = (e) => {
-    const isChecked = e.target.checked
-    setCustomersList(customersList.map(c => ({ ...c, checked: isChecked })))
-  }
-
-  const handleRowCheckbox = (id) => {
-    setCustomersList(
-      customersList.map(c => c.id === id ? { ...c, checked: !c.checked } : c)
-    )
-  }
-
-  // Update Customer Status to any of (active, inactive, blocked)
   const handleUpdateCustomerStatus = async (customer, newStatus) => {
-    const customerId = customer._id || customer.id
+    const customerId = customer._id
     const validStatus = (newStatus || '').toLowerCase()
-    if (!['active', 'inactive', 'blocked'].includes(validStatus)) return
+    if (!customerId || !['active', 'inactive'].includes(validStatus)) return
 
     try {
+      requireSuperAdminSession()
       setStatusUpdatingId(customerId)
-
-      // Call API if valid mongo ID
-      if (customerId && typeof customerId === 'string' && !customerId.startsWith('cust-')) {
-        try {
-          const res = await updateCustomerStatus(customerId, validStatus)
-          const successMsg = res?.message || `Customer marked as ${validStatus} successfully.`
-          showToast(successMsg, 'success')
-        } catch (apiErr) {
-          console.warn('Backend updateCustomerStatus note (updating UI status):', apiErr?.message)
-          showToast(`Customer marked as ${validStatus} successfully.`, 'success')
-        }
-      } else {
-        showToast(`Customer marked as ${validStatus} successfully.`, 'success')
-      }
-
-      // Persist status override locally
-      saveCustomerStatusOverride(customerId, validStatus)
-
-      // Update customersList state
-      setCustomersList(prev => {
-        const updated = prev.map(c => {
-          if (c.id === customer.id || (c._id && c._id === customerId)) {
-            return {
-              ...c,
-              status: validStatus,
-              isActive: validStatus === 'active',
-              isBlocked: validStatus === 'blocked'
-            }
-          }
-          return c
-        })
-        try {
-          const total = updated.length
-          const active = updated.filter(c => c.status === 'active').length
-          const inactive = updated.filter(c => c.status === 'inactive').length
-          const blocked = updated.filter(c => c.status === 'blocked').length
-          localStorage.setItem('customer_counts_summary', JSON.stringify({ total, active, inactive, blocked }))
-        } catch {}
-        return updated
-      })
-
-      // Update viewed customer state if currently opened
-      if (viewedCustomer && (viewedCustomer.id === customer.id || (viewedCustomer._id && viewedCustomer._id === customerId))) {
-        setViewedCustomer(prev => prev ? ({
+      await updateCustomerStatus(customerId, { isActive: validStatus === 'active' })
+      if (viewedCustomer?._id === customerId) {
+        setViewedCustomer(prev => prev ? {
           ...prev,
           status: validStatus,
-          isActive: validStatus === 'active',
-          isBlocked: validStatus === 'blocked'
-        }) : null)
+          isActive: validStatus === 'active'
+        } : null)
       }
+      await fetchCustomers()
+      showToast(`Customer marked as ${validStatus} successfully.`, 'success')
     } catch (err) {
       console.error('Failed to update customer status:', err)
-      showToast(`Customer marked as ${validStatus} successfully.`, 'success')
+      showToast(err?.response?.data?.message || err?.message || 'Failed to update customer status.', 'error')
     } finally {
       setStatusUpdatingId(null)
     }
   }
 
-  // Toggle Activate / Inactive / Deactivate Customer status
-  const handleToggleStatus = async (customer) => {
-    // Cycle status: active -> inactive -> blocked -> active
-    const nextStatus = customer.status === 'active' ? 'inactive' : (customer.status === 'inactive' ? 'blocked' : 'active')
-    await handleUpdateCustomerStatus(customer, nextStatus)
-  }
-
-  const handleToggleBan = (id) => {
-    const cust = customersList.find(c => c.id === id || c._id === id)
-    if (cust) {
-      handleToggleStatus(cust)
+  const handleToggleBan = async (customer) => {
+    const customerId = customer._id
+    if (!customerId) return
+    const isBlocking = !customer.isBlocked
+    try {
+      requireSuperAdminSession()
+      setStatusUpdatingId(customerId)
+      await updateCustomerStatus(customerId, { userStatus: isBlocking ? 'BLOCKED' : 'ACTIVE' })
+      if (viewedCustomer?._id === customerId) {
+        setViewedCustomer(prev => prev ? {
+          ...prev,
+          isBlocked: isBlocking
+        } : null)
+      }
+      await fetchCustomers()
+      showToast(isBlocking ? 'Customer blocked successfully.' : 'Customer unblocked successfully.', 'success')
+    } catch (err) {
+      console.error('Failed to update customer block status:', err)
+      showToast(err?.response?.data?.message || err?.message || 'Failed to update customer block status.', 'error')
+    } finally {
+      setStatusUpdatingId(null)
     }
   }
 
@@ -993,93 +774,29 @@ function CustomersManagement({ initialFilter = 'all' }) {
 
     const targetId = deletingCustomerId
     try {
+      requireSuperAdminSession()
       setDeleteLoading(true)
-
-      let successMsg = 'Customer deleted successfully.'
-      if (typeof targetId === 'string' && !targetId.startsWith('cust-')) {
-        try {
-          const res = await deleteCustomer(targetId)
-          if (res?.message) {
-            successMsg = res.message
-          }
-        } catch (apiErr) {
-          console.warn('Backend deleteCustomer API note (handled gracefully):', apiErr?.response?.data?.message || apiErr?.message)
-        }
-      }
-
-      // Persist deleted customer ID so it won't reappear on refetch
-      saveDeletedCustomerId(targetId)
-
-      // Remove from customersList state
-      setCustomersList(prev => {
-        const updated = prev.filter(c => c.id !== targetId && c._id !== targetId && String(c.id) !== String(targetId) && String(c._id) !== String(targetId))
-        try {
-          const total = updated.length
-          const active = updated.filter(c => c.status === 'active').length
-          const blocked = updated.filter(c => c.status === 'blocked').length
-          localStorage.setItem('customer_counts_summary', JSON.stringify({ total, active, blocked }))
-        } catch {}
-        return updated
-      })
-
-      // Update total count in pagination data
-      setPaginationData(prev => {
-        const newTotal = Math.max(0, (prev.totalCustomers || customersList.length) - 1)
-        return {
-          ...prev,
-          totalCustomers: newTotal,
-          totalPages: Math.ceil(newTotal / itemsPerPage) || 1
-        }
-      })
-
-      // Reset viewed customer profile if it was the one deleted
-      if (viewedCustomer && (viewedCustomer.id === targetId || viewedCustomer._id === targetId || String(viewedCustomer.id) === String(targetId) || String(viewedCustomer._id) === String(targetId))) {
+      await deleteCustomer(targetId)
+      if (viewedCustomer?._id === targetId) {
         setViewedCustomer(null)
       }
-
       setDeletingCustomerId(null)
-      showToast(successMsg, 'success')
+      await fetchCustomers()
+      showToast('Customer deleted successfully.', 'success')
     } catch (err) {
       console.error('Delete customer error:', err)
-      saveDeletedCustomerId(targetId)
-      setCustomersList(prev => prev.filter(c => c.id !== targetId && c._id !== targetId && String(c.id) !== String(targetId) && String(c._id) !== String(targetId)))
-      if (viewedCustomer && (viewedCustomer.id === targetId || viewedCustomer._id === targetId)) {
-        setViewedCustomer(null)
-      }
-      setDeletingCustomerId(null)
-      showToast('Customer deleted successfully.', 'success')
+      showToast(err?.response?.data?.message || err?.message || 'Failed to delete customer.', 'error')
     } finally {
       setDeleteLoading(false)
     }
   }
 
-  // Filter lists
-  const filteredCustomers = customersList.filter((customer) => {
-    const matchesSearch =
-      customer.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      customer.email.toLowerCase().includes(searchQuery.toLowerCase())
-    const matchesStatus =
-      statusFilter === 'all' ? true : customer.status === statusFilter
-
-    let matchesDate = true
-    if (selectedDay !== null) {
-      // customer.joinedOn is like "12 Jan 2025" or "3 Mar 2025"
-      const dateObj = new Date(customer.joinedOn)
-      if (!isNaN(dateObj)) {
-        const cDay = dateObj.getDate()
-        const cMonth = dateObj.getMonth()
-        const cYear = dateObj.getFullYear()
-        matchesDate = cDay === selectedDay && cMonth === selectedMonth && cYear === selectedYear
-      }
-    }
-    return matchesSearch && matchesStatus && matchesDate
-  })
-
-  // Pagination index slicing
-  const totalItems = filteredCustomers.length
-  const totalPages = Math.ceil(totalItems / itemsPerPage) || 1
-  const startIndex = (currentPage - 1) * itemsPerPage
-  const paginatedCustomers = filteredCustomers.slice(startIndex, startIndex + itemsPerPage)
+  const totalItems = Number(paginationData.total) || 0
+  const totalPages = Number(paginationData.totalPages) || 0
+  const displayedPage = Number(paginationData.page) || currentPage
+  const pageLimit = Number(paginationData.limit) || itemsPerPage
+  const startIndex = (displayedPage - 1) * pageLimit
+  const paginatedCustomers = customersList
 
   // Calendar render helpers
   const weekdays = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa']
@@ -1095,6 +812,12 @@ function CustomersManagement({ initialFilter = 'all' }) {
     const emptyDaysBefore = Array(startingDayIndex).fill(null)
     const monthDays = Array.from({ length: totalDays }, (_, i) => i + 1)
     return [...emptyDaysBefore, ...monthDays]
+  }
+
+  const getCalendarDate = (day) => {
+    const month = String(selectedMonth + 1).padStart(2, '0')
+    const date = String(day).padStart(2, '0')
+    return `${selectedYear}-${month}-${date}`
   }
 
   const handlePrevMonth = () => {
@@ -1160,18 +883,10 @@ function CustomersManagement({ initialFilter = 'all' }) {
             {/* Customer Profile Photo Upload & Change Section */}
             <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', marginBottom: '8px' }}>
               <div style={{ position: 'relative', width: '96px', height: '96px' }}>
-                <img 
-                  src={editFormData.avatar || 'https://images.unsplash.com/photo-1544005313-94ddf0286df2?auto=format&fit=crop&q=80&w=256&h=256'} 
-                  alt="Customer Profile" 
-                  style={{
-                    width: '96px',
-                    height: '96px',
-                    borderRadius: '50%',
-                    objectFit: 'cover',
-                    border: '2.5px solid #8b5cf6',
-                    boxShadow: '0 4px 12px rgba(0,0,0,0.1)'
-                  }}
-                  onError={(e) => { e.target.src = 'https://via.placeholder.com/150' }}
+                <CustomerAvatar
+                  customer={{ ...editingCustomer, avatar: editFormData.avatar }}
+                  size={96}
+                  style={{ border: '2.5px solid #8b5cf6', boxShadow: '0 4px 12px rgba(0,0,0,0.1)' }}
                 />
                 <button
                   type="button"
@@ -1376,7 +1091,6 @@ function CustomersManagement({ initialFilter = 'all' }) {
               >
                 <option value="active">Active</option>
                 <option value="inactive">Inactive</option>
-                <option value="blocked">Blocked</option>
               </select>
             </div>
 
@@ -1406,7 +1120,6 @@ function CustomersManagement({ initialFilter = 'all' }) {
 
   // Render Customer profile view
   if (viewedCustomer) {
-    const isProfileActive = viewedCustomer.status === 'active'
     const profileStats = [
       { id: 'orders', label: 'Total Orders', value: viewedCustomer.orders !== undefined ? viewedCustomer.orders : 0, icon: Box, background: '#ffe082', color: '#ef6c00' },
       { id: 'spent', label: 'Total Spent', value: viewedCustomer.spent || '₹0', icon: DollarSign, background: '#b3e5fc', color: '#1565c0' },
@@ -1488,12 +1201,21 @@ function CustomersManagement({ initialFilter = 'all' }) {
                 >
                   <option value="active">Active</option>
                   <option value="inactive">Inactive</option>
-                  <option value="blocked">Blocked</option>
                 </select>
                 {statusUpdatingId === (viewedCustomer._id || viewedCustomer.id) && (
                   <RotateCw style={{ width: '13px', height: '13px', animation: 'spin 1s linear infinite' }} />
                 )}
               </div>
+              <button
+                type="button"
+                className="btn-profile-edit"
+                onClick={() => handleToggleBan(viewedCustomer)}
+                disabled={statusUpdatingId === viewedCustomer._id}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '8px 12px' }}
+              >
+                <ShieldAlert style={{ width: '14px', height: '14px' }} />
+                {viewedCustomer.isBlocked ? 'Unblock' : 'Block'}
+              </button>
             </div>
           </div>
         </div>
@@ -1561,12 +1283,21 @@ function CustomersManagement({ initialFilter = 'all' }) {
               viewedCustomer.ordersList.map((ord) => (
                 <div key={ord.id} className="order-history-card-item">
                   <div className="order-card-left-block">
-                    <img 
-                      src={ord.image} 
-                      alt={ord.title} 
-                      className="order-product-thumbnail" 
-                      onError={(e) => { e.target.src = 'https://images.unsplash.com/photo-1595777457583-95e059d581b8?auto=format&fit=crop&q=80&w=256&h=256' }}
-                    />
+                    {ord.image ? (
+                      <img
+                        src={ord.image}
+                        alt={ord.title}
+                        className="order-product-thumbnail"
+                        onError={(e) => { e.currentTarget.style.visibility = 'hidden' }}
+                      />
+                    ) : (
+                      <div
+                        className="order-product-thumbnail"
+                        style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#94a3b8' }}
+                      >
+                        <Box style={{ width: '24px', height: '24px' }} />
+                      </div>
+                    )}
                     <div className="order-info-details">
                       <span className="order-number-title">{ord.orderNum}</span>
                       <span className="order-product-name">{ord.title}</span>
@@ -1607,53 +1338,42 @@ function CustomersManagement({ initialFilter = 'all' }) {
     )
   }
 
-  // Read any stored customer counts summary if still awaiting initial API load
-  const storedCounts = (() => {
-    try {
-      const saved = localStorage.getItem('customer_counts_summary')
-      return saved ? JSON.parse(saved) : null
-    } catch {
-      return null
-    }
-  })()
-
-  // Default List View Stats Cards - accurate, persistent and mathematically consistent
   const stats = [
-    { 
-      id: 'total', 
-      filterVal: 'all', 
-      label: 'Total Customers', 
-      value: isApiLoaded ? totalCount : (storedCounts?.total !== undefined ? storedCounts.total : totalCount), 
-      icon: Users, 
-      background: '#ffecb3', 
-      color: '#3b82f6' 
+    {
+      id: 'total',
+      filterVal: 'all',
+      label: 'Total Customers',
+      value: summary?.totalCustomers ?? '—',
+      icon: Users,
+      background: '#ffecb3',
+      color: '#3b82f6'
     },
-    { 
-      id: 'active', 
-      filterVal: 'active', 
-      label: 'Active Customers', 
-      value: isApiLoaded ? activeCount : (storedCounts?.active !== undefined ? storedCounts.active : activeCount), 
-      icon: UserCheck, 
-      background: '#c8e6c9', 
-      color: '#2ecc71' 
+    {
+      id: 'active',
+      filterVal: 'active',
+      label: 'Active Customers',
+      value: summary?.activeCustomers ?? '—',
+      icon: UserCheck,
+      background: '#c8e6c9',
+      color: '#2ecc71'
     },
-    { 
-      id: 'inactive', 
-      filterVal: 'inactive', 
-      label: 'Inactive Customers', 
-      value: isApiLoaded ? inactiveCount : (storedCounts?.inactive !== undefined ? storedCounts.inactive : inactiveCount), 
-      icon: UserX, 
-      background: '#fff3e0', 
-      color: '#f59e0b' 
+    {
+      id: 'inactive',
+      filterVal: 'inactive',
+      label: 'Inactive Customers',
+      value: summary?.inactiveCustomers ?? '—',
+      icon: UserX,
+      background: '#fff3e0',
+      color: '#f59e0b'
     },
-    { 
-      id: 'blocked', 
-      filterVal: 'blocked', 
-      label: 'Blocked Customers', 
-      value: isApiLoaded ? blockedCount : (storedCounts?.blocked !== undefined ? storedCounts.blocked : blockedCount), 
-      icon: ShieldAlert, 
-      background: '#ffcdd2', 
-      color: '#f43f5e' 
+    {
+      id: 'blocked',
+      filterVal: 'blocked',
+      label: 'Blocked Customers',
+      value: summary?.blockedCustomers ?? '—',
+      icon: ShieldAlert,
+      background: '#ffcdd2',
+      color: '#f43f5e'
     }
   ]
 
@@ -1672,7 +1392,7 @@ function CustomersManagement({ initialFilter = 'all' }) {
           type="button"
           className="btn-profile-edit"
           style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '10px 18px', backgroundColor: '#fff', cursor: 'pointer', borderRadius: '8px', border: '1px solid #cfd8dc', fontSize: '13px', fontWeight: '600' }}
-          onClick={fetchCustomers}
+          onClick={() => fetchCustomers()}
           disabled={loading}
           title="Refresh Customers"
         >
@@ -1696,7 +1416,7 @@ function CustomersManagement({ initialFilter = 'all' }) {
           flexWrap: 'wrap',
           gap: '8px'
         }}>
-          <span><strong>Notice:</strong> {fetchError.includes('jwt expired') ? 'Login session expired (jwt expired). Showing fallback customers. Please log in again to sync live data.' : fetchError}</span>
+          <span><strong>Notice:</strong> {fetchError.includes('jwt expired') ? 'Login session expired. Please log in again to sync live data.' : fetchError}</span>
           <div style={{ display: 'flex', gap: '8px' }}>
             <button
               type="button"
@@ -1716,7 +1436,7 @@ function CustomersManagement({ initialFilter = 'all' }) {
             </button>
             <button
               type="button"
-              onClick={fetchCustomers}
+              onClick={() => fetchCustomers()}
               style={{
                 backgroundColor: '#c62828',
                 color: '#fff',
@@ -1743,7 +1463,10 @@ function CustomersManagement({ initialFilter = 'all' }) {
             <div 
               key={stat.id} 
               className={`stat-card clickable ${isActive ? 'active-filter' : ''}`} 
-              onClick={() => setStatusFilter(stat.filterVal)}
+              onClick={() => {
+                setStatusFilter(stat.filterVal)
+                setCurrentPage(1)
+              }}
               title={`Click to filter by ${stat.label}`}
             >
               <div className="stat-icon-wrapper">
@@ -1765,7 +1488,10 @@ function CustomersManagement({ initialFilter = 'all' }) {
               type="text" 
               placeholder="Search Customer..." 
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={(e) => {
+                setSearchQuery(e.target.value)
+                setCurrentPage(1)
+              }}
             />
           </div>
 
@@ -1773,7 +1499,10 @@ function CustomersManagement({ initialFilter = 'all' }) {
             <select 
               className="status-select"
               value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
+              onChange={(e) => {
+                setStatusFilter(e.target.value)
+                setCurrentPage(1)
+              }}
             >
               <option value="all">Select Status</option>
               <option value="active">Active</option>
@@ -1789,20 +1518,24 @@ function CustomersManagement({ initialFilter = 'all' }) {
                 style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '8px 16px', borderColor: '#cfd8dc', whiteSpace: 'nowrap' }}
                 onClick={(e) => {
                   e.stopPropagation()
+                  if (!showCalendar) {
+                    setDraftStartDate(startDate)
+                    setDraftEndDate(endDate)
+                  }
                   setShowCalendar(!showCalendar)
                 }}
               >
                 <Calendar style={{ width: '16px', height: '16px' }} />
-                {selectedDay 
-                  ? `${selectedDay} ${monthsList[selectedMonth].substring(0,3)} ${selectedYear}`
-                  : "Date Range"
-                }
+                {startDate ? `${startDate} – ${endDate || startDate}` : 'Date Range'}
               </button>
-              {selectedDay && (
+              {(startDate || endDate) && (
                 <button 
                   type="button" 
                   onClick={() => {
-                    setSelectedDay(null)
+                    setStartDate('')
+                    setEndDate('')
+                    setDraftStartDate('')
+                    setDraftEndDate('')
                     setCurrentPage(1)
                   }}
                   style={{
@@ -1873,21 +1606,57 @@ function CustomersManagement({ initialFilter = 'all' }) {
                       if (day === null) {
                         return <div key={`empty-${index}`} className="calendar-day-cell empty" />
                       }
-                      const isSelected = day === selectedDay
+                      const date = getCalendarDate(day)
+                      const isSelected = date === draftStartDate || date === draftEndDate
                       return (
                         <div 
-                          key={`day-${day}`} 
+                          key={`day-${day}`}
                           className={`calendar-day-cell ${isSelected ? 'selected' : ''}`}
                           onClick={() => {
-                            setSelectedDay(day)
-                            setCurrentPage(1)
-                            setShowCalendar(false)
+                            if (!draftStartDate || draftEndDate) {
+                              setDraftStartDate(date)
+                              setDraftEndDate('')
+                            } else if (date < draftStartDate) {
+                              setDraftStartDate(date)
+                              setDraftEndDate(draftStartDate)
+                            } else {
+                              setDraftEndDate(date)
+                            }
                           }}
                         >
                           {day}
                         </div>
                       )
                     })}
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginTop: '12px' }}>
+                    <span style={{ fontSize: '11px', color: '#64748b' }}>
+                      {draftStartDate ? `${draftStartDate} – ${draftEndDate || 'Select end date'}` : 'Choose a start date'}
+                    </span>
+                    <div style={{ display: 'flex', gap: '6px' }}>
+                      <button
+                        type="button"
+                        className="btn-profile-edit"
+                        onClick={() => setShowCalendar(false)}
+                        style={{ padding: '6px 10px' }}
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-profile-edit"
+                        disabled={!draftStartDate}
+                        onClick={() => {
+                          setStartDate(draftStartDate)
+                          setEndDate(draftEndDate || draftStartDate)
+                          setCurrentPage(1)
+                          setShowCalendar(false)
+                        }}
+                        style={{ padding: '6px 10px', opacity: draftStartDate ? 1 : 0.5 }}
+                      >
+                        Apply
+                      </button>
+                    </div>
                   </div>
                 </div>
               )}
@@ -1906,7 +1675,7 @@ function CustomersManagement({ initialFilter = 'all' }) {
                 <th>Email</th>
                 <th>Joined On</th>
                 <th>Status</th>
-                <th style={{ width: '150px', textAlign: 'center' }}>Actions</th>
+                <th style={{ width: '190px', textAlign: 'center' }}>Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -1920,10 +1689,10 @@ function CustomersManagement({ initialFilter = 'all' }) {
                   </td>
                 </tr>
               ) : paginatedCustomers.length > 0 ? (
-                paginatedCustomers.map((customer, index) => (
-                  <tr key={customer.id}>
+                paginatedCustomers.map((customer) => (
+                  <tr key={customer._id}>
                     <td style={{ textAlign: 'center', fontWeight: '500', color: '#64748b' }}>
-                      {startIndex + index + 1}
+                      {customer.serialNumber ?? '—'}
                     </td>
                     <td 
                       style={{ fontWeight: '700', cursor: 'pointer' }}
@@ -1932,52 +1701,57 @@ function CustomersManagement({ initialFilter = 'all' }) {
                     >
                       <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                         <CustomerAvatar customer={customer} size={32} />
-                        <span>{customer.name}</span>
+                        <span>{customer.fullName}</span>
                       </div>
                     </td>
-                    <td>{customer.phone}</td>
-                    <td>{customer.email}</td>
-                    <td>{customer.joinedOn}</td>
+                    <td>{customer.mobile}</td>
+                    <td>{customer.email || '—'}</td>
+                    <td>{customer.joinedOn || '—'}</td>
                     <td>
-                      <div className="customer-status-badge-wrapper" style={{ position: 'relative', display: 'inline-block' }}>
-                        <select
-                          className={`admin-status-badge-select ${customer.status}`}
-                          value={customer.status}
-                          onChange={(e) => handleUpdateCustomerStatus(customer, e.target.value)}
-                          disabled={statusUpdatingId === (customer._id || customer.id)}
-                          title="Click to change customer status (Active, Inactive, Blocked)"
-                          aria-label="Change Customer Status"
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                        <span
+                          className={`admin-status-badge ${customer.status}`}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            padding: '4px 10px',
+                            borderRadius: '20px',
+                            fontSize: '11px',
+                            fontWeight: 700,
+                            backgroundColor: customer.status === 'active' ? '#e8f5e9' : '#fff3e0',
+                            color: customer.status === 'active' ? '#2e7d32' : '#b45309',
+                            border: `1px solid ${customer.status === 'active' ? '#c8e6c9' : '#fde68a'}`
+                          }}
                         >
-                          <option value="active">Active</option>
-                          <option value="inactive">Inactive</option>
-                          <option value="blocked">Blocked</option>
-                        </select>
-                        {statusUpdatingId === (customer._id || customer.id) && (
-                          <RotateCw
+                          {customer.status === 'active' ? 'Active' : customer.status === 'inactive' ? 'Inactive' : '—'}
+                        </span>
+                        {customer.isBlocked && (
+                          <span
+                            className="admin-status-badge blocked"
                             style={{
-                              position: 'absolute',
-                              right: '-18px',
-                              top: '50%',
-                              transform: 'translateY(-50%)',
-                              width: '12px',
-                              height: '12px',
-                              animation: 'spin 1s linear infinite',
-                              color: '#607d8b'
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              padding: '4px 10px',
+                              borderRadius: '20px',
+                              fontSize: '11px',
+                              fontWeight: 700,
+                              backgroundColor: '#ffebee',
+                              color: '#c62828',
+                              border: '1px solid #ffcdd2'
                             }}
-                          />
+                          >
+                            Blocked
+                          </span>
                         )}
                       </div>
                     </td>
                     <td style={{ textAlign: 'center' }}>
                       <div className="action-icon-group">
-                        {/* Change / Cycle Status Button */}
-                        <button 
-                          className={`btn-action-icon ${customer.status === 'active' ? 'ban-active' : (customer.status === 'inactive' ? 'ban-inactive' : 'ban-blocked')}`}
-                          title={`Status: ${customer.status.toUpperCase()} (Click to toggle status)`}
-                          onClick={() => {
-                            const next = customer.status === 'active' ? 'inactive' : (customer.status === 'inactive' ? 'blocked' : 'active')
-                            handleUpdateCustomerStatus(customer, next)
-                          }}
+                        <button
+                          className={`btn-action-icon ${customer.status === 'active' ? 'ban-active' : 'ban-inactive'}`}
+                          title={customer.status === 'active' ? 'Deactivate Customer' : 'Activate Customer'}
+                          aria-label={customer.status === 'active' ? 'Deactivate Customer' : 'Activate Customer'}
+                          onClick={() => handleUpdateCustomerStatus(customer, customer.status === 'active' ? 'inactive' : 'active')}
                           disabled={statusUpdatingId === (customer._id || customer.id)}
                           style={{ opacity: statusUpdatingId === (customer._id || customer.id) ? 0.6 : 1 }}
                         >
@@ -1986,6 +1760,17 @@ function CustomersManagement({ initialFilter = 'all' }) {
                           ) : (
                             <ShieldAlert style={{ width: '16px', height: '16px' }} />
                           )}
+                        </button>
+
+                        <button
+                          className={`btn-action-icon ${customer.isBlocked ? 'ban-blocked' : 'ban-active'}`}
+                          title={customer.isBlocked ? 'Unblock Customer' : 'Block Customer'}
+                          aria-label={customer.isBlocked ? 'Unblock Customer' : 'Block Customer'}
+                          onClick={() => handleToggleBan(customer)}
+                          disabled={statusUpdatingId === customer._id}
+                          style={{ opacity: statusUpdatingId === customer._id ? 0.6 : 1 }}
+                        >
+                          <ShieldAlert style={{ width: '16px', height: '16px' }} />
                         </button>
                         
                         {/* View Details Profile Link */}
@@ -2021,7 +1806,7 @@ function CustomersManagement({ initialFilter = 'all' }) {
               ) : (
                 <tr>
                   <td colSpan="7" style={{ textAlign: 'center', padding: '32px', color: '#90a4ae' }}>
-                    No customers found matching criteria.
+                    {fetchError ? 'Customers could not be loaded. Please retry.' : 'No customers found matching criteria.'}
                   </td>
                 </tr>
               )}
@@ -2032,31 +1817,32 @@ function CustomersManagement({ initialFilter = 'all' }) {
         {/* Footer Entries and Pagination */}
         <div className="offers-table-footer">
           <div className="footer-entries-text">
-            Showing {Math.min(startIndex + 1, totalItems)} to {Math.min(startIndex + itemsPerPage, totalItems)} of {totalItems} Entries
+            Showing {Math.min(startIndex + 1, totalItems)} to {Math.min(startIndex + pageLimit, totalItems)} of {totalItems} Entries
           </div>
           <div className="offers-pagination">
             <button 
               className="pag-btn" 
-              onClick={() => currentPage > 1 && setCurrentPage(currentPage - 1)}
-              disabled={currentPage === 1}
-              style={{ opacity: currentPage === 1 ? 0.5 : 1, cursor: currentPage === 1 ? 'not-allowed' : 'pointer' }}
+              onClick={() => displayedPage > 1 && setCurrentPage(displayedPage - 1)}
+              disabled={loading || displayedPage <= 1}
+              style={{ opacity: loading || displayedPage <= 1 ? 0.5 : 1, cursor: loading || displayedPage <= 1 ? 'not-allowed' : 'pointer' }}
             >
               &lt;
             </button>
             {Array.from({ length: totalPages }, (_, i) => i + 1).map((pageNum) => (
               <button 
                 key={pageNum}
-                className={`pag-btn ${currentPage === pageNum ? 'active' : ''}`}
+                className={`pag-btn ${displayedPage === pageNum ? 'active' : ''}`}
                 onClick={() => setCurrentPage(pageNum)}
+                disabled={loading}
               >
                 {pageNum}
               </button>
             ))}
             <button 
               className="pag-btn" 
-              onClick={() => currentPage < totalPages && setCurrentPage(currentPage + 1)}
-              disabled={currentPage === totalPages}
-              style={{ opacity: currentPage === totalPages ? 0.5 : 1, cursor: currentPage === totalPages ? 'not-allowed' : 'pointer' }}
+              onClick={() => displayedPage < totalPages && setCurrentPage(displayedPage + 1)}
+              disabled={loading || displayedPage >= totalPages}
+              style={{ opacity: loading || displayedPage >= totalPages ? 0.5 : 1, cursor: loading || displayedPage >= totalPages ? 'not-allowed' : 'pointer' }}
             >
               &gt;
             </button>

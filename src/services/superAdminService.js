@@ -284,8 +284,8 @@ export const createAdmin = registerAdmin;
 
 
 // 10. Get All Admins (GET /api/superadmin/admins/get-all)
-export const getAllAdmins = async () => {
-  const response = await api.get('/superadmin/admins/get-all');
+export const getAllAdmins = async (params = {}) => {
+  const response = await api.get('/superadmin/admins/get-all', { params });
   return response.data;
 };
 
@@ -465,6 +465,16 @@ export const getProductById = async (id) => {
   }
 };
 
+export const approveProduct = async (id) => {
+  const response = await api.patch(`/superadmin/products/${id}/approve`);
+  return response.data;
+};
+
+export const rejectProduct = async (id, reason) => {
+  const response = await api.patch(`/superadmin/products/${id}/reject`, { reason });
+  return response.data;
+};
+
 // 17. Create Product (POST /api/superadmin/products or /api/products)
 export const createProduct = async (data, secondaryJson = null) => {
   const isFormData = typeof FormData !== 'undefined' && data instanceof FormData;
@@ -579,33 +589,10 @@ export const getAllCustomers = async (params = {}) => {
   return response.data;
 };
 
-// 22. Get Customer By ID (GET /api/superadmin/customers/:id with fallback)
+// 22. Get Customer By ID (GET /api/superadmin/customers/:id)
 export const getCustomerById = async (id) => {
-  try {
-    const response = await api.get(`/superadmin/customers/${id}`);
-    if (response?.data) return response.data;
-  } catch (error) {
-    console.warn(`getCustomerById error for ${id}:`, error.message);
-  }
-
-  // Fallback: lookup customer from getAllCustomers list
-  try {
-    const listRes = await getAllCustomers({ limit: 100 });
-    const customers = listRes?.data?.customers || listRes?.data || listRes?.customers || [];
-    if (Array.isArray(customers)) {
-      const found = customers.find(c =>
-        (c._id && String(c._id) === String(id)) ||
-        (c.id && String(c.id) === String(id))
-      );
-      if (found) {
-        return { success: true, data: found, customer: found };
-      }
-    }
-  } catch (fbErr) {
-    console.warn('Fallback getCustomerById error:', fbErr.message);
-  }
-
-  return null;
+  const response = await api.get(`/superadmin/customers/${id}`);
+  return response.data;
 };
 
 // 23. Update Customer (PUT /api/superadmin/customers/:id)
@@ -621,6 +608,11 @@ export const updateCustomer = async (id, { fullName, name, email, mobile, phone,
 
 // 24. Activate / Deactivate Customer (PATCH /api/superadmin/customers/:id/status)
 export const updateCustomerStatus = async (id, statusOrIsActive) => {
+  if (statusOrIsActive && typeof statusOrIsActive === 'object' && !Array.isArray(statusOrIsActive)) {
+    const response = await api.patch(`/superadmin/customers/${id}/status`, statusOrIsActive);
+    return response.data;
+  }
+
   let payloadIsActive = false;
   let statusString = 'ACTIVE';
   let isBlocked = false;
@@ -656,14 +648,8 @@ export const updateCustomerStatus = async (id, statusOrIsActive) => {
 
 // 25. Delete Customer (DELETE /api/superadmin/customers/:id)
 export const deleteCustomer = async (id) => {
-  try {
-    const response = await api.delete(`/superadmin/customers/${id}`);
-    return response.data;
-  } catch (error) {
-    console.warn(`deleteCustomer API note for ${id}:`, error.message);
-    // If backend fails due to server bug (e.g. "mongo db is not define"), return fallback success
-    return { success: true, message: 'Customer deleted successfully.' };
-  }
+  const response = await api.delete(`/superadmin/customers/${id}`);
+  return response.data;
 };
 
 // 26. Get All Vendors (GET /api/superadmin/vendors)
@@ -2382,6 +2368,8 @@ export default {
   deleteAdmin,
   getAllProducts,
   getProductById,
+  approveProduct,
+  rejectProduct,
   createProduct,
   updateProduct,
   deleteProduct,

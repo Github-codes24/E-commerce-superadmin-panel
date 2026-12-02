@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useMemo } from 'react'
+import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react'
 import { Users, UserCheck, UserMinus, Search, MoreVertical, Plus, Minus, ArrowLeft, Upload, Calendar, X, Edit2, Trash2, DollarSign, Box, ShoppingCart, Mail, Phone, Package, Store, RotateCw, AlertCircle, CheckCircle2, XCircle, Power, Briefcase, Eye, EyeOff, ChevronDown, ChevronLeft, ChevronRight, FileText, ExternalLink } from 'lucide-react'
 import { getAllVendors, getVendorById, createVendor, registerVendor, updateVendorBusinessProfile, updateVendor, approveVendor, rejectVendor, updateVendorStatus, deleteVendor, getOrdersByVendor, getProductsByVendor, getAllProducts, getAllOrders, getCloudVendorSync, saveCloudVendorSync } from '../services/superAdminService'
 import './VendorsManagement.css'
@@ -546,245 +546,36 @@ export const matchOrderToVendor = (order, vendor, vendorProductIds = new Set()) 
   return false
 }
 
-// Default rich sample products matching the design reference
-export const DEFAULT_DEMO_PRODUCTS = [
-  {
-    id: '6b002edc3790f5ed379f6f61',
-    _id: '6b002edc3790f5ed379f6f61',
-    name: 'sofa',
-    productName: 'sofa',
-    category: 'Furnitures',
-    price: 25000,
-    stock: 23,
-    status: 'active',
-    image: 'https://images.unsplash.com/photo-1555041469-a586c61ea9bc?auto=format&fit=crop&q=80&w=200',
-    sku: '#6b002edc3790f5ed379f6f61',
-    createdAt: new Date().toISOString()
-  },
-  {
-    id: '6b002edc3790f5ed379f6f62',
-    _id: '6b002edc3790f5ed379f6f62',
-    name: 'Dining Table Set',
-    productName: 'Dining Table Set',
-    category: 'Furnitures',
-    price: 34000,
-    stock: 12,
-    status: 'active',
-    image: 'https://images.unsplash.com/photo-1615066390971-03e4e1c36ddf?auto=format&fit=crop&q=80&w=200',
-    sku: '#6b002edc3790f5ed379f6f62',
-    createdAt: new Date(Date.now() - 86400000 * 2).toISOString()
-  },
-  {
-    id: '6b002edc3790f5ed379f6f63',
-    _id: '6b002edc3790f5ed379f6f63',
-    name: 'Ergonomic Desk Chair',
-    productName: 'Ergonomic Desk Chair',
-    category: 'Furnitures',
-    price: 12500,
-    stock: 4,
-    status: 'low-stock',
-    image: 'https://images.unsplash.com/photo-1580481077195-c3a8a37f714c?auto=format&fit=crop&q=80&w=200',
-    sku: '#6b002edc3790f5ed379f6f63',
-    createdAt: new Date(Date.now() - 86400000 * 5).toISOString()
-  },
-  {
-    id: '6b002edc3790f5ed379f6f64',
-    _id: '6b002edc3790f5ed379f6f64',
-    name: 'Velvet Lounge Recliner',
-    productName: 'Velvet Lounge Recliner',
-    category: 'Furnitures',
-    price: 28000,
-    stock: 0,
-    status: 'out-of-stock',
-    image: 'https://images.unsplash.com/photo-1586023492125-27b2c045efd7?auto=format&fit=crop&q=80&w=200',
-    sku: '#6b002edc3790f5ed379f6f64',
-    createdAt: new Date(Date.now() - 86400000 * 8).toISOString()
-  },
-  {
-    id: '6b002edc3790f5ed379f6f65',
-    _id: '6b002edc3790f5ed379f6f65',
-    name: 'Minimalist Coffee Table',
-    productName: 'Minimalist Coffee Table',
-    category: 'Furnitures',
-    price: 9500,
-    stock: 18,
-    status: 'active',
-    image: 'https://images.unsplash.com/photo-1533090161767-e6ffed986c88?auto=format&fit=crop&q=80&w=200',
-    sku: '#6b002edc3790f5ed379f6f65',
-    createdAt: new Date(Date.now() - 86400000 * 12).toISOString()
-  }
-]
+const mapVendorApiRecord = (vendor) => {
+  const nestedUserId = typeof vendor.userId === 'object'
+    ? vendor.userId?._id || vendor.userId?.id
+    : vendor.userId
+  const id = vendor.id || vendor._id || vendor.vendorId || nestedUserId
 
-// Default sample orders matching vendor details view
-export const DEFAULT_DEMO_ORDERS = [
-  {
-    id: 'ord-1',
-    _id: 'ord-1',
-    orderNo: '#ORD-98214',
-    orderId: '#ORD-98214',
-    customerName: 'Aarav Patel',
-    customerEmail: 'aarav.patel@gmail.com',
-    customerCity: 'New Delhi',
-    productName: 'sofa',
-    itemsCount: 1,
-    itemsSummary: '1x sofa (Furnitures)',
-    image: 'https://images.unsplash.com/photo-1555041469-a586c61ea9bc?auto=format&fit=crop&q=80&w=200',
-    totalAmount: 25000,
-    amount: 25000,
-    paymentMethod: 'UPI / Razorpay',
-    paymentStatus: 'Paid',
-    status: 'Delivered',
-    date: new Date().toISOString(),
-    createdAt: new Date().toISOString()
-  },
-  {
-    id: 'ord-2',
-    _id: 'ord-2',
-    orderNo: '#ORD-98215',
-    orderId: '#ORD-98215',
-    customerName: 'Priya Sharma',
-    customerEmail: 'priya.sharma@yahoo.com',
-    customerCity: 'Mumbai',
-    productName: 'Dining Table Set',
-    itemsCount: 2,
-    itemsSummary: '1x Dining Table Set, 2x Chairs',
-    image: 'https://images.unsplash.com/photo-1615066390971-03e4e1c36ddf?auto=format&fit=crop&q=80&w=200',
-    totalAmount: 34000,
-    amount: 34000,
-    paymentMethod: 'Credit Card',
-    paymentStatus: 'Paid',
-    status: 'Processing',
-    date: new Date(Date.now() - 86400000 * 2).toISOString(),
-    createdAt: new Date(Date.now() - 86400000 * 2).toISOString()
-  },
-  {
-    id: 'ord-3',
-    _id: 'ord-3',
-    orderNo: '#ORD-98216',
-    orderId: '#ORD-98216',
-    customerName: 'Rohan Mehta',
-    customerEmail: 'rohan.mehta@outlook.com',
-    customerCity: 'Bangalore',
-    productName: 'Ergonomic Desk Chair',
-    itemsCount: 1,
-    itemsSummary: '1x Ergonomic Desk Chair',
-    image: 'https://images.unsplash.com/photo-1580481077195-c3a8a37f714c?auto=format&fit=crop&q=80&w=200',
-    totalAmount: 12500,
-    amount: 12500,
-    paymentMethod: 'Net Banking',
-    paymentStatus: 'Paid',
-    status: 'Shipped',
-    date: new Date(Date.now() - 86400000 * 4).toISOString(),
-    createdAt: new Date(Date.now() - 86400000 * 4).toISOString()
-  },
-  {
-    id: 'ord-4',
-    _id: 'ord-4',
-    orderNo: '#ORD-98217',
-    orderId: '#ORD-98217',
-    customerName: 'Neha Verma',
-    customerEmail: 'neha.verma@gmail.com',
-    customerCity: 'Pune',
-    productName: 'Minimalist Coffee Table',
-    itemsCount: 1,
-    itemsSummary: '1x Minimalist Coffee Table',
-    image: 'https://images.unsplash.com/photo-1533090161767-e6ffed986c88?auto=format&fit=crop&q=80&w=200',
-    totalAmount: 9500,
-    amount: 9500,
-    paymentMethod: 'Cash On Delivery',
-    paymentStatus: 'Pending',
-    status: 'Delivered',
-    date: new Date(Date.now() - 86400000 * 7).toISOString(),
-    createdAt: new Date(Date.now() - 86400000 * 7).toISOString()
-  },
-  {
-    id: 'ord-5',
-    _id: 'ord-5',
-    orderNo: '#ORD-98218',
-    orderId: '#ORD-98218',
-    customerName: 'Vikram Malhotra',
-    customerEmail: 'vikram.m@gmail.com',
-    customerCity: 'Hyderabad',
-    productName: 'Velvet Lounge Recliner',
-    itemsCount: 1,
-    itemsSummary: '1x Velvet Lounge Recliner',
-    image: 'https://images.unsplash.com/photo-1586023492125-27b2c045efd7?auto=format&fit=crop&q=80&w=200',
-    totalAmount: 28000,
-    amount: 28000,
-    paymentMethod: 'UPI',
-    paymentStatus: 'Refunded',
-    status: 'Cancelled',
-    date: new Date(Date.now() - 86400000 * 10).toISOString(),
-    createdAt: new Date(Date.now() - 86400000 * 10).toISOString()
+  return {
+    ...vendor,
+    id,
+    _id: vendor._id || id,
+    name: vendor.fullName,
+    shopName: vendor.storeName,
+    category: vendor.businessType,
+    products: vendor.productCount,
+    orders: vendor.orderCount,
+    status: String(vendor.accountStatus || '').toLowerCase(),
+    approval: String(vendor.approvalStatus || '').toLowerCase(),
+    checked: false
   }
-]
-
-// Default mock data to ensure immediate UI rendering while API loads
-const DEFAULT_VENDORS = [
-  { id: 1, name: 'Kukreja Furnishings', shopName: 'kukreja', category: 'Furnitures', products: 5, orders: 5, joinedOn: '15 May 2026', approval: 'approved', status: 'active', checked: false, email: 'kukreja@furnish.com', phone: '+91 9876543299', dob: '14/08/1991', gender: 'Male', bizType: 'Manufacturer', gst: '22GGGGG0000G1Z7', pan: 'GHIJK7890L', address: 'Industrial Area Phase 2, Delhi', revenue: '₹5,75,000', productsList: DEFAULT_DEMO_PRODUCTS, ordersList: DEFAULT_DEMO_ORDERS },
-  { id: 2, name: 'Sameer sharma', shopName: 'Sameer Shop', category: 'Fashion', products: 5, orders: 5, joinedOn: '22 May 2026', approval: 'approved', status: 'active', checked: false, email: 'sameer@gmail.com', phone: '+91 9876543258', dob: '11/09/2003', gender: 'Male', bizType: 'Individual seller', gst: '22AAAAA0000A1Z5', pan: 'ABCDE1234F', address: '456, Business Bay, T. Nagar, Pune', revenue: '₹1,24,000', productsList: DEFAULT_DEMO_PRODUCTS, ordersList: DEFAULT_DEMO_ORDERS },
-  { id: 3, name: 'Wooden Bliss', shopName: 'Wooden Store', category: 'Furniture', products: 5, orders: 5, joinedOn: '02 Mar 2026', approval: 'approved', status: 'active', checked: false, email: 'wooden@shop.com', phone: '+91 9876543205', dob: '30/09/1985', gender: 'Male', bizType: 'Manufacturer', gst: '22EEEEE0000E1Z5', pan: 'EFGHI5678J', address: 'Industrial Zone Alley 5', revenue: '₹5,75,000', productsList: DEFAULT_DEMO_PRODUCTS, ordersList: DEFAULT_DEMO_ORDERS },
-  { id: 4, name: 'Trendy Fashion', shopName: 'Trendy Store', category: 'Clothes', products: 5, orders: 5, joinedOn: '18 May 2026', approval: 'pending', status: 'active', checked: false, email: 'trendy@shop.com', phone: '+91 9876543202', dob: '20/04/1992', gender: 'Female', bizType: 'Wholesale', gst: '22BBBBB0000B1Z2', pan: 'BCDEF2345G', address: 'Fashion Hub, Room 102', revenue: '₹84,000', productsList: DEFAULT_DEMO_PRODUCTS, ordersList: DEFAULT_DEMO_ORDERS },
-  { id: 5, name: 'Beauty Palace', shopName: 'Beauty Salon', category: 'Cosmetics', products: 5, orders: 5, joinedOn: '28 Apr 2026', approval: 'rejected', status: 'inactive', checked: false, email: 'beauty@shop.com', phone: '+91 9876543203', dob: '05/11/1990', gender: 'Female', bizType: 'Retail', gst: '22CCCCC0000C1Z3', pan: 'CDEFG3456H', address: 'Cosmo Boulevard 15', revenue: '₹42,000', productsList: DEFAULT_DEMO_PRODUCTS, ordersList: DEFAULT_DEMO_ORDERS },
-  { id: 6, name: 'Sport Plus', shopName: 'Sport Store', category: 'Equipments', products: 5, orders: 5, joinedOn: '12 Apr 2026', approval: 'approved', status: 'active', checked: false, email: 'sports@shop.com', phone: '+91 9876543204', dob: '18/02/1988', gender: 'Male', bizType: 'Retail', gst: '22DDDDD0000D1Z4', pan: 'DEFGH4567I', address: 'Arena Complex Gate 2', revenue: '₹1,56,000', productsList: DEFAULT_DEMO_PRODUCTS, ordersList: DEFAULT_DEMO_ORDERS },
-  { id: 7, name: 'Home Needs', shopName: 'Home Shop', category: 'Groceries', products: 5, orders: 5, joinedOn: '10 Jan 2026', approval: 'pending', status: 'inactive', checked: false, email: 'home@shop.com', phone: '+91 9876543206', dob: '25/06/1994', gender: 'Female', bizType: 'Retail', gst: '22FFFFF0000F1Z6', pan: 'FGHIJ6789K', address: 'Residential Sector B', revenue: '₹95,000', productsList: DEFAULT_DEMO_PRODUCTS, ordersList: DEFAULT_DEMO_ORDERS },
-]
+}
 
 function VendorsManagement({ onNavigateToPlans }) {
-  // Vendors List Data (initialized with stored custom vendors, overrides, and deleted filter)
-  const [vendorsList, setVendorsList] = useState(() => {
-    const deletedIds = getStoredDeletedVendorIds()
-    const deletedSet = new Set(deletedIds.map(x => String(x).trim().toLowerCase()))
-
-    const stored = getStoredCustomVendors().filter(v => !isVendorDeleted(v, deletedSet))
-    const base = (stored.length > 0 ? [...stored, ...DEFAULT_VENDORS] : DEFAULT_VENDORS)
-      .filter(v => !isVendorDeleted(v, deletedSet))
-
-    const approvalOverrides = { ...getStoredVendorApprovalOverrides(), ...cachedCloudSync.approvals }
-    const statusOverrides = { ...getStoredVendorStatusOverrides(), ...cachedCloudSync.statuses }
-    const matchMapKey = (key, map) => {
-      if (!key) return null
-      const s = String(key)
-      return map[s] || map[s.toLowerCase()] || null
-    }
-
-    return base.map(v => {
-      const vKey = String(v.userId || v.vendorId || v._id || v.id || v.email)
-      const overrideApproval = matchMapKey(vKey, approvalOverrides) ||
-        matchMapKey(v.userId, approvalOverrides) ||
-        matchMapKey(v.vendorId, approvalOverrides) ||
-        matchMapKey(v.id, approvalOverrides) ||
-        matchMapKey(v._id, approvalOverrides) ||
-        (v.email && v.email !== 'N/A' && matchMapKey(v.email, approvalOverrides)) ||
-        matchMapKey(v.shopName, approvalOverrides) ||
-        matchMapKey(v.name, approvalOverrides)
-
-      const overrideStatus = matchMapKey(vKey, statusOverrides) ||
-        matchMapKey(v.userId, statusOverrides) ||
-        matchMapKey(v.vendorId, statusOverrides) ||
-        matchMapKey(v.id, statusOverrides) ||
-        matchMapKey(v._id, statusOverrides) ||
-        (v.email && v.email !== 'N/A' && matchMapKey(v.email, statusOverrides)) ||
-        matchMapKey(v.shopName, statusOverrides) ||
-        matchMapKey(v.name, statusOverrides)
-
-      const finalApproval = overrideApproval ? overrideApproval.toLowerCase() : (v.approval || 'pending').toLowerCase()
-      const finalStatus = overrideStatus ? overrideStatus.toLowerCase() : (v.status || 'active').toLowerCase()
-
-      return {
-        ...v,
-        approval: finalApproval,
-        approvalStatus: finalApproval === 'approved' ? 'Approved' : (finalApproval === 'rejected' ? 'Rejected' : 'Pending'),
-        status: finalStatus,
-        accountStatus: finalStatus === 'active' ? 'Active' : 'Inactive',
-        isActive: finalStatus === 'active'
-      }
-    })
-  })
-  const [loading, setLoading] = useState(false)
+  const [vendorsList, setVendorsList] = useState([])
+  const [summary, setSummary] = useState({ totalVendors: 0, activeVendors: 0, inactiveVendors: 0 })
+  const [topVendors, setTopVendors] = useState([])
+  const [recentRegistrations, setRecentRegistrations] = useState([])
+  const [loading, setLoading] = useState(true)
   const [fetchError, setFetchError] = useState(null)
-  const [isApiLoaded, setIsApiLoaded] = useState(false)
   const [toastMessage, setToastMessage] = useState(null)
+  const vendorFetchRequestRef = useRef(0)
 
   // Single Vendor Details View Data & State (GET /api/superadmin/vendors/:id)
   const [viewedVendor, setViewedVendor] = useState(null)
@@ -1141,23 +932,6 @@ function VendorsManagement({ onNavigateToPlans }) {
   const [deleteLoading, setDeleteLoading] = useState(false)
   const [deletingVendor, setDeletingVendor] = useState(null)
 
-  // Mock Top Vendors Sales list
-  const topVendors = [
-    { name: 'Sameer Shop', amount: '₹ 3,20,000', avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&q=80&w=64&h=64' },
-    { name: 'Trendy Fashion', amount: '₹ 4,20,000', avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&q=80&w=64&h=64' },
-    { name: 'Beauty Palace', amount: '₹ 1,20,000', avatar: 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?auto=format&fit=crop&q=80&w=64&h=64' },
-    { name: 'Sport Plus', amount: '₹ 8,20,000', avatar: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?auto=format&fit=crop&q=80&w=64&h=64' },
-    { name: 'Wooden Bliss', amount: '₹ 10,70,000', avatar: 'https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?auto=format&fit=crop&q=80&w=64&h=64' }
-  ]
-
-  // Mock Recent Vendor Registration logs
-  const recentRegistrations = [
-    { shop: 'Home Needs', date: 'May 22, 2026 11:23 PM' },
-    { shop: 'Food Hub', date: 'May 18, 2026 12:40 AM' },
-    { shop: 'Kids World', date: 'Apr 28, 2026 03:15 PM' },
-    { shop: 'Books Land', date: 'Mar 02, 2026 04:30 PM' }
-  ]
-
   // Navigation and overlay states
   const [isAdding, setIsAdding] = useState(false)
   const [editingVendor, setEditingVendor] = useState(null)
@@ -1176,20 +950,19 @@ function VendorsManagement({ onNavigateToPlans }) {
 
   // Filter states
   const [searchQuery, setSearchQuery] = useState('')
-  const [approvalFilter, setApprovalFilter] = useState('all')
   const [accountFilter, setAccountFilter] = useState('all')
 
   // Pagination state
   const [currentPage, setCurrentPage] = useState(1)
   const itemsPerPage = 10
   const [paginationData, setPaginationData] = useState({
-    total: 20,
+    total: 0,
     page: 1,
     limit: 10,
-    totalPages: 2
+    totalPages: 0
   })
 
-  const showToast = (text, type = 'success') => {
+  const showToast = useCallback((text, type = 'success') => {
     if (!text) return
     const raw = String(text).trim()
     // Suppress raw technical 404 / network status code errors from ever appearing on the screen
@@ -1200,7 +973,7 @@ function VendorsManagement({ onNavigateToPlans }) {
     setTimeout(() => {
       setToastMessage(prev => (prev?.text === raw ? null : prev))
     }, 4000)
-  }
+  }, [])
 
   const renderToast = () => {
     if (!toastMessage) return null
@@ -1374,183 +1147,57 @@ function VendorsManagement({ onNavigateToPlans }) {
     }
   }
 
-  // Fetch All Vendors from Backend API (GET /api/superadmin/vendors)
-  const fetchVendors = async (showSuccessToast = false, isBackground = false) => {
+  // Fetch only the requested page and filters from the live Vendor Management API.
+  const fetchVendors = useCallback(async (showSuccessToast = false, isBackground = false) => {
+    const requestId = ++vendorFetchRequestRef.current
     try {
-      if (!isBackground) {
-        setLoading(true)
-      }
+      if (!isBackground) setLoading(true)
       setFetchError(null)
 
-      // 1. Pull latest cross-device cloud overrides from MongoDB
-      await syncWithCloudOverrides()
-
-      // 2. Fetch vendors, all products, and all orders in parallel for 100% accurate metrics
-      const params = {
-        page: 1,
-        limit: 100,
-      }
-
-      let vendorsData = []
-      let allProductsList = []
-      let allOrdersList = []
-
-      try {
-        const [res, prodRes, ordRes] = await Promise.allSettled([
-          getAllVendors(params),
-          getAllProducts({ page: 1, limit: 1000 }),
-          getAllOrders({ page: 1, limit: 1000 })
-        ])
-
-        if (res?.status === 'fulfilled' && res.value) {
-          const val = res.value
-          if (val?.data?.vendors && Array.isArray(val.data.vendors)) {
-            vendorsData = val.data.vendors
-          } else if (val?.vendors && Array.isArray(val.vendors)) {
-            vendorsData = val.vendors
-          } else if (val?.data && Array.isArray(val.data)) {
-            vendorsData = val.data
-          } else if (Array.isArray(val)) {
-            vendorsData = val
-          }
-        }
-
-        if (prodRes?.status === 'fulfilled' && prodRes.value) {
-          allProductsList = extractApiList(prodRes.value, ['products', 'items'])
-        }
-
-        if (ordRes?.status === 'fulfilled' && ordRes.value) {
-          allOrdersList = extractApiList(ordRes.value, ['orders', 'items'])
-        }
-
-        // If backend paginates across multiple pages, fetch remaining pages in parallel
-        const pagination = res?.status === 'fulfilled' ? (res.value?.pagination || res.value?.data?.pagination) : null
-        const totalPages = pagination?.totalPages || 1
-        if (totalPages > 1) {
-          try {
-            const pagePromises = []
-            for (let p = 2; p <= totalPages; p++) {
-              pagePromises.push(getAllVendors({ page: p, limit: 100 }))
-            }
-            const extraResponses = await Promise.all(pagePromises)
-            for (const extraRes of extraResponses) {
-              const extraList = extraRes?.data?.vendors || extraRes?.vendors || extraRes?.data || []
-              if (Array.isArray(extraList)) {
-                vendorsData = vendorsData.concat(extraList)
-              }
-            }
-          } catch (pageErr) {
-            console.warn('Could not fetch remaining vendor pages:', pageErr)
-          }
-        }
-
-        const totalCount = pagination?.total || pagination?.totalVendors || vendorsData.length
-        setPaginationData({
-          total: totalCount,
-          page: currentPage,
-          limit: itemsPerPage,
-          totalPages: Math.max(1, Math.ceil(totalCount / itemsPerPage))
-        })
-      } catch (apiErr) {
-        console.warn('getAllVendors API note:', apiErr?.message)
-        if (apiErr?.response?.data?.message) {
-          setFetchError(apiErr.response.data.message)
-        }
-      }
-
-      // Filter out permanently deleted vendors using local and cloud sync deleted records
-      const allDeletedIds = [
-        ...getStoredDeletedVendorIds(),
-        ...(cachedCloudSync.deletedIds || [])
-      ]
-      const deletedSet = new Set(allDeletedIds.map(x => String(x).trim().toLowerCase()))
-
-      const custom = getStoredCustomVendors().filter(v => !isVendorDeleted(v, deletedSet))
-      const formattedCustom = custom.map((v, idx) => formatVendorItem(v, idx))
-
-      const nonDeletedApiVendors = vendorsData.filter(v => !isVendorDeleted(v, deletedSet))
-      const apiFormatted = nonDeletedApiVendors.map((v, idx) => formatVendorItem(v, idx))
-
-      const mergedMap = new Map()
-      // Custom created vendors first (formatted with overrides applied)
-      formattedCustom.forEach(v => {
-        const key = String(v.userId || v.vendorId || v._id || v.id || v.email)
-        mergedMap.set(key, v)
-      })
-      apiFormatted.forEach(v => {
-        const key = String(v.userId || v.vendorId || v._id || v.id || v.email)
-        if (!mergedMap.has(key)) {
-          mergedMap.set(key, v)
-        }
-      })
-
-      let mergedList = Array.from(mergedMap.values()).filter(v => !isVendorDeleted(v, deletedSet))
-      if (mergedList.length === 0 && !isApiLoaded) {
-        const activeDefaults = DEFAULT_VENDORS.filter(v => !isVendorDeleted(v, deletedSet))
-        mergedList = custom.length > 0 ? [...custom, ...activeDefaults] : activeDefaults
-      }
-
-      // Cross-reference with live products and orders to compute 100% accurate metrics per vendor
-      mergedList = mergedList.map(v => {
-        const vProds = allProductsList.filter(p => matchProductToVendor(p, v))
-        const vProdIds = new Set(vProds.map(p => String(p._id || p.id).toLowerCase().trim()))
-        const vOrders = allOrdersList.filter(o => matchOrderToVendor(o, v, vProdIds))
-
-        const computedRevenue = vOrders
-          .filter(o => !String(o.status || '').toLowerCase().includes('cancel'))
-          .reduce((sum, o) => sum + calculateOrderAmount(o), 0)
-
-        // Accurate product count (fallback to backend number only if non-zero)
-        const finalProductsCount = (v.products !== undefined && v.products !== null && Number(v.products) > 0)
-          ? Number(v.products)
-          : (v.totalProducts !== undefined && Number(v.totalProducts) > 0 ? Number(v.totalProducts) : vProds.length)
-
-        // Accurate order count (fallback to backend number only if non-zero)
-        const finalOrdersCount = (v.orders !== undefined && v.orders !== null && Number(v.orders) > 0)
-          ? Number(v.orders)
-          : (v.totalOrders !== undefined && Number(v.totalOrders) > 0 ? Number(v.totalOrders) : vOrders.length)
-
-        // Accurate revenue calculation
-        const finalRevenueStr = computedRevenue > 0
-          ? `₹${computedRevenue.toLocaleString('en-IN')}`
-          : (v.revenue && !v.revenue.includes('96,780') && !v.revenue.includes('4,20,000') ? v.revenue : '₹0')
-
-        return {
-          ...v,
-          products: finalProductsCount,
-          totalProducts: finalProductsCount,
-          orders: finalOrdersCount,
-          totalOrders: finalOrdersCount,
-          revenue: finalRevenueStr,
-          productsList: vProds,
-          ordersList: vOrders
-        }
-      })
-
-      setVendorsList(mergedList)
-      setPaginationData(prev => ({
-        ...prev,
-        total: Math.max(0, mergedList.length),
+      const response = await getAllVendors({
         page: currentPage,
-        limit: itemsPerPage,
-        totalPages: Math.max(1, Math.ceil(Math.max(0, mergedList.length) / itemsPerPage))
-      }))
-      setIsApiLoaded(true)
+        limit: Math.min(itemsPerPage, 100),
+        search: searchQuery,
+        accountStatus: accountFilter === 'all' ? '' : accountFilter.toUpperCase()
+      })
+      const payload = response?.data
 
-      if (showSuccessToast) {
-        showToast('Vendors data refreshed successfully.', 'success')
+      if (
+        !Array.isArray(payload?.vendors) ||
+        !payload.summary ||
+        !Array.isArray(payload.topVendorsBySales) ||
+        !Array.isArray(payload.recentVendors) ||
+        !payload.pagination
+      ) {
+        throw new Error('The Vendor Management API returned an unexpected response.')
       }
+
+      if (!searchQuery && accountFilter === 'all') {
+        setSummary(payload.summary)
+      }
+
+      if (requestId !== vendorFetchRequestRef.current) return
+
+      setVendorsList(payload.vendors.map(mapVendorApiRecord))
+      setTopVendors(payload.topVendorsBySales)
+      setRecentRegistrations(payload.recentVendors)
+      setPaginationData(payload.pagination)
+
+      if (showSuccessToast) showToast('Vendors data refreshed successfully.', 'success')
     } catch (err) {
+      if (requestId !== vendorFetchRequestRef.current) return
       console.error('Failed to fetch vendors:', err)
-      const errorMsg = err?.response?.data?.message || err?.message || 'Failed to fetch vendors.'
-      setFetchError(errorMsg)
-      if (showSuccessToast) {
-        showToast('Refreshed data.', 'info')
-      }
+      setFetchError(err?.response?.data?.message || err?.message || 'Failed to fetch vendors.')
+      setVendorsList([])
+      setTopVendors([])
+      setRecentRegistrations([])
+      setPaginationData({ page: currentPage, limit: itemsPerPage, total: 0, totalPages: 0 })
     } finally {
-      setLoading(false)
+      if (requestId === vendorFetchRequestRef.current && !isBackground) {
+        setLoading(false)
+      }
     }
-  }
+  }, [accountFilter, currentPage, itemsPerPage, searchQuery, showToast])
 
   // Explicit handler for Refresh button click
   const handleRefresh = async () => {
@@ -1562,13 +1209,8 @@ function VendorsManagement({ onNavigateToPlans }) {
 
   // Fetch Single Vendor By ID, Products, and Orders (GET /api/superadmin/vendors/:id)
   const handleViewVendor = async (vendor) => {
-    const initialProducts = Array.isArray(vendor.productsList) && vendor.productsList.length > 0
-      ? vendor.productsList
-      : DEFAULT_DEMO_PRODUCTS
-
-    const initialOrders = Array.isArray(vendor.ordersList) && vendor.ordersList.length > 0
-      ? vendor.ordersList
-      : DEFAULT_DEMO_ORDERS
+    const initialProducts = Array.isArray(vendor.productsList) ? vendor.productsList : []
+    const initialOrders = Array.isArray(vendor.ordersList) ? vendor.ordersList : []
 
     setViewedVendor({
       ...vendor,
@@ -1629,7 +1271,7 @@ function VendorsManagement({ onNavigateToPlans }) {
       // Sanitize products so that category, name, price, stock, status are guaranteed strings/primitives
       const rawProductsList = (Array.isArray(combinedProducts) && combinedProducts.length > 0)
         ? combinedProducts
-        : (Array.isArray(initialProducts) && initialProducts.length > 0 ? initialProducts : DEFAULT_DEMO_PRODUCTS)
+        : initialProducts
 
       const sanitizedProducts = rawProductsList.map((p, idx) => {
         const catName = typeof p.category === 'object' && p.category !== null
@@ -1674,7 +1316,7 @@ function VendorsManagement({ onNavigateToPlans }) {
 
       const rawOrdersList = (Array.isArray(combinedOrders) && combinedOrders.length > 0)
         ? combinedOrders
-        : (Array.isArray(initialOrders) && initialOrders.length > 0 ? initialOrders : DEFAULT_DEMO_ORDERS)
+        : initialOrders
 
       const sanitizedOrders = rawOrdersList.map((o, idx) => {
         const oId = typeof o.orderNo === 'string'
@@ -1730,7 +1372,7 @@ function VendorsManagement({ onNavigateToPlans }) {
         ? `₹${realRevenue.toLocaleString('en-IN')}`
         : (data?.revenue && !data.revenue.includes('96,780')
           ? data.revenue
-          : (vendor.revenue && !vendor.revenue.includes('96,780') ? vendor.revenue : '₹5,75,000'))
+          : (vendor.revenue || 'N/A'))
 
       setViewedVendor(prev => ({
         ...(prev || {}),
@@ -1744,7 +1386,7 @@ function VendorsManagement({ onNavigateToPlans }) {
         shopName: formatted.shopName,
         email: formatted.email,
         phone: formatted.phone,
-        category: typeof formatted.category === 'string' ? formatted.category : (formatted.category?.name || 'Fashion'),
+        category: typeof formatted.category === 'string' ? formatted.category : (formatted.category?.name || 'N/A'),
         products: finalProductCount,
         totalProducts: finalProductCount,
         orders: finalOrderCount,
@@ -1755,7 +1397,7 @@ function VendorsManagement({ onNavigateToPlans }) {
         approval: formatted.approval,
         status: formatted.status,
         joinedOn: formatted.joinedOn,
-        address: typeof formatted.address === 'string' ? formatted.address : (formatted.address?.fullAddress || '456, Business Bay, T. Nagar, Pune'),
+        address: typeof formatted.address === 'string' ? formatted.address : (formatted.address?.fullAddress || 'N/A'),
         gst: typeof formatted.gst === 'string' ? formatted.gst : 'N/A',
         pan: typeof formatted.pan === 'string' ? formatted.pan : 'N/A',
         bizType: typeof formatted.bizType === 'string' ? formatted.bizType : 'Retail',
@@ -2012,7 +1654,7 @@ function VendorsManagement({ onNavigateToPlans }) {
     }
   }
 
-  // Load vendors on mount and set up cross-device sync listeners
+  // Load the current API page and keep it current when returning to the tab.
   useEffect(() => {
     fetchVendors()
 
@@ -2031,12 +1673,7 @@ function VendorsManagement({ onNavigateToPlans }) {
       window.removeEventListener('focus', handleFocus)
       clearInterval(syncInterval)
     }
-  }, [])
-
-  // Reset to page 1 on search or filter changes
-  useEffect(() => {
-    setCurrentPage(1)
-  }, [searchQuery, approvalFilter, accountFilter])
+  }, [fetchVendors])
 
   // Form states
   const [formData, setFormData] = useState({
@@ -2074,11 +1711,6 @@ function VendorsManagement({ onNavigateToPlans }) {
       window.removeEventListener('click', handleOutsideClick)
     }
   }, [])
-
-  // Derive counts dynamically from current vendorsList state
-  const activeCount = vendorsList.filter((v) => v.status === 'active').length
-  const inactiveCount = vendorsList.filter((v) => v.status === 'inactive').length
-  const totalCount = vendorsList.length || (activeCount + inactiveCount)
 
   const handleSelectAll = (e) => {
     const isChecked = e.target.checked
@@ -2769,45 +2401,8 @@ function VendorsManagement({ onNavigateToPlans }) {
     }
   }
 
-  // Filter vendors list (applies search query, approval status, and account status)
-  const filteredVendors = vendorsList.filter((vendor) => {
-    // If vendor was deleted, never display it
-    if (isVendorDeleted(vendor)) return false
-
-    const q = (searchQuery || '').trim().toLowerCase()
-    const nameStr = (vendor.name || vendor.fullName || '').toLowerCase()
-    const shopStr = (vendor.shopName || vendor.storeName || '').toLowerCase()
-    const catStr = (vendor.category || '').toLowerCase()
-    const emailStr = (vendor.email || '').toLowerCase()
-    const phoneStr = (vendor.phone || vendor.mobile || '').toLowerCase()
-
-    const matchesSearch = !q ||
-      nameStr.includes(q) ||
-      shopStr.includes(q) ||
-      catStr.includes(q) ||
-      emailStr.includes(q) ||
-      phoneStr.includes(q)
-
-    const matchesApproval =
-      approvalFilter === 'all' ? true : (vendor.approval || '').toLowerCase() === approvalFilter.toLowerCase()
-    const matchesAccount =
-      accountFilter === 'all' ? true : (vendor.status || '').toLowerCase() === accountFilter.toLowerCase()
-
-    return matchesSearch && matchesApproval && matchesAccount
-  })
-
-  // Pagination index slicing
-  const totalItems = filteredVendors.length
-  const totalPages = Math.max(1, Math.ceil(totalItems / itemsPerPage))
-  const startIndex = (currentPage - 1) * itemsPerPage
-  const paginatedVendors = filteredVendors.slice(startIndex, startIndex + itemsPerPage)
-
-  // Clamp current page if totalPages shrinks due to filters or deletions
-  useEffect(() => {
-    if (currentPage > totalPages && totalPages > 0) {
-      setCurrentPage(totalPages)
-    }
-  }, [totalPages, currentPage])
+  const totalItems = paginationData.total
+  const startIndex = (paginationData.page - 1) * paginationData.limit
 
   // Delete Confirmation Modal Overlay (shared across table view and single vendor view)
   const renderDeleteModal = () => {
@@ -4654,9 +4249,9 @@ function VendorsManagement({ onNavigateToPlans }) {
 
   // 3. Default List View Render
   const stats = [
-    { id: 'total', filterVal: 'all', label: 'Total Vendors', value: totalCount, icon: Store, background: '#ffecb3', color: '#3b82f6' },
-    { id: 'active', filterVal: 'active', label: 'Active Vendors', value: activeCount, icon: UserCheck, background: '#c8e6c9', color: '#2ecc71' },
-    { id: 'inactive', filterVal: 'inactive', label: 'Inactive Vendors', value: inactiveCount, icon: UserMinus, background: '#ffcdd2', color: '#f43f5e' }
+    { id: 'total', filterVal: 'all', label: 'Total Vendors', value: summary.totalVendors, icon: Store, background: '#ffecb3', color: '#3b82f6' },
+    { id: 'active', filterVal: 'active', label: 'Active Vendors', value: summary.activeVendors, icon: UserCheck, background: '#c8e6c9', color: '#2ecc71' },
+    { id: 'inactive', filterVal: 'inactive', label: 'Inactive Vendors', value: summary.inactiveVendors, icon: UserMinus, background: '#ffcdd2', color: '#f43f5e' }
   ]
 
   return (
@@ -4736,7 +4331,7 @@ function VendorsManagement({ onNavigateToPlans }) {
           </div>
           <button
             type="button"
-            onClick={fetchVendors}
+            onClick={() => fetchVendors()}
             style={{
               background: '#c62828',
               color: '#ffffff',
@@ -4762,7 +4357,10 @@ function VendorsManagement({ onNavigateToPlans }) {
             <div
               key={stat.id}
               className={`stat-card clickable ${isActive ? 'active-filter' : ''}`}
-              onClick={() => setAccountFilter(stat.filterVal)}
+              onClick={() => {
+                setAccountFilter(stat.filterVal)
+                setCurrentPage(1)
+              }}
               title={`Click to filter by ${stat.label}`}
             >
               <div className="stat-icon-wrapper">
@@ -4784,15 +4382,25 @@ function VendorsManagement({ onNavigateToPlans }) {
           </div>
 
           <div className="activities-list" style={{ gap: '16px' }}>
-            {topVendors.map((vendor, index) => (
-              <div key={index} className="activity-item" style={{ display: 'flex', flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingBottom: '12px', borderBottom: '1px solid #fafafa' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                  <VendorAvatar vendor={vendor} size="topVendor" />
-                  <span style={{ fontSize: '14px', fontWeight: '700', color: 'var(--text-dark)' }}>{vendor.name}</span>
-                </div>
-                <span style={{ fontSize: '14px', fontWeight: '700', color: 'var(--text-dark)' }}>{vendor.amount}</span>
+            {loading ? (
+              <div style={{ textAlign: 'center', padding: '16px', color: '#90a4ae', fontSize: '13px' }}>
+                Loading sales data...
               </div>
-            ))}
+            ) : topVendors.length > 0 ? (
+              topVendors.map((vendor, index) => (
+                <div key={`${vendor.name}-${index}`} className="activity-item" style={{ display: 'flex', flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingBottom: '12px', borderBottom: '1px solid #fafafa' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                    <VendorAvatar vendor={vendor} size="topVendor" />
+                    <span style={{ fontSize: '14px', fontWeight: '700', color: 'var(--text-dark)' }}>{vendor.name}</span>
+                  </div>
+                  <span style={{ fontSize: '14px', fontWeight: '700', color: 'var(--text-dark)' }}>{vendor.totalSales}</span>
+                </div>
+              ))
+            ) : (
+              <div style={{ textAlign: 'center', padding: '16px', color: '#90a4ae', fontSize: '13px' }}>
+                No sales data available yet
+              </div>
+            )}
           </div>
         </div>
 
@@ -4803,12 +4411,24 @@ function VendorsManagement({ onNavigateToPlans }) {
           </div>
 
           <div className="activities-list" style={{ gap: '20px' }}>
-            {recentRegistrations.map((reg, index) => (
-              <div key={index} className="activity-item" style={{ display: 'flex', flexDirection: 'column', gap: '4px', paddingBottom: '12px', borderBottom: '1px solid #fafafa' }}>
-                <span style={{ fontSize: '14px', fontWeight: '600', color: 'var(--text-dark)' }}>{reg.shop}</span>
-                <span style={{ fontSize: '12px', color: '#78909c' }}>{reg.date}</span>
+            {loading ? (
+              <div style={{ textAlign: 'center', padding: '16px', color: '#90a4ae', fontSize: '13px' }}>
+                Loading recent registrations...
               </div>
-            ))}
+            ) : recentRegistrations.length > 0 ? (
+              recentRegistrations.map((reg, index) => (
+                <div key={`${reg.name}-${reg.createdAt}-${index}`} className="activity-item" style={{ display: 'flex', flexDirection: 'column', gap: '4px', paddingBottom: '12px', borderBottom: '1px solid #fafafa' }}>
+                  <span style={{ fontSize: '14px', fontWeight: '600', color: 'var(--text-dark)' }}>{reg.name}</span>
+                  <span style={{ fontSize: '12px', color: '#78909c' }}>
+                    {reg.createdAt ? new Date(reg.createdAt).toLocaleString() : 'N/A'}
+                  </span>
+                </div>
+              ))
+            ) : (
+              <div style={{ textAlign: 'center', padding: '16px', color: '#90a4ae', fontSize: '13px' }}>
+                No recent registrations available.
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -4822,27 +4442,21 @@ function VendorsManagement({ onNavigateToPlans }) {
               type="text"
               placeholder="Search Vendor..."
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={(e) => {
+                setSearchQuery(e.target.value)
+                setCurrentPage(1)
+              }}
             />
           </div>
 
           <div style={{ display: 'flex', gap: '12px' }}>
-            {/* Approval Filter commented out as approval is not needed currently */}
-            {/* <select
-              className="status-select"
-              value={approvalFilter}
-              onChange={(e) => setApprovalFilter(e.target.value)}
-            >
-              <option value="all">All Approval Status</option>
-              <option value="approved">Approved</option>
-              <option value="pending">Pending</option>
-              <option value="rejected">Rejected</option>
-            </select> */}
-
             <select
               className="status-select"
               value={accountFilter}
-              onChange={(e) => setAccountFilter(e.target.value)}
+              onChange={(e) => {
+                setAccountFilter(e.target.value)
+                setCurrentPage(1)
+              }}
             >
               <option value="all">All Account Status</option>
               <option value="active">Active</option>
@@ -4885,28 +4499,28 @@ function VendorsManagement({ onNavigateToPlans }) {
                 </tr>
               </thead>
               <tbody>
-                {paginatedVendors.length > 0 ? (
-                  paginatedVendors.map((vendor, index) => (
-                    <tr key={vendor.id}>
+                {vendorsList.length > 0 ? (
+                  vendorsList.map((vendor, index) => (
+                    <tr key={vendor.serialNumber || vendor.id || index}>
                       <td style={{ textAlign: 'center', fontWeight: '500', color: '#64748b' }}>
-                        {startIndex + index + 1}
+                        {vendor.serialNumber}
                       </td>
                       <td>
                         <div className="vendor-name-row">
                           <VendorAvatar vendor={vendor} size="table" />
                           <span
                             className="table-link-name"
-                            onClick={() => handleViewVendor(vendor)}
-                            style={{ cursor: 'pointer', fontWeight: '600' }}
+                            onClick={() => vendor.id && handleViewVendor(vendor)}
+                            style={{ cursor: vendor.id ? 'pointer' : 'default', fontWeight: '600' }}
                           >
-                            {vendor.name}
+                            {vendor.fullName}
                           </span>
                         </div>
                       </td>
-                      <td>{vendor.shopName}</td>
-                      <td>{vendor.category}</td>
-                      <td>{vendor.products}</td>
-                      <td>{vendor.orders}</td>
+                      <td>{vendor.storeName}</td>
+                      <td>{vendor.businessType}</td>
+                      <td>{vendor.productCount}</td>
+                      <td>{vendor.orderCount}</td>
                       <td>{vendor.joinedOn}</td>
                       {/* <td>
                         <span className={`vendor-badge ${vendor.approval}`}>
@@ -4916,11 +4530,13 @@ function VendorsManagement({ onNavigateToPlans }) {
                       <td>
                         <span
                           className={`vendor-badge ${vendor.status}`}
-                          style={{ cursor: 'pointer' }}
-                          title="Click to toggle status"
-                          onClick={() => handleToggleVendorStatus(vendor)}
+                          style={{ cursor: vendor.id ? 'pointer' : 'default' }}
+                          title={vendor.id ? 'Click to toggle status' : 'Status change is unavailable without an API identifier'}
+                          onClick={() => vendor.id && handleToggleVendorStatus(vendor)}
                         >
-                          {statusUpdatingVendorId === (vendor._id || vendor.id) ? 'Updating...' : vendor.status}
+                          {statusUpdatingVendorId === (vendor._id || vendor.id)
+                            ? 'Updating...'
+                            : ({ ACTIVE: 'Active', INACTIVE: 'Inactive' })[String(vendor.accountStatus).toUpperCase()] || vendor.accountStatus || 'N/A'}
                         </span>
                       </td>
                       <td style={{ textAlign: 'center' }}>
@@ -4930,6 +4546,7 @@ function VendorsManagement({ onNavigateToPlans }) {
                             className="table-action-btn"
                             title="View Vendor Details"
                             onClick={() => handleViewVendor(vendor)}
+                            disabled={!vendor.id}
                             style={{ color: '#8b5cf6', borderColor: '#d8c2ff', background: '#faf5ff' }}
                           >
                             <Eye style={{ width: '15px', height: '15px' }} />
@@ -4938,6 +4555,7 @@ function VendorsManagement({ onNavigateToPlans }) {
                             <button
                               className="table-action-btn"
                               aria-label="Open Actions"
+                              disabled={!vendor.id}
                               onClick={(e) => {
                                 e.stopPropagation()
                                 setActiveActionMenuId(activeActionMenuId === vendor.id ? null : vendor.id)
@@ -5037,8 +4655,8 @@ function VendorsManagement({ onNavigateToPlans }) {
                   ))
                 ) : (
                   <tr>
-                    <td colSpan="10" style={{ textAlign: 'center', padding: '32px', color: '#90a4ae' }}>
-                      No vendors found matching criteria.
+                    <td colSpan="9" style={{ textAlign: 'center', padding: '32px', color: '#90a4ae' }}>
+                      {fetchError ? 'Unable to load vendors.' : 'No vendors found matching criteria.'}
                     </td>
                   </tr>
                 )}
@@ -5050,31 +4668,32 @@ function VendorsManagement({ onNavigateToPlans }) {
         {/* Footer Entries and Pagination */}
         <div className="offers-table-footer">
           <div className="footer-entries-text">
-            Showing {paginatedVendors.length === 0 ? 0 : startIndex + 1} to {Math.min(startIndex + itemsPerPage, totalItems)} of {totalItems} Entries
+            Showing {totalItems === 0 ? 0 : startIndex + 1} to {Math.min(startIndex + paginationData.limit, totalItems)} of {totalItems} Entries
           </div>
           <div className="offers-pagination">
             <button
               className="pag-btn"
-              onClick={() => currentPage > 1 && setCurrentPage(currentPage - 1)}
-              disabled={currentPage === 1}
-              style={{ opacity: currentPage === 1 ? 0.5 : 1, cursor: currentPage === 1 ? 'not-allowed' : 'pointer' }}
+              onClick={() => paginationData.page > 1 && setCurrentPage(paginationData.page - 1)}
+              disabled={paginationData.page <= 1 || loading}
+              style={{ opacity: paginationData.page <= 1 || loading ? 0.5 : 1, cursor: paginationData.page <= 1 || loading ? 'not-allowed' : 'pointer' }}
             >
               &lt;
             </button>
-            {Array.from({ length: totalPages }, (_, i) => i + 1).map((pageNum) => (
+            {Array.from({ length: paginationData.totalPages }, (_, i) => i + 1).map((pageNum) => (
               <button
                 key={pageNum}
-                className={`pag-btn ${currentPage === pageNum ? 'active' : ''}`}
+                className={`pag-btn ${paginationData.page === pageNum ? 'active' : ''}`}
                 onClick={() => setCurrentPage(pageNum)}
+                disabled={loading}
               >
                 {pageNum}
               </button>
             ))}
             <button
               className="pag-btn"
-              onClick={() => currentPage < totalPages && setCurrentPage(currentPage + 1)}
-              disabled={currentPage === totalPages}
-              style={{ opacity: currentPage === totalPages ? 0.5 : 1, cursor: currentPage === totalPages ? 'not-allowed' : 'pointer' }}
+              onClick={() => paginationData.page < paginationData.totalPages && setCurrentPage(paginationData.page + 1)}
+              disabled={paginationData.page >= paginationData.totalPages || loading}
+              style={{ opacity: paginationData.page >= paginationData.totalPages || loading ? 0.5 : 1, cursor: paginationData.page >= paginationData.totalPages || loading ? 'not-allowed' : 'pointer' }}
             >
               &gt;
             </button>
