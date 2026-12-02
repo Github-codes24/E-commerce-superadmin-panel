@@ -1049,7 +1049,6 @@ export const deleteCategory = async (id) => {
 export const updateCategoryStatus = async (id, isActive) => {
   const payload = {
     isActive: typeof isActive === 'boolean' ? isActive : isActive === 'active',
-    status: (typeof isActive === 'boolean' ? isActive : isActive === 'active') ? 'active' : 'inactive',
   };
   const routes = [
     `/superadmin/categories/${id}/status`,

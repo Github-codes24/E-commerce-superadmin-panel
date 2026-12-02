@@ -158,8 +158,14 @@
   color: #ffffff;
 }
 
-.payment-refund {
+.payment-failed {
   background-color: #f44336;
+  color: #ffffff;
+}
+
+.payment-refunded,
+.payment-refund {
+  background-color: #78909c;
   color: #ffffff;
 }
 
@@ -172,6 +178,21 @@
   font-size: 12px;
   font-weight: 600;
   white-space: nowrap;
+}
+
+.status-pending {
+  background-color: #ff9800;
+  color: #ffffff;
+}
+
+.status-placed {
+  background-color: #9c27b0;
+  color: #ffffff;
+}
+
+.status-processing {
+  background-color: #2196f3;
+  color: #ffffff;
 }
 
 .status-delivered {

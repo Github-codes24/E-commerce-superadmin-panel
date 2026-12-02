@@ -46,268 +46,20 @@ import { downloadInvoicePdf } from '../utils/invoicePdfGenerator'
 import './OrdersManagement.css'
 
 /* ─────────────────────────────────────────
-   Mock Data
-───────────────────────────────────────── */
-const ORDERS = [
-  {
-    id: '#ORD_001',
-    orderNo: '#28456876',
-    customer: 'Neha Trivedi',
-    vendor: 'Sameer Sharma',
-    amount: '₹ 12,000',
-    payment: 'Paid',
-    status: 'Delivered',
-    paymentMethod: 'Online',
-    transactionId: 'TXN987654321',
-    complaint: {
-      reason: 'Product damaged',
-      requestedAmount: '₹ 1,000',
-      requestDate: '27 Aug 2026',
-      status: 'Pending',
-    }
-  },
-  {
-    id: '#ORD_002',
-    orderNo: '#28456877',
-    customer: 'kumar Dube',
-    vendor: 'Priya Verma',
-    amount: '₹ 12,675',
-    payment: 'Paid',
-    status: 'Delivered',
-    paymentMethod: 'Cash on Delivery',
-    transactionId: 'Not available',
-    complaint: {
-      reason: 'Product damaged',
-      requestedAmount: '₹ 1,000',
-      requestDate: '27 Aug 2026',
-      status: 'Pending',
-      refundMethod: 'Bank Transfer'
-    }
-  },
-  {
-    id: '#ORD_003',
-    orderNo: '#28456878',
-    customer: 'Priya Sharma',
-    vendor: 'Neha Sing',
-    amount: '₹ 10,980',
-    payment: 'Paid',
-    status: 'Shipped',
-    paymentMethod: 'Online',
-    transactionId: 'TXN987654322',
-    complaint: {
-      reason: 'Incorrect size sent',
-      requestedAmount: '₹ 2,000',
-      requestDate: '26 Aug 2026',
-      status: 'Pending'
-    }
-  },
-  {
-    id: '#ORD_004',
-    orderNo: '#28456879',
-    customer: 'Esther Howard',
-    vendor: 'Arjun Soni',
-    amount: '₹ 8,000',
-    payment: 'Paid',
-    status: 'Delivered',
-    paymentMethod: 'Online',
-    transactionId: 'TXN987654323',
-    complaint: {
-      reason: 'Wrong color received',
-      requestedAmount: '₹ 1,500',
-      requestDate: '25 Aug 2026',
-      status: 'Approved',
-      refundStatus: 'Processing'
-    }
-  },
-  {
-    id: '#ORD_005',
-    orderNo: '#28456880',
-    customer: 'Jenny Wilson',
-    vendor: 'Yash Jaiswaal',
-    amount: '₹ 6,999',
-    payment: 'Refund',
-    status: 'Cancelled',
-    paymentMethod: 'Online',
-    transactionId: 'TXN987654324',
-    complaint: {
-      reason: 'Order Cancelled - Auto Refund',
-      requestedAmount: '₹ 6,999',
-      requestDate: '24 Aug 2026',
-      status: 'Approved',
-      refundStatus: 'Completed',
-      refundDate: '27 Aug 2026',
-      refundMethod: 'Original online payment method'
-    }
-  },
-  {
-    id: '#ORD_006',
-    orderNo: '#28456881',
-    customer: 'Rocky Dhavan',
-    vendor: 'Jamie Dohn',
-    amount: '₹ 16,500',
-    payment: 'Paid',
-    status: 'Ordered',
-    paymentMethod: 'Online',
-    transactionId: 'TXN987654325',
-  },
-  {
-    id: '#ORD_007',
-    orderNo: '#28456882',
-    customer: 'Alex Michaelides',
-    vendor: 'Lee Child',
-    amount: '₹ 12,000',
-    payment: 'Paid',
-    status: 'Delivered',
-    paymentMethod: 'Cash on Delivery',
-    transactionId: 'Not available',
-    complaint: {
-      reason: 'Product defective',
-      requestedAmount: '₹ 2,500',
-      requestDate: '27 Aug 2026',
-      status: 'Approved',
-      refundStatus: 'Completed',
-      refundMethod: 'Bank Transfer',
-      refundDate: '27 Aug 2026'
-    }
-  },
-]
-
-const ORDER_DETAILS = {
-  '#ORD_001': {
-    orderNo: '#28456876',
-    status: 'Ordered',
-    product: {
-      name: 'Sony Camera',
-      image: 'https://images.unsplash.com/photo-1516035069371-29a1b244cc32?auto=format&fit=crop&q=80&w=200&h=200',
-      size: 'Free Size',
-      color: 'Black',
-      qty: 1,
-      rating: 4.8,
-      discount: 64,
-      price: '₹ 7,198',
-    },
-    pricing: { product: '₹ 7,198', delivery: '₹ 15', total: '₹ 7,213', saved: '₹ 12,796' },
-    vendor: { name: 'Sony Center', address: '456, Business Bay, T. Nagar, Pune, Maharashtra – 987654', gst: '27AAAA0000A1Z5' },
-    customer: { name: 'Aman Verma', email: 'amanverma@gmail.com' },
-    shipping: 'Flat No. 302, Green Valley Apartments, Wardha Road, Nagpur, Maharashtra - 440015',
-    timeline: [
-      { label: 'ordered', done: true, desc: 'Order has been placed.', date: '08 May' },
-      { label: 'Shipped', done: false, desc: 'DLPL Logistics – FMPC5FDG5G4', date: '10 May' },
-      { label: 'Out Of Delivery', done: false, desc: 'Your item is out for delivery.', date: '16 May' },
-      { label: 'Delivered', done: false, desc: 'Your Item has been delivered.', date: '16 May' },
-    ],
-  },
-  '#ORD_004': {
-    orderNo: '#28456876',
-    status: 'Shipped',
-    product: {
-      name: 'Lamp',
-      image: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&q=80&w=200&h=200',
-      size: 'Free Size',
-      color: 'Brown',
-      qty: 2,
-      rating: 4.8,
-      discount: 64,
-      price: '₹ 7,198',
-    },
-    pricing: { product: '₹ 2,198', delivery: '₹ 15', total: '₹ 2,213', saved: '₹ 3,907' },
-    vendor: { name: 'City Lights', address: '455, Business Bay, T. Nagar, Pune, Maharashtra – 987654', gst: '27AAAA0000A1Z5' },
-    customer: { name: 'Jyoti Murti', email: 'jyotimurti@gmail.com' },
-    shipping: 'Plot No. 12, Sunrise Avenue, Ring Road, Nagpur, Maharashtra - 440022',
-    timeline: [
-      { label: 'ordered', done: true, desc: 'Order has been placed.', date: '08 May' },
-      { label: 'Shipped', done: true, desc: 'DLPL Logistics – FMPC5FDG5G4', date: '10 May' },
-      { label: 'Out Of Delivery', done: false, desc: 'Your item is out for delivery.', date: '16 May' },
-      { label: 'Delivered', done: false, desc: 'Your Item has been delivered.', date: '16 May' },
-    ],
-  },
-  '#ORD_005': {
-    orderNo: '#28456876',
-    status: 'Cancelled',
-    product: {
-      name: "Men's Shirt",
-      image: 'https://images.unsplash.com/photo-1596755094514-f87e34085b2c?auto=format&fit=crop&q=80&w=200&h=200',
-      size: 'Free Size',
-      color: 'Blue',
-      qty: 2,
-      rating: 4.8,
-      discount: 64,
-      price: '₹ 199',
-    },
-    pricing: { product: '₹ 199', delivery: '₹ 15', total: '₹ 214', saved: '₹ 380' },
-    vendor: { name: 'A.K.Fashion', address: '456, Business Bay, T. Nagar, Pune, Maharashtra - 987654', gst: '27AAAA0000A1Z5' },
-    customer: { name: 'Amit Deshmukh', email: 'amit@gmail.com' },
-    shipping: 'Building C-3, Flat No. 501, Empress City, Nagpur, Maharashtra - 440018',
-    timeline: [
-      { label: 'ordered', done: true, desc: 'Order has been placed.', date: '08 May' },
-      { label: 'Cancelled', done: true, desc: 'Your Item has been Cancelled.', date: '16 May', isRed: true },
-    ],
-  },
-  '#ORD_006': {
-    orderNo: '#28456876',
-    status: 'Delivered',
-    product: {
-      name: 'Sony Smart TV',
-      image: 'https://images.unsplash.com/photo-1593784991095-a205069470b6?auto=format&fit=crop&q=80&w=200&h=200',
-      size: 'Free Size',
-      color: 'Black',
-      qty: 1,
-      rating: 4.8,
-      discount: 64,
-      price: '₹ 7,198',
-    },
-    pricing: { product: '₹ 5,198', delivery: '₹ 15', total: '₹ 5,213', saved: '₹ 9,241' },
-    vendor: { name: 'Sony Center', address: '456, Business Bay, T. Nagar, Pune, Maharashtra – 987654', gst: '27AAAA0000A1Z5' },
-    customer: { name: 'Vishal Sahane', email: 'vishal@gmail.com' },
-    shipping: 'Flat No. 104, Royal Palms Residences, Wardha Road, Nagpur, Maharashtra - 440015',
-    timeline: [
-      { label: 'ordered', done: true, desc: 'Order has been placed.', date: '08 May' },
-      { label: 'Shipped', done: true, desc: 'DLPL Logistics – FMPC5FDG5G4', date: '10 May' },
-      { label: 'Out Of Delivery', done: false, desc: 'Your item is out for delivery.', date: '16 May' },
-      { label: 'Delivered', done: true, desc: 'Your Item has been delivered.', date: '18 May' },
-    ],
-  },
-  '#ORD_003': {
-    orderNo: '#28456876',
-    status: 'Out Of Delivery',
-    product: {
-      name: 'Lamp',
-      image: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&q=80&w=200&h=200',
-      size: 'Free Size',
-      color: 'Brown',
-      qty: 1,
-      rating: 4.8,
-      discount: 64,
-      price: '₹ 7,198',
-    },
-    pricing: { product: '₹ 2,198', delivery: '₹ 15', total: '₹ 2,213', saved: '₹ 3,907' },
-    vendor: { name: 'City Lights', address: '455, Business Bay, T. Nagar, Pune, Maharashtra – 987654', gst: '27AAAA0000A1Z5' },
-    customer: { name: 'Karan Patel', email: 'karan@gmail.com' },
-    shipping: 'Flat No. 402, Green Avenue Heights, Nagpur, Maharashtra - 440010',
-    timeline: [
-      { label: 'ordered', done: true, desc: 'Order has been placed.', date: '08 May' },
-      { label: 'Shipped', done: true, desc: 'DLPL Logistics – FMPC5FDG5G4', date: '10 May' },
-      { label: 'Out Of Delivery', done: false, desc: 'Your item is out for delivery.', date: '16 May' },
-      { label: 'Delivered', done: false, desc: 'Your Item has been delivered.', date: '16 May' },
-    ],
-  },
-}
-
-/* ─────────────────────────────────────────
    Helper: format backend order item
    ───────────────────────────────────────── */
-const formatOrderItem = (item, index = 0) => {
+const formatOrderItem = (item) => {
   if (!item) return null
-  const rawId = item.id || item._id || item.orderId || item.orderNo || `#ORD_${String(index + 1).padStart(3, '0')}`
-  const orderNumber = item.orderNo || item.orderNumber || item.orderId || (item._id ? `#${String(item._id).slice(-8).toUpperCase()}` : rawId)
+  const rawOrderNumber = item.orderNumber || ''
+  const orderNumber = rawOrderNumber ? (String(rawOrderNumber).startsWith('#') ? String(rawOrderNumber) : `#${rawOrderNumber}`) : '—'
   
   // Customer info (handles customerId object, customer object, user object, or string)
-  let customerName = 'Customer'
+  let customerName = '—'
   let customerEmail = ''
   let customerPhone = ''
   const custObj = item.customerId || item.customer || item.user || {}
   if (typeof custObj === 'object' && custObj !== null) {
-    customerName = custObj.fullName || custObj.name || custObj.username || item.customerName || 'Customer'
+    customerName = custObj.fullName || custObj.name || custObj.username || item.customerName || '—'
     customerEmail = custObj.email || ''
     customerPhone = custObj.mobile || custObj.phone || custObj.phoneNumber || ''
   } else if (item.customerName) {
@@ -317,12 +69,12 @@ const formatOrderItem = (item, index = 0) => {
   }
 
   // Vendor info (handles vendorId object, vendor object, seller object, or string)
-  let vendorName = 'Vendor'
+  let vendorName = '—'
   let vendorAddress = ''
   let vendorGst = ''
   const vendObj = item.vendorId || item.vendor || item.seller || item.store || {}
   if (typeof vendObj === 'object' && vendObj !== null) {
-    vendorName = vendObj.storeName || vendObj.shopName || vendObj.name || vendObj.fullName || vendObj.businessName || item.vendorName || 'Vendor'
+    vendorName = vendObj.storeName || vendObj.shopName || vendObj.name || vendObj.fullName || vendObj.businessName || item.vendorName || '—'
     vendorAddress = vendObj.businessAddress || vendObj.address || (typeof vendObj.address === 'object' ? `${vendObj.address.street || ''} ${vendObj.address.city || ''} ${vendObj.address.state || ''}`.trim() : '')
     vendorGst = vendObj.gstNumber || vendObj.gst || ''
   } else if (item.vendorName) {
@@ -338,13 +90,13 @@ const formatOrderItem = (item, index = 0) => {
 
   const formattedProducts = rawProducts.map((p, pIdx) => {
     const pProd = p.productId || p.product || {}
-    const pName = p.productName || p.name || p.title || (typeof pProd === 'object' ? pProd.name || pProd.productName : null) || 'Platform Product'
-    const pImg = p.image || p.imageUrl || p.productImage || (typeof pProd === 'object' ? pProd.image || pProd.imageUrl : null) || 'https://images.unsplash.com/photo-1555041469-a586c61ea9bc?auto=format&fit=crop&q=80&w=200&h=200'
-    const pSize = p.size || p.variant?.size || 'Free Size'
-    const pColor = p.color || p.variant?.color || 'Standard'
-    const pQty = p.quantity || p.qty || 1
-    const pRating = p.rating || 4.8
-    const pDiscount = p.discount !== undefined ? p.discount : 64
+    const pName = p.productName || p.name || p.title || (typeof pProd === 'object' ? pProd.name || pProd.productName : null) || '—'
+    const pImg = p.image || p.imageUrl || p.productImage || (typeof pProd === 'object' ? pProd.image || pProd.imageUrl : null) || ''
+    const pSize = p.size || p.variant?.size || '—'
+    const pColor = p.color || p.variant?.color || '—'
+    const pQty = p.quantity || p.qty || 0
+    const pRating = p.rating ?? null
+    const pDiscount = p.discount ?? 0
     const pPriceNum = p.price !== undefined ? p.price : (typeof pProd === 'object' ? pProd.price : null)
     const pPriceStr = pPriceNum !== null && pPriceNum !== undefined 
       ? (typeof pPriceNum === 'number' ? `₹ ${pPriceNum.toLocaleString('en-IN')}` : String(pPriceNum))
@@ -367,21 +119,29 @@ const formatOrderItem = (item, index = 0) => {
 
   // Amount
   let amountStr = '₹ 0'
-  const rawTotal = item.totalAmount !== undefined 
-    ? item.totalAmount 
-    : (item.amount !== undefined ? item.amount : (item.grandTotal !== undefined ? item.grandTotal : item.total))
+  const rawTotal = item.amount !== undefined
+    ? item.amount
+    : (item.totalAmount !== undefined ? item.totalAmount : (item.grandTotal !== undefined ? item.grandTotal : item.total))
     
   if (typeof rawTotal === 'number') {
     amountStr = `₹ ${rawTotal.toLocaleString('en-IN')}`
   } else if (typeof rawTotal === 'string') {
-    amountStr = rawTotal.startsWith('₹') ? rawTotal : `₹ ${rawTotal}`
+    amountStr = rawTotal ? (rawTotal.startsWith('₹') ? rawTotal : `₹ ${rawTotal}`) : '—'
   } else if (firstItem?.price) {
     amountStr = firstItem.price
+  } else {
+    amountStr = '—'
   }
 
-  // Payment Status: 'Paid' | 'Pending' | 'Refund'
-  let paymentStr = 'Paid'
-  const pStatus = (item.payment || item.paymentStatus || (item.isPaid ? 'Paid' : 'Pending')).toString().toLowerCase()
+  const rawPaymentStatus = (item.paymentLabel || item.paymentStatus || item.payment || '').toString().toUpperCase()
+  const paymentLabels = {
+    PENDING: 'Pending',
+    PAID: 'Paid',
+    FAILED: 'Failed',
+    REFUNDED: 'Refunded',
+    REFUND: 'Refunded'
+  }
+  let paymentStr = paymentLabels[rawPaymentStatus]
   const rawRefunds = Array.isArray(item.refunds) ? item.refunds : []
   const latestRefund = rawRefunds.length > 0 ? rawRefunds[rawRefunds.length - 1] : (item.refundDetails || {})
   const amountRefundedVal = item.amountRefunded !== undefined 
@@ -389,51 +149,38 @@ const formatOrderItem = (item, index = 0) => {
     : (item.totalRefunded !== undefined ? item.totalRefunded : (latestRefund.amount || latestRefund.refundAmount || 0))
   const refundStatusVal = item.refundStatus || latestRefund.status || latestRefund.refundStatus || (amountRefundedVal > 0 ? 'processed' : null)
 
-  if (pStatus.includes('refund') || (amountRefundedVal && Number(amountRefundedVal) > 0) || refundStatusVal === 'processed' || refundStatusVal === 'PROCESSED') {
-    paymentStr = 'Refund'
-  } else if (pStatus.includes('paid') || pStatus.includes('success') || pStatus.includes('completed')) {
-    paymentStr = 'Paid'
-  } else {
-    paymentStr = 'Pending'
+  if (!paymentStr) {
+    if (rawPaymentStatus.includes('refund') || (amountRefundedVal && Number(amountRefundedVal) > 0) || refundStatusVal === 'processed' || refundStatusVal === 'PROCESSED') {
+      paymentStr = 'Refunded'
+    } else if (rawPaymentStatus.includes('fail')) {
+      paymentStr = 'Failed'
+    } else if (rawPaymentStatus.includes('paid') || rawPaymentStatus.includes('success') || rawPaymentStatus.includes('completed')) {
+      paymentStr = 'Paid'
+    } else {
+      paymentStr = 'Pending'
+    }
   }
 
-  // Order Status: 'Delivered' | 'Shipped' | 'Processing' | 'Cancelled' | 'Ordered' | 'Out for Delivery' | 'Pending'
-  let statusStr = 'Ordered'
-  const oStatus = (item.orderStatus || item.status || 'Ordered').toString().toLowerCase()
-  if (oStatus.includes('deliver')) {
-    statusStr = 'Delivered'
-  } else if (oStatus.includes('out')) {
-    statusStr = 'Out for Delivery'
-  } else if (oStatus.includes('ship')) {
-    statusStr = 'Shipped'
-  } else if (oStatus.includes('process')) {
-    statusStr = 'Processing'
-  } else if (oStatus.includes('cancel')) {
-    statusStr = 'Cancelled'
-  } else if (oStatus.includes('place') || oStatus.includes('order')) {
-    statusStr = 'Ordered'
-  } else if (oStatus.includes('pend')) {
-    statusStr = 'Pending'
-  } else {
-    statusStr = item.status || item.orderStatus || 'Ordered'
-  }
+  const rawOrderStatus = item.orderStatus || item.status || ''
+  const statusStr = rawOrderStatus ? mapBackendToFrontendStatus(rawOrderStatus) : '—'
 
   // Payment method
-  const paymentMethod = item.paymentMethod || item.paymentType || (paymentStr === 'Paid' ? 'Online' : 'Cash on Delivery')
-  const transactionId = item.transactionId || item.txnId || item.paymentId || (paymentMethod === 'Cash on Delivery' ? 'Not available' : 'TXN' + String(item._id || rawId).slice(-8).toUpperCase())
+  const paymentMethod = item.paymentMethod || item.paymentType || '—'
+  const transactionId = item.transactionId || item.txnId || item.paymentId || '—'
 
   // Shipping
   const rawShip = item.shippingAddress || item.shipping || item.deliveryAddress || item.address
   const shippingAddress = typeof rawShip === 'object' && rawShip !== null
     ? `${rawShip.street || rawShip.addressLine1 || ''} ${rawShip.city || ''}, ${rawShip.state || ''} - ${rawShip.pincode || rawShip.zipCode || ''}`.trim()
-    : (typeof rawShip === 'string' && rawShip.trim() ? rawShip : 'Flat No. 302, Green Valley Apartments, Wardha Road, Nagpur, Maharashtra - 440015')
+    : (typeof rawShip === 'string' && rawShip.trim() ? rawShip : '—')
 
   return {
-    id: rawId,
-    _id: item._id || rawId,
+    id: orderNumber,
+    _id: item._id,
+    serialNumber: item.serialNumber ?? '—',
     orderNo: orderNumber,
-    customer: customerName,
-    vendor: vendorName,
+    customer: item.customerName ?? '—',
+    vendor: item.vendorName ?? '—',
     amount: amountStr,
     payment: paymentStr,
     status: statusStr,
@@ -449,22 +196,22 @@ const formatOrderItem = (item, index = 0) => {
     product: firstItem,
     pricing: {
       product: amountStr,
-      delivery: item.deliveryFee !== undefined ? (typeof item.deliveryFee === 'number' ? `₹ ${item.deliveryFee}` : item.deliveryFee) : 'Free',
+      delivery: item.deliveryFee !== undefined ? (typeof item.deliveryFee === 'number' ? `₹ ${item.deliveryFee}` : item.deliveryFee) : '—',
       total: amountStr,
-      saved: item.savings ? `₹ ${item.savings}` : '₹ 0'
+      saved: item.savings ? `₹ ${item.savings}` : '—'
     },
     vendorDetails: {
       name: vendorName,
-      address: vendorAddress || '456, Business Bay, T. Nagar, Pune, Maharashtra – 987654',
-      gst: vendorGst || '27AAAA0000A1Z5'
+      address: vendorAddress || '—',
+      gst: vendorGst || '—'
     },
     customerDetails: {
       name: customerName,
-      email: customerEmail || `${customerName.toLowerCase().replace(/\s+/g, '')}@gmail.com`,
-      phone: customerPhone || '+91 9876543210'
+      email: customerEmail || '—',
+      phone: customerPhone || '—'
     },
     shipping: shippingAddress,
-    createdAt: item.createdAt || item.date || item.orderDate || new Date().toISOString(),
+    createdAt: item.createdAt || item.date || item.orderDate || null,
     raw: item
   }
 }
@@ -476,15 +223,19 @@ function getPaymentClass(payment) {
   switch (payment) {
     case 'Paid': return 'payment-paid'
     case 'Pending': return 'payment-pending'
-    case 'Refund': return 'payment-refund'
-    default: return 'payment-paid'
+    case 'Failed': return 'payment-failed'
+    case 'Refund':
+    case 'Refunded': return 'payment-refunded'
+    default: return 'payment-pending'
   }
 }
 
 function getStatusClass(status) {
   switch (status) {
+    case 'Pending': return 'status-pending'
+    case 'Placed': return 'status-placed'
+    case 'Processing': return 'status-processing'
     case 'Delivered': return 'status-delivered'
-    case 'Out Of Delivery':
     case 'Out for Delivery':
       return 'status-out-of-delivery'
     case 'Shipped': return 'status-shipped'
@@ -535,9 +286,11 @@ export const mapBackendToFrontendStatus = (status) => {
   if (!status) return 'Ordered';
   const s = status.toUpperCase().replace(/[\s-]+/g, '_');
   switch (s) {
-    case 'PLACED':
-    case 'ORDERED':
     case 'PENDING':
+      return 'Pending';
+    case 'PLACED':
+      return 'Placed';
+    case 'ORDERED':
       return 'Ordered';
     case 'PROCESSING':
       return 'Processing';
@@ -893,85 +646,85 @@ function OrderDetailView({
     triggerToast(`Copied ${label} to clipboard!`)
   }
 
-  const detail = ORDER_DETAILS[order.id] || ORDER_DETAILS[order.orderNo] || null
-
   const rawAmount = typeof order.amount === 'number' 
     ? order.amount 
     : (parseInt(String(order.amount || 0).replace(/[^\d]/g, '')) || 0)
     
-  const discountPercent = detail?.product?.discount || order.product?.discount || 64
-  const originalVal = Math.round(rawAmount / (1 - (discountPercent || 64) / 100)) || rawAmount
+  const discountPercent = order.product?.discount ?? 0
+  const originalVal = discountPercent >= 100
+    ? rawAmount
+    : Math.round(rawAmount / (1 - discountPercent / 100)) || rawAmount
 
   const fallback = {
-    orderNo: order.orderNo || order.id || '#28456876',
-    status: order.status || 'Ordered',
+    orderNo: order.orderNo || order.id || '—',
+    status: order.status || '—',
     product: order.product || {
-      name: 'Premium Leather Camera Strap',
-      image: 'https://images.unsplash.com/photo-1555041469-a586c61ea9bc?auto=format&fit=crop&q=80&w=200&h=200',
-      size: 'Free Size',
-      color: 'Brown',
-      qty: 1,
-      rating: 4.8,
+      name: '—',
+      image: '',
+      size: '—',
+      color: '—',
+      qty: 0,
+      rating: null,
       discount: discountPercent,
-      price: order.amount || `₹ ${rawAmount.toLocaleString('en-IN')}`,
+      price: order.amount || '—',
     },
     pricing: order.pricing || {
-      product: order.amount || `₹ ${rawAmount.toLocaleString('en-IN')}`,
-      delivery: 'Free',
-      total: order.amount || `₹ ${rawAmount.toLocaleString('en-IN')}`,
-      saved: '₹ ' + (originalVal - rawAmount).toLocaleString('en-IN')
+      product: order.amount || '—',
+      delivery: '—',
+      total: order.amount || '—',
+      saved: discountPercent ? `₹ ${(originalVal - rawAmount).toLocaleString('en-IN')}` : '—'
     },
     vendor: { 
-      name: order.vendorDetails?.name || (typeof order.vendor === 'object' ? (order.vendor.name || order.vendor.storeName) : order.vendor) || 'Vendor', 
-      address: order.vendorDetails?.address || '456, Business Bay, T. Nagar, Pune, Maharashtra – 987654', 
-      gst: order.vendorDetails?.gst || '27AAAA0000A1Z5' 
+      name: order.vendorDetails?.name || (typeof order.vendor === 'object' ? (order.vendor.name || order.vendor.storeName) : order.vendor) || '—',
+      address: order.vendorDetails?.address || '—',
+      gst: order.vendorDetails?.gst || '—'
     },
     customer: { 
-      name: order.customerDetails?.name || (typeof order.customer === 'object' ? (order.customer.fullName || order.customer.name) : order.customer) || 'Customer', 
-      email: order.customerDetails?.email || (typeof order.customer === 'string' ? `${order.customer.toLowerCase().replace(/\s+/g, '')}@gmail.com` : 'customer@example.com') 
+      name: order.customerDetails?.name || (typeof order.customer === 'object' ? (order.customer.fullName || order.customer.name) : order.customer) || '—',
+      email: order.customerDetails?.email || '—'
     },
-    shipping: order.shipping || 'Flat No. 302, Green Valley Apartments, Wardha Road, Nagpur, Maharashtra - 440015',
+    shipping: order.shipping || '—',
   }
 
   // Build dynamic details object matching the actual clicked order
   const d = {
-    orderNo: detail?.orderNo || order.orderNo || fallback.orderNo,
+    orderNo: order.orderNo || fallback.orderNo,
     status: order.status,
     products: order.products && order.products.length > 0 ? order.products : [order.product || fallback.product],
     product: {
-      name: detail?.product?.name || order.product?.name || fallback.product.name,
-      image: detail?.product?.image || order.product?.image || fallback.product.image,
-      size: detail?.product?.size || order.product?.size || fallback.product.size,
-      color: detail?.product?.color || order.product?.color || fallback.product.color,
-      qty: detail?.product?.qty || order.product?.qty || fallback.product.qty,
-      rating: detail?.product?.rating || order.product?.rating || fallback.product.rating,
+      name: order.product?.name || fallback.product.name,
+      image: order.product?.image || fallback.product.image,
+      size: order.product?.size || fallback.product.size,
+      color: order.product?.color || fallback.product.color,
+      qty: order.product?.qty ?? fallback.product.qty,
+      rating: order.product?.rating ?? fallback.product.rating,
       discount: discountPercent,
-      price: order.amount || `₹ ${rawAmount.toLocaleString('en-IN')}`,
+      price: order.amount || '—',
     },
     pricing: {
-      product: detail?.pricing?.product || order.pricing?.product || fallback.pricing.product,
-      delivery: detail?.pricing?.delivery || order.pricing?.delivery || fallback.pricing.delivery,
-      total: detail?.pricing?.total || order.pricing?.total || fallback.pricing.total,
-      saved: detail?.pricing?.saved || order.pricing?.saved || fallback.pricing.saved,
+      product: order.pricing?.product || fallback.pricing.product,
+      delivery: order.pricing?.delivery || fallback.pricing.delivery,
+      total: order.pricing?.total || fallback.pricing.total,
+      saved: order.pricing?.saved || fallback.pricing.saved,
     },
     vendor: {
       name: order.vendorDetails?.name || (typeof order.vendor === 'object' ? order.vendor.name : order.vendor) || fallback.vendor.name,
-      address: detail?.vendor?.address || order.vendorDetails?.address || fallback.vendor.address,
-      gst: detail?.vendor?.gst || order.vendorDetails?.gst || fallback.vendor.gst,
+      address: order.vendorDetails?.address || fallback.vendor.address,
+      gst: order.vendorDetails?.gst || fallback.vendor.gst,
     },
     customer: {
       name: order.customerDetails?.name || (typeof order.customer === 'object' ? order.customer.fullName : order.customer) || fallback.customer.name,
-      email: detail?.customer?.email || order.customerDetails?.email || fallback.customer.email,
+      email: order.customerDetails?.email || fallback.customer.email,
     },
-    shipping: detail?.shipping || order.shipping || fallback.shipping,
+    shipping: order.shipping || fallback.shipping,
   }
 
   // Dynamic timeline generator reflecting the current order status
   const getTimelineSteps = (status) => {
     if (status === 'Cancelled') {
       return [
-        { label: 'Ordered', done: true, desc: 'Order has been placed.', date: '08 May' },
-        { label: 'Cancelled', done: true, desc: 'Your Item has been Cancelled.', date: '16 May', isRed: true },
+        { label: 'Ordered', done: true, desc: 'Order placed.', date: '—' },
+        { label: 'Cancelled', done: true, desc: 'Order cancelled.', date: '—', isRed: true },
       ]
     }
 
@@ -979,7 +732,7 @@ function OrderDetailView({
     const statusIndex = steps.indexOf(status)
 
     let activeIndex = statusIndex
-    if (status === 'Pending') activeIndex = 0
+    if (status === 'Pending' || status === 'Placed') activeIndex = 0
     if (status === 'Ordered') activeIndex = 0
     if (status === 'Processing') activeIndex = 1
     if (status === 'Shipped') activeIndex = 2
@@ -987,11 +740,11 @@ function OrderDetailView({
     if (status === 'Delivered') activeIndex = 4
 
     return [
-      { label: 'Ordered', done: activeIndex >= 0, desc: 'Order has been placed.', date: '08 May' },
-      { label: 'Processing', done: activeIndex >= 1, desc: 'Your order is being processed.', date: '09 May' },
-      { label: 'Shipped', done: activeIndex >= 2, desc: 'DLPL Logistics – FMPC5FDG5G4', date: '10 May' },
-      { label: 'Out for Delivery', done: activeIndex >= 3, desc: 'Your item is out for delivery.', date: '16 May' },
-      { label: 'Delivered', done: activeIndex >= 4, desc: 'Your Item has been delivered.', date: '16 May' },
+      { label: 'Ordered', done: activeIndex >= 0, desc: 'Order placed.', date: '—' },
+      { label: 'Processing', done: activeIndex >= 1, desc: 'Order is being processed.', date: '—' },
+      { label: 'Shipped', done: activeIndex >= 2, desc: 'Order shipped.', date: '—' },
+      { label: 'Out for Delivery', done: activeIndex >= 3, desc: 'Order is out for delivery.', date: '—' },
+      { label: 'Delivered', done: activeIndex >= 4, desc: 'Order delivered.', date: '—' },
     ]
   }
 
@@ -2919,10 +2672,11 @@ function OrderDetailView({
    Main Component
 ───────────────────────────────────────── */
 function OrdersManagement({ initialSearchQuery }) {
-  const [ordersList, setOrdersList] = useState(ORDERS)
+  const [ordersList, setOrdersList] = useState([])
   const [searchQuery, setSearchQuery] = useState(initialSearchQuery || '')
   const [statusFilter, setStatusFilter] = useState('')
   const [paymentFilter, setPaymentFilter] = useState('')
+  const [summary, setSummary] = useState(null)
   const [selectAll, setSelectAll] = useState(false)
   const [selected, setSelected] = useState({})
   const [viewedOrder, setViewedOrder] = useState(null)
@@ -2930,26 +2684,25 @@ function OrdersManagement({ initialSearchQuery }) {
   const [orderDetailError, setOrderDetailError] = useState(null)
 
   // API State
-  const [loading, setLoading] = useState(false)
+  const [loading, setLoading] = useState(true)
   const [isRefreshing, setIsRefreshing] = useState(false)
   const [statusUpdating, setStatusUpdating] = useState(false)
   const [cancellingOrder, setCancellingOrder] = useState(false)
   const [fetchError, setFetchError] = useState(null)
-  const [isApiLoaded, setIsApiLoaded] = useState(false)
   const [toastMessage, setToastMessage] = useState(null)
 
   // Manual refresh with loading indicator & success toast
   const handleManualRefresh = async () => {
     try {
       setIsRefreshing(true)
-      await Promise.all([
+      const [success] = await Promise.all([
         fetchOrders(),
         new Promise(resolve => setTimeout(resolve, 600))
       ])
-      showToast('Orders refreshed successfully', 'success')
+      showToast(success ? 'Orders refreshed successfully' : 'Unable to refresh orders.', success ? 'success' : 'error')
     } catch (err) {
       console.error('Refresh orders error:', err)
-      showToast('Orders refreshed successfully', 'success')
+      showToast('Unable to refresh orders.', 'error')
     } finally {
       setIsRefreshing(false)
     }
@@ -2961,7 +2714,7 @@ function OrdersManagement({ initialSearchQuery }) {
   const [paginationData, setPaginationData] = useState({
     currentPage: 1,
     totalPages: 1,
-    totalOrders: 12645,
+    totalOrders: 0,
     limit: 10
   })
 
@@ -3003,7 +2756,7 @@ function OrdersManagement({ initialSearchQuery }) {
     )
   }
 
-  // Fetch All Orders from Backend API (GET /api/super-admin/orders)
+  // Fetch All Orders from Backend API (GET /api/superadmin/orders)
   const fetchOrders = async () => {
     try {
       setLoading(true)
@@ -3020,46 +2773,35 @@ function OrdersManagement({ initialSearchQuery }) {
         params.status = statusFilter
       }
       if (paymentFilter) {
-        params.payment = paymentFilter
+        params.paymentStatus = paymentFilter
       }
 
       const res = await getAllOrders(params)
-
-      let ordersData = []
-      if (res?.data?.orders && Array.isArray(res.data.orders)) {
-        ordersData = res.data.orders
-      } else if (res?.orders && Array.isArray(res.orders)) {
-        ordersData = res.orders
-      } else if (res?.data && Array.isArray(res.data)) {
-        ordersData = res.data
-      } else if (Array.isArray(res)) {
-        ordersData = res
+      const ordersData = res?.data?.orders
+      const pagination = res?.data?.pagination
+      if (!Array.isArray(ordersData) || !pagination || typeof pagination !== 'object') {
+        throw new Error('Orders API returned an unexpected response.')
       }
 
-      if (ordersData && ordersData.length > 0) {
-        const formatted = ordersData.map((item, idx) => formatOrderItem(item, idx))
-        setOrdersList(formatted)
-        setIsApiLoaded(true)
-      } else if (res?.success && isApiLoaded) {
-        setOrdersList([])
-      }
-
-      const pagination = res?.data?.pagination || res?.pagination
-      if (pagination) {
-        setPaginationData({
-          currentPage: pagination.currentPage || currentPage,
-          limit: pagination.limit || itemsPerPage,
-          totalOrders: pagination.totalOrders !== undefined ? pagination.totalOrders : ordersData.length,
-          totalPages: pagination.totalPages || 1
-        })
-      }
+      setOrdersList(ordersData.map(formatOrderItem).filter(Boolean))
+      setSummary(res.summary && typeof res.summary === 'object' ? res.summary : null)
+      const page = Number(pagination.currentPage) || 1
+      const limit = Number(pagination.limit) || itemsPerPage
+      setPaginationData({
+        currentPage: page,
+        limit,
+        totalOrders: Number(pagination.totalOrders) || 0,
+        totalPages: Number(pagination.totalPages) || 1
+      })
+      setCurrentPage(page)
+      return true
     } catch (err) {
       console.error('Failed to fetch orders:', err)
       const errorMsg = err?.response?.data?.message || err?.message || 'Failed to fetch orders.'
       setFetchError(errorMsg)
-      if (!isApiLoaded) {
-        console.info('Showing mock fallback orders due to API connection error.')
-      }
+      setOrdersList([])
+      setSummary(null)
+      return false
     } finally {
       setLoading(false)
     }
@@ -3086,7 +2828,7 @@ function OrdersManagement({ initialSearchQuery }) {
       const data = res?.data || res?.order || res
 
       if (data) {
-        const formatted = formatOrderItem(data, 0)
+        const formatted = formatOrderItem(data)
         setViewedOrder(prev => ({
           ...(prev || order),
           ...formatted,
@@ -3120,7 +2862,7 @@ function OrdersManagement({ initialSearchQuery }) {
         const res = await getOrderById(orderId)
         const data = res?.data || res?.order || res
         if (data) {
-          const formatted = formatOrderItem(data, 0)
+          const formatted = formatOrderItem(data)
           setViewedOrder(prev => ({
             ...(prev || targetOrder),
             ...formatted,
@@ -3171,7 +2913,7 @@ function OrdersManagement({ initialSearchQuery }) {
           getOrderById(cleanQuery)
             .then(res => {
               if (res?.data) {
-                const formatted = formatOrderItem(res.data, 0)
+                const formatted = formatOrderItem(res.data)
                 setViewedOrder(formatted)
               }
             })
@@ -3185,48 +2927,24 @@ function OrdersManagement({ initialSearchQuery }) {
     }
   }, [initialSearchQuery])
 
-  // Calculate dynamic stats
-  const totalOrdersCount = isApiLoaded && paginationData.totalOrders !== undefined
-    ? paginationData.totalOrders.toLocaleString()
-    : '12,645'
-
-  const deliveredOrdersCount = isApiLoaded
-    ? ordersList.filter(o => o.status === 'Delivered').length.toLocaleString()
-    : '10,245'
-
-  const processingOrdersCount = isApiLoaded
-    ? ordersList.filter(o => o.status === 'Processing' || o.status === 'Ordered').length.toLocaleString()
-    : '1,823'
-
-  const cancelledOrdersCount = isApiLoaded
-    ? ordersList.filter(o => o.status === 'Cancelled').length.toLocaleString()
-    : '377'
+  const formatSummaryCount = (value) => {
+    if (value === undefined || value === null) return '—'
+    const count = Number(value)
+    return Number.isFinite(count) ? count.toLocaleString() : '—'
+  }
 
   const stats = [
-    { id: 'total', filterVal: '', label: 'Total Orders', value: totalOrdersCount, icon: ShoppingCart, bg: '#ffecb3', iconColor: '#3b82f6' },
-    { id: 'delivered', filterVal: 'Delivered', label: 'Delivered Orders', value: deliveredOrdersCount, icon: CheckCircle2, bg: '#c8e6c9', iconColor: '#2ecc71' },
-    { id: 'processing', filterVal: 'Processing', label: 'Processing Orders', value: processingOrdersCount, icon: RefreshCw, bg: '#b2dfdb', iconColor: '#3b82f6' },
-    { id: 'cancelled', filterVal: 'Cancelled', label: 'Cancelled Orders', value: cancelledOrdersCount, icon: XCircle, bg: '#ffcdd2', iconColor: '#f43f5e' },
+    { id: 'total', filterVal: '', label: 'Total Orders', value: formatSummaryCount(summary?.totalOrders), icon: ShoppingCart, bg: '#ffecb3', iconColor: '#3b82f6' },
+    { id: 'delivered', filterVal: 'DELIVERED', label: 'Delivered Orders', value: formatSummaryCount(summary?.deliveredOrders), icon: CheckCircle2, bg: '#c8e6c9', iconColor: '#2ecc71' },
+    { id: 'processing', filterVal: 'PROCESSING', label: 'Processing Orders', value: formatSummaryCount(summary?.processingOrders), icon: RefreshCw, bg: '#b2dfdb', iconColor: '#3b82f6' },
+    { id: 'cancelled', filterVal: 'CANCELLED', label: 'Cancelled Orders', value: formatSummaryCount(summary?.cancelledOrders), icon: XCircle, bg: '#ffcdd2', iconColor: '#f43f5e' },
   ]
 
-  const filteredOrders = ordersList.filter((o) => {
-    const q = searchQuery.toLowerCase()
-    const matchSearch =
-      !q ||
-      (o.id && o.id.toLowerCase().includes(q)) ||
-      (o.orderNo && o.orderNo.toLowerCase().includes(q)) ||
-      (o.customer && o.customer.toLowerCase().includes(q)) ||
-      (o.vendor && o.vendor.toLowerCase().includes(q))
-    const matchStatus = !statusFilter || o.status === statusFilter
-    const matchPayment = !paymentFilter || o.payment === paymentFilter
-    return matchSearch && matchStatus && matchPayment
-  })
-
-  // Pagination calculations
-  const totalItems = isApiLoaded && paginationData.totalOrders !== undefined ? paginationData.totalOrders : filteredOrders.length
-  const totalPages = isApiLoaded && paginationData.totalPages !== undefined ? paginationData.totalPages : (Math.ceil(filteredOrders.length / itemsPerPage) || 1)
-  const startIndex = (currentPage - 1) * itemsPerPage
-  const paginatedOrders = isApiLoaded ? filteredOrders : filteredOrders.slice(startIndex, startIndex + itemsPerPage)
+  const filteredOrders = ordersList
+  const totalItems = paginationData.totalOrders
+  const totalPages = Math.max(1, paginationData.totalPages)
+  const startIndex = (paginationData.currentPage - 1) * paginationData.limit
+  const paginatedOrders = ordersList
 
   const handleSelectAll = (e) => {
     const checked = e.target.checked
@@ -3583,7 +3301,7 @@ function OrdersManagement({ initialSearchQuery }) {
             <Search />
             <input
               type="text"
-              placeholder="Search by Order ID, Customer, Vendor..."
+              placeholder="Search by order ID, customer, vendor, mobile, or email..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
             />
@@ -3597,11 +3315,14 @@ function OrdersManagement({ initialSearchQuery }) {
                 onChange={(e) => setStatusFilter(e.target.value)}
               >
                 <option value="">All Statuses</option>
-                <option value="Delivered">Delivered</option>
-                <option value="Pending">Pending</option>
-                <option value="Processing">Processing</option>
-                <option value="Shipped">Shipped</option>
-                <option value="Cancelled">Cancelled</option>
+                <option value="PENDING">Pending</option>
+                <option value="PLACED">Placed</option>
+                <option value="ORDERED">Ordered</option>
+                <option value="PROCESSING">Processing</option>
+                <option value="SHIPPED">Shipped</option>
+                <option value="OUT_FOR_DELIVERY">Out for Delivery</option>
+                <option value="DELIVERED">Delivered</option>
+                <option value="CANCELLED">Cancelled</option>
               </select>
               <ChevronDown className="select-chevron" />
             </div>
@@ -3613,9 +3334,10 @@ function OrdersManagement({ initialSearchQuery }) {
                 onChange={(e) => setPaymentFilter(e.target.value)}
               >
                 <option value="">All Payments</option>
-                <option value="Paid">Paid</option>
-                <option value="Refund">Refund</option>
-                <option value="Pending">Pending</option>
+                <option value="PENDING">Pending</option>
+                <option value="PAID">Paid</option>
+                <option value="FAILED">Failed</option>
+                <option value="REFUNDED">Refunded</option>
               </select>
               <ChevronDown className="select-chevron" />
             </div>
@@ -3648,10 +3370,10 @@ function OrdersManagement({ initialSearchQuery }) {
                   </td>
                 </tr>
               ) : paginatedOrders.length > 0 ? (
-                paginatedOrders.map((order, idx) => (
+                paginatedOrders.map((order) => (
                   <tr key={order.id || order._id}>
                     <td style={{ textAlign: 'center', fontWeight: '500', color: '#64748b' }}>
-                      {startIndex + idx + 1}
+                      {order.serialNumber}
                     </td>
                     <td className="order-id-cell">{order.id}</td>
                     <td>{order.customer}</td>
@@ -3682,7 +3404,7 @@ function OrdersManagement({ initialSearchQuery }) {
               ) : (
                 <tr>
                   <td colSpan="8" style={{ textAlign: 'center', padding: '32px', color: '#90a4ae' }}>
-                    No orders found matching criteria.
+                    {fetchError ? `Unable to load orders: ${fetchError}` : 'No orders found matching criteria.'}
                   </td>
                 </tr>
               )}
@@ -3693,7 +3415,7 @@ function OrdersManagement({ initialSearchQuery }) {
         {/* Footer Entries and Pagination */}
         <div className="offers-table-footer">
           <div className="footer-entries-text">
-            Showing {Math.min(startIndex + 1, totalItems || paginatedOrders.length)} to {Math.min(startIndex + itemsPerPage, totalItems || paginatedOrders.length)} of {totalItems || paginatedOrders.length} Entries
+            Showing {totalItems ? startIndex + 1 : 0} to {Math.min(startIndex + paginationData.limit, totalItems)} of {totalItems} Entries
           </div>
           <div className="offers-pagination">
             <button 
