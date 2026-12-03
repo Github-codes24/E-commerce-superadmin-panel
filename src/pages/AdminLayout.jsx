@@ -10,6 +10,7 @@ import {
   ClipboardList,
   Key,
   Percent,
+  Image,
   Coins,
   CreditCard,
   Search,
@@ -37,6 +38,7 @@ import CategoryManagement from './CategoryManagement'
 import OrdersManagement from './OrdersManagement'
 import PermissionsManagement from './PermissionsManagement'
 import OffersCoupons from './OffersCoupons'
+import BannerManagement from './BannerManagement'
 import CommissionManagement from './CommissionManagement'
 import PaymentMonitoring from './PaymentMonitoring'
 import ShopnowShoppingGuide from './ShopnowShoppingGuide'
@@ -125,6 +127,7 @@ function AdminLayout({ onLogout }) {
     { name: 'Order Management', icon: ClipboardList },
     { name: 'Permission Management', icon: Key }, // lowercase 'p' as in screenshot
     { name: 'Offers & Coupons', icon: Percent },
+    { name: 'Banner Management', icon: Image },
     { name: 'Commission Management', icon: Coins },
     { name: 'Payment Monitoring', icon: CreditCard },
     { name: 'Shopnow4u Shopping Guide', icon: BookOpen }
@@ -184,6 +187,8 @@ function AdminLayout({ onLogout }) {
         return <PermissionsManagement />
       case 'Offers & Coupons':
         return <OffersCoupons />
+      case 'Banner Management':
+        return <BannerManagement />
       case 'Commission Management':
         return <CommissionManagement />
       case 'Payment Monitoring':
