@@ -1,6 +1,6 @@
-import React, { useState, useRef, useEffect } from 'react'
+import React, { useState, useRef, useEffect, useCallback } from 'react'
 import { Users, UserCheck, UserMinus, Search, MoreVertical, Plus, ArrowLeft, Upload, X, Edit, Trash2, RotateCw, Key, CheckCircle, CheckCircle2, XCircle, Clock, Shield, CheckSquare, Square } from 'lucide-react'
-import { registerAdmin, createSuperAdmin, getAllAdmins, getPendingAdmins, getAdminById, updateAdmin, updateAdminStatus, approveAdmin, rejectAdmin, deleteAdmin, assignPermissions, getAllPermissions, getPermissionsByAdminId, updatePermissions, deletePermissions, checkModulePermission } from '../services/superAdminService'
+import { registerAdmin, createSuperAdmin, getAllAdmins, getAdminById, updateAdmin, updateAdminStatus, approveAdmin, rejectAdmin, deleteAdmin, assignPermissions, getAllPermissions, getPermissionsByAdminId, updatePermissions, deletePermissions, checkModulePermission } from '../services/superAdminService'
 import './AdminsManagement.css'
 
 const PERMISSION_MODULES = [
@@ -48,7 +48,7 @@ export const removeImageOverride = (adminId, userId) => {
   }
 }
 
-export const resolveAdminImage = (admin, gender = 'Male', imageOverrides = null) => {
+export const resolveAdminImage = (admin, imageOverrides = null) => {
   const overrides = imageOverrides || getStoredImageOverrides()
   const adminId = admin?.id || admin?._id || admin?.userId?._id || admin?.userId?.id
   const userId = admin?.userId?._id || admin?.userId?.id
@@ -78,11 +78,7 @@ export const resolveAdminImage = (admin, gender = 'Male', imageOverrides = null)
     return admin.userId.image.trim()
   }
 
-  // 5. Fallback default image based on gender
-  const gen = admin?.gender || admin?.userId?.gender || gender || 'Male'
-  return gen === 'Female'
-    ? 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?auto=format&fit=crop&q=80&w=256&h=256'
-    : 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&q=80&w=256&h=256'
+  return ''
 }
 
 export const getStoredStatusOverrides = () => {
@@ -237,31 +233,14 @@ export const resolveAdminApproval = (admin, overrides = null) => {
 }
 
 function AdminsManagement() {
-  // Admin List Data from API, initialized from cache for instant persistence across reload/re-login
-  const [adminsList, setAdminsList] = useState(() => {
-    try {
-      const cached = localStorage.getItem(CACHED_ADMINS_KEY)
-      if (cached) {
-        const parsed = JSON.parse(cached)
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          const overrides = getStoredStatusOverrides()
-          const imageOverrides = getStoredImageOverrides()
-          const approvalOverrides = getStoredAdminApprovalOverrides()
-          return parsed.map(admin => {
-            const rawId = admin.id || admin._id
-            const userId = admin.userId
-            let status = admin.status || 'active'
-            if (rawId && overrides[rawId]) status = overrides[rawId]
-            else if (userId && overrides[userId]) status = overrides[userId]
-            const image = resolveAdminImage(admin, admin.gender || 'Male', imageOverrides)
-            const approval = resolveAdminApproval(admin, approvalOverrides)
-            return { ...admin, status, image, approval }
-          })
-        }
-      }
-    } catch {}
-    return []
+  const [adminsList, setAdminsList] = useState([])
+  const [summary, setSummary] = useState({
+    totalAdmins: 0,
+    activeAdmins: 0,
+    inactiveAdmins: 0,
+    pendingApproval: 0
   })
+  const [pagination, setPagination] = useState({ page: 1, limit: 10, total: 0, totalPages: 0 })
   const [loading, setLoading] = useState(true)
   const [fetchError, setFetchError] = useState(null)
   const [profileLoading, setProfileLoading] = useState(false)
@@ -277,6 +256,7 @@ function AdminsManagement() {
   const [approvalFilter, setApprovalFilter] = useState('all')
   const [approvingAdminId, setApprovingAdminId] = useState(null)
   const [rejectingAdminId, setRejectingAdminId] = useState(null)
+  const requestIdRef = useRef(0)
 
   // Status Change Confirmation Modal state
   const [statusConfirmAdmin, setStatusConfirmAdmin] = useState(null)
@@ -289,262 +269,61 @@ function AdminsManagement() {
   const [permissionLoading, setPermissionLoading] = useState(false)
   const [permissionError, setPermissionError] = useState('')
   const [permissionSuccessMsg, setPermissionSuccessMsg] = useState('')
+  const [activities, setActivities] = useState([])
+  const [searchQuery, setSearchQuery] = useState('')
+  const [statusFilter, setStatusFilter] = useState('all')
+  const [currentPage, setCurrentPage] = useState(1)
+  const itemsPerPage = 10
 
-  // Fetch All Admins and Pending Admins from Backend API
-  const fetchAdmins = async () => {
+  // Fetch the current page and filters from the Admin Management API.
+  const fetchAdmins = useCallback(async () => {
+    const requestId = ++requestIdRef.current
     try {
       setLoading(true)
       setFetchError(null)
 
-      // Query both getAllAdmins and getPendingAdmins (/api/superadmin/admins/pending) in parallel
-      const [allRes, pendingRes] = await Promise.allSettled([
-        getAllAdmins(),
-        getPendingAdmins()
-      ])
-
-      const res = allRes.status === 'fulfilled' ? allRes.value : null
-      const pRes = pendingRes.status === 'fulfilled' ? pendingRes.value : null
-
-      // Handle { success: true, message: "...", data: [...] } or array formats
-      const adminsArray = Array.isArray(res?.data)
-        ? res.data
-        : Array.isArray(res?.admins)
-        ? res.admins
-        : Array.isArray(res)
-        ? res
-        : []
-
-      const rawPendingArray = Array.isArray(pRes?.data)
-        ? pRes.data
-        : Array.isArray(pRes?.admins)
-        ? pRes.admins
-        : Array.isArray(pRes)
-        ? pRes
-        : []
-
-      const overrides = getStoredStatusOverrides()
-      const imageOverrides = getStoredImageOverrides()
-      const approvalOverrides = getStoredAdminApprovalOverrides()
-
-      // Normalize items from /api/superadmin/admins/pending:
-      // Contract: { user: { _id, fullName, email, mobile, role, adminApprovalStatus, createdAt }, adminProfile: { _id, userId, profileImage, gender } }
-      const pendingNormalized = rawPendingArray.map((item, idx) => {
-        const u = item.user || item
-        const p = item.adminProfile || {}
-        return {
-          id: p._id || u._id || item._id || item.id || `pending-admin-${idx}`,
-          userId: u._id || p.userId || (typeof item.userId === 'string' ? item.userId : (item.userId?._id || item.userId?.id)) || null,
-          fullName: u.fullName || u.name || item.fullName || item.name || 'Admin',
-          name: u.fullName || u.name || item.fullName || item.name || 'Admin',
-          email: u.email || item.email || '',
-          phone: u.mobile || u.phone || item.mobile || item.phone || 'N/A',
-          mobile: u.mobile || u.phone || item.mobile || item.phone || 'N/A',
-          gender: p.gender || u.gender || item.gender || 'Male',
-          role: u.role || item.role || 'ADMIN',
-          adminApprovalStatus: u.adminApprovalStatus || item.adminApprovalStatus || 'PENDING',
-          isApproved: false,
-          profileImage: p.profileImage || item.profileImage || '',
-          image: p.profileImage || item.image || item.profileImage || '',
-          createdAt: u.createdAt || item.createdAt || null,
-          isActive: u.isActive !== undefined ? u.isActive : true
-        }
+      const response = await getAllAdmins({
+        page: currentPage,
+        limit: itemsPerPage,
+        search: searchQuery,
+        approvalStatus: approvalFilter === 'all' ? '' : approvalFilter.toUpperCase(),
+        status: statusFilter === 'all' ? '' : statusFilter.toUpperCase()
       })
 
-      // Set of keys for fast lookup
-      const pendingByEmail = new Map()
-      const pendingById = new Map()
-      pendingNormalized.forEach(p => {
-        if (p.email) pendingByEmail.set(p.email.toLowerCase(), p)
-        if (p.id) pendingById.set(p.id, p)
-        if (p.userId) pendingById.set(p.userId, p)
-      })
-
-      // Format all admins from getAllAdmins()
-      const formatted = adminsArray.map((admin, index) => {
-        const rawId = admin.id || admin._id || admin.userId?._id || admin.userId?.id || `admin-${index}`
-        const userId = admin.userId?._id || admin.userId?.id || (typeof admin.userId === 'string' ? admin.userId : null)
-        const rawEmail = admin.email || admin.userId?.email || ''
-        const rawName = admin.name || admin.fullName || admin.userId?.fullName || admin.userId?.name || 'Admin'
-        const rawPhone = admin.phone || admin.mobile || admin.userId?.phone || admin.userId?.mobile || 'N/A'
-        const rawGender = admin.gender || admin.userId?.gender || 'Male'
-        const rawRole = admin.role || admin.userId?.role || 'ADMIN'
-
-        // Check if this admin is in the pending list
-        const isPendingFromApi = (rawEmail && pendingByEmail.has(rawEmail.toLowerCase())) ||
-          (rawId && pendingById.has(rawId)) ||
-          (userId && pendingById.has(userId))
-
-        let status = resolveAdminStatus(admin, overrides)
-        let approval = resolveAdminApproval(admin, approvalOverrides)
-        if (isPendingFromApi && !approvalOverrides[rawId] && !approvalOverrides[userId]) {
-          approval = 'pending'
-        }
-
-        const rawCreatedAt = admin.createdAt || admin.userId?.createdAt || admin.joinedDate || admin.updatedAt || null
-        const rawTimestamp = rawCreatedAt ? new Date(rawCreatedAt).getTime() : null
-
-        const joinedDateFormatted = rawCreatedAt
-          ? new Date(rawCreatedAt).toLocaleDateString('en-US', {
-              day: '2-digit',
-              month: 'short',
-              year: 'numeric'
-            })
-          : 'N/A'
-
-        const adminImage = resolveAdminImage(admin, rawGender, imageOverrides)
-
-        return {
-          id: rawId,
-          userId: userId,
-          name: rawName,
-          email: rawEmail,
-          phone: rawPhone,
-          gender: rawGender,
-          role: rawRole,
-          status: status,
-          approval: approval,
-          adminApprovalStatus: isPendingFromApi ? 'PENDING' : (admin.adminApprovalStatus || admin.userId?.adminApprovalStatus || (approval === 'approved' ? 'APPROVED' : (approval === 'rejected' ? 'REJECTED' : 'PENDING'))),
-          joinedDate: joinedDateFormatted,
-          createdAt: rawCreatedAt,
-          timestamp: rawTimestamp,
-          lastLogin: admin.lastLogin || admin.userId?.lastLogin || 'Never',
-          checked: false,
-          image: adminImage,
-          activities: admin.activities || [
-            { id: 101, title: 'Joined Admin Portal', description: 'Account Active', time: joinedDateFormatted, timestamp: rawTimestamp }
-          ],
-          loginHistory: admin.loginHistory || [
-            { id: 201, event: 'Logged In', timestamp: 'Recent' }
-          ]
-        }
-      })
-
-      // Add any pending admins from /api/superadmin/admins/pending that were NOT in getAllAdmins()
-      const existingEmails = new Set(formatted.map(a => (a.email || '').toLowerCase()).filter(Boolean))
-      const existingIds = new Set(formatted.flatMap(a => [a.id, a.userId]).filter(Boolean))
-
-      pendingNormalized.forEach(pAdmin => {
-        const emailKey = (pAdmin.email || '').toLowerCase()
-        const isAlreadyPresent = (emailKey && existingEmails.has(emailKey)) ||
-          (pAdmin.id && existingIds.has(pAdmin.id)) ||
-          (pAdmin.userId && existingIds.has(pAdmin.userId))
-
-        if (!isAlreadyPresent) {
-          const rawId = pAdmin.id
-          const userId = pAdmin.userId
-          const status = resolveAdminStatus(pAdmin, overrides)
-          const approval = resolveAdminApproval(pAdmin, approvalOverrides)
-          const rawCreatedAt = pAdmin.createdAt
-          const rawTimestamp = rawCreatedAt ? new Date(rawCreatedAt).getTime() : Date.now()
-
-          const joinedDateFormatted = rawCreatedAt
-            ? new Date(rawCreatedAt).toLocaleDateString('en-US', {
-                day: '2-digit',
-                month: 'short',
-                year: 'numeric'
-              })
-            : 'N/A'
-
-          const adminImage = resolveAdminImage(pAdmin, pAdmin.gender, imageOverrides)
-
-          formatted.push({
-            id: rawId,
-            userId: userId,
-            name: pAdmin.name,
-            email: pAdmin.email,
-            phone: pAdmin.phone,
-            gender: pAdmin.gender,
-            role: pAdmin.role,
-            status: status,
-            approval: approval,
-            adminApprovalStatus: pAdmin.adminApprovalStatus || (approval === 'approved' ? 'APPROVED' : (approval === 'rejected' ? 'REJECTED' : 'PENDING')),
-            joinedDate: joinedDateFormatted,
-            createdAt: rawCreatedAt,
-            timestamp: rawTimestamp,
-            lastLogin: 'Never',
-            checked: false,
-            image: adminImage,
-            activities: [
-              { id: 101, title: 'Joined Admin Portal', description: 'Pending Super Admin Approval', time: joinedDateFormatted, timestamp: rawTimestamp }
-            ],
-            loginHistory: [
-              { id: 201, event: 'Registered', timestamp: joinedDateFormatted }
-            ]
-          })
-        }
-      })
-
-      // Sort admins newest first based on createdAt / timestamp
-      formatted.sort((a, b) => {
-        const timeA = a.timestamp || 0
-        const timeB = b.timestamp || 0
-        return timeB - timeA
-      })
-
-      setAdminsList(formatted)
-
-      // Sync summary counts and cached admins to localStorage for instant persistence across reload and logout
-      try {
-        const activeNum = formatted.filter(a => a.status === 'active').length
-        const inactiveNum = formatted.filter(a => a.status === 'inactive').length
-        const pendingNum = formatted.filter(a => a.approval === 'pending').length
-        localStorage.setItem(ADMIN_COUNTS_KEY, JSON.stringify({
-          total: formatted.length,
-          active: activeNum,
-          inactive: inactiveNum,
-          pending: pendingNum
-        }))
-        localStorage.setItem(CACHED_ADMINS_KEY, JSON.stringify(formatted))
-      } catch (e) {
-        console.warn('Could not cache admin data', e)
+      if (
+        !Array.isArray(response?.data) ||
+        !response.summary ||
+        !Array.isArray(response.recentActivities) ||
+        !response.pagination
+      ) {
+        throw new Error('The Admin Management API returned an unexpected response.')
       }
 
-      // Build real activities feed from backend admins & any stored activities
-      let localActivities = []
-      try {
-        const stored = localStorage.getItem('recent_admin_activities')
-        if (stored) localActivities = JSON.parse(stored)
-      } catch (e) {
-        console.warn('Could not parse local activities', e)
-      }
+      if (requestId !== requestIdRef.current) return
 
-      const adminCreationActivities = formatted
-        .filter(a => a.name)
-        .map((a, idx) => ({
-          id: `admin-created-${a.id || idx}`,
-          title: 'New Admin Added',
-          subtitle: `${a.name} was added`,
-          timestamp: a.timestamp || a.createdAt
-        }))
-
-      const combined = [...localActivities, ...adminCreationActivities]
-      const uniqueActivities = []
-      const seen = new Set()
-
-      for (const act of combined) {
-        const key = act.subtitle || act.title
-        if (!seen.has(key)) {
-          seen.add(key)
-          uniqueActivities.push(act)
-        }
-      }
-
-      uniqueActivities.sort((a, b) => {
-        const timeA = typeof a.timestamp === 'number' ? a.timestamp : new Date(a.timestamp || 0).getTime()
-        const timeB = typeof b.timestamp === 'number' ? b.timestamp : new Date(b.timestamp || 0).getTime()
-        return timeB - timeA
-      })
-
-      if (uniqueActivities.length > 0) {
-        setActivities(uniqueActivities.slice(0, 5))
-      }
+      setAdminsList(response.data.map(admin => ({
+        ...admin,
+        id: admin.id || admin._id,
+        name: admin.fullName,
+        phone: admin.mobile,
+        joinedDate: admin.joinedOn,
+        image: admin.profileImage,
+        apiStatus: admin.status,
+        status: String(admin.status || '').toLowerCase(),
+        approval: String(admin.approvalStatus || '').toLowerCase(),
+        checked: false
+      })))
+      setSummary(response.summary)
+      setActivities(response.recentActivities)
+      setPagination(response.pagination)
     } catch (err) {
+      if (requestId !== requestIdRef.current) return
       console.error('Failed to fetch admins:', err)
       setFetchError(err?.response?.data?.message || err?.message || 'Failed to fetch admins')
     } finally {
-      setLoading(false)
+      if (requestId === requestIdRef.current) setLoading(false)
     }
-  }
+  }, [approvalFilter, currentPage, itemsPerPage, searchQuery, statusFilter])
 
   // Fetch Single Admin By ID
   const handleViewAdmin = async (admin) => {
@@ -586,7 +365,7 @@ function AdminsManagement() {
             })
           : admin.joinedDate || 'N/A'
 
-        const viewImage = resolveAdminImage(data, rawGender, imageOverrides) || admin.image
+        const viewImage = resolveAdminImage(data, imageOverrides) || admin.image
 
         setViewedAdmin({
           ...admin,
@@ -601,7 +380,7 @@ function AdminsManagement() {
           approval: resolvedApproval,
           adminApprovalStatus: data.adminApprovalStatus || data.userId?.adminApprovalStatus || admin.adminApprovalStatus || (resolvedApproval === 'approved' ? 'APPROVED' : (resolvedApproval === 'rejected' ? 'REJECTED' : 'PENDING')),
           joinedDate: joinedDateFormatted,
-          lastLogin: data.lastLogin || admin.lastLogin || 'Never',
+          lastLogin: data.lastLogin || admin.lastLogin || 'N/A',
           image: viewImage,
           activities: data.activities || admin.activities,
           loginHistory: data.loginHistory || admin.loginHistory
@@ -614,10 +393,6 @@ function AdminsManagement() {
       setProfileLoading(false)
     }
   }
-
-  useEffect(() => {
-    fetchAdmins()
-  }, [])
 
   // Helper to dynamically calculate and format elapsed time
   const formatElapsedTime = (timestamp, fallbackTime) => {
@@ -678,15 +453,6 @@ function AdminsManagement() {
     return () => clearInterval(timer)
   }, [])
 
-  // Recent Activity Log state (shared/list feed)
-  const [activities, setActivities] = useState(() => {
-    try {
-      const stored = localStorage.getItem('recent_admin_activities')
-      if (stored) return JSON.parse(stored)
-    } catch (_) {}
-    return []
-  })
-
   // Navigation and overlay states
   const [isAdding, setIsAdding] = useState(false)
   const [viewedAdmin, setViewedAdmin] = useState(null) // currently viewed admin profile (object or null)
@@ -695,17 +461,9 @@ function AdminsManagement() {
   const [activeActionMenuId, setActiveActionMenuId] = useState(null) // ID of admin row with open action dropdown
   const [showBulkDeleteConfirm, setShowBulkDeleteConfirm] = useState(false) // Bulk delete modal state
 
-  // Filter & Search states
-  const [searchQuery, setSearchQuery] = useState('')
-  const [statusFilter, setStatusFilter] = useState('all')
-
-  // Pagination state
-  const [currentPage, setCurrentPage] = useState(1)
-  const itemsPerPage = 10
-
   useEffect(() => {
-    setCurrentPage(1)
-  }, [searchQuery, statusFilter])
+    fetchAdmins()
+  }, [fetchAdmins])
 
   // Add Form states
   const [formData, setFormData] = useState({
@@ -738,11 +496,6 @@ function AdminsManagement() {
   }, [])
 
   // Derive stats
-  const totalCount = adminsList.length
-  const activeCount = adminsList.filter((a) => a.status === 'active').length
-  const inactiveCount = adminsList.filter((a) => a.status === 'inactive').length
-  const pendingCount = adminsList.filter((a) => a.approval === 'pending').length
-
   const handleSelectAll = (e) => {
     const isChecked = e.target.checked
     setAdminsList(adminsList.map((a) => ({ ...a, checked: isChecked })))
@@ -992,14 +745,6 @@ function AdminsManagement() {
           }) : null)
         }
 
-        const globalActivity = {
-          id: Date.now(),
-          title: 'Admin Details Updated',
-          subtitle: `${updatedName} updated successfully`,
-          timestamp: Date.now()
-        }
-        setActivities(prev => [globalActivity, ...prev])
-
         window.dispatchEvent(
           new CustomEvent('app:toast', {
             detail: { text: 'Saved successfully.', type: 'success' }
@@ -1071,82 +816,7 @@ function AdminsManagement() {
           createPayload.phone = cleanPhone
         }
 
-        const res = await registerAdmin(createPayload)
-
-        const rawData = res?.data || res?.admin || {}
-        const userObj = rawData.userId || rawData
-
-        const defaultImage = formData.gender === 'Female'
-          ? 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?auto=format&fit=crop&q=80&w=256&h=256'
-          : 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&q=80&w=256&h=256'
-
-        const newAdminId = rawData._id || userObj._id || userObj.id || Date.now()
-        const newUserId = userObj._id || userObj.id || null
-        const finalImage = uploadedImg || rawData.profileImage || rawData.image || defaultImage
-
-        if (uploadedImg) {
-          saveImageOverride(newAdminId, newUserId, uploadedImg)
-        }
-
-        const isSuperAdminRole = (formData.role || userObj.role || '').toString().toUpperCase() === 'SUPER_ADMIN'
-        const newApproval = isSuperAdminRole ? 'approved' : 'pending'
-        saveAdminApprovalOverride(newAdminId, newUserId, newApproval)
-
-        const newAdmin = {
-          id: newAdminId,
-          userId: newUserId,
-          name: userObj.fullName || userObj.name || formData.name,
-          email: userObj.email || formData.email,
-          phone: userObj.mobile || userObj.phone || formData.phone || 'N/A',
-          gender: rawData.gender || formData.gender || 'Male',
-          joinedDate: userObj.createdAt || rawData.createdAt
-            ? new Date(userObj.createdAt || rawData.createdAt).toLocaleDateString('en-US', { day: '2-digit', month: 'short', year: 'numeric' })
-            : new Date().toLocaleDateString('en-US', {
-              day: '2-digit',
-              month: 'short',
-              year: 'numeric'
-            }),
-          lastLogin: 'Never',
-          status: userObj.isActive !== undefined ? (userObj.isActive ? 'active' : 'inactive') : (formData.isActive ? 'active' : 'inactive'),
-          approval: newApproval,
-          adminApprovalStatus: isSuperAdminRole ? 'APPROVED' : 'PENDING',
-          role: userObj.role || formData.role || 'ADMIN',
-          checked: false,
-          image: finalImage,
-          activities: [
-            { id: Date.now(), title: 'Admin Account Created', description: res?.message || 'Created via API (/api/superadmin/admins/register) - Pending Super Admin Approval', timestamp: Date.now() }
-          ],
-          loginHistory: [
-            { id: Date.now() + 1, event: 'Account Initialized', timestamp: new Date().toLocaleString() }
-          ]
-        }
-
-        const updatedList = [newAdmin, ...adminsList]
-        setAdminsList(updatedList)
-
-        // Sync to cache and counts
-        try {
-          const activeNum = updatedList.filter(a => a.status === 'active').length
-          const inactiveNum = updatedList.filter(a => a.status === 'inactive').length
-          const pendingNum = updatedList.filter(a => a.approval === 'pending').length
-          localStorage.setItem(ADMIN_COUNTS_KEY, JSON.stringify({
-            total: updatedList.length,
-            active: activeNum,
-            inactive: inactiveNum,
-            pending: pendingNum
-          }))
-          localStorage.setItem(CACHED_ADMINS_KEY, JSON.stringify(updatedList))
-        } catch (e) {
-          console.warn('Could not cache admin data', e)
-        }
-
-        const newActivity = {
-          id: Date.now(),
-          title: 'New Admin Created',
-          subtitle: `${formData.name} was created successfully`,
-          timestamp: Date.now()
-        }
-        setActivities(prev => [newActivity, ...prev])
+        await registerAdmin(createPayload)
 
         setFormData({
           name: '',
@@ -1366,13 +1036,6 @@ function AdminsManagement() {
         }))
       }
 
-      const toggleActivity = {
-        id: Date.now(),
-        title: 'Status Toggled',
-        subtitle: `${targetAdmin?.name || 'Admin'} is now ${finalStatus}`,
-        timestamp: Date.now()
-      }
-      setActivities(prev => [toggleActivity, ...prev])
       setStatusConfirmAdmin(null)
     } catch (err) {
       console.error('Failed to toggle admin status:', err)
@@ -1457,12 +1120,16 @@ function AdminsManagement() {
     const adminId = admin.id || admin._id
     const userId = admin.userId?._id || admin.userId?.id || (typeof admin.userId === 'string' ? admin.userId : null) || adminId
 
-    const enteredReason = window.prompt(`Please enter the rejection reason for ${admin.name || 'this admin'}:`, 'Test rejection')
+    const enteredReason = window.prompt(`Please enter the rejection reason for ${admin.name || 'this admin'}:`)
     if (enteredReason === null) {
       // User cancelled
       return
     }
-    const cleanReason = (enteredReason && enteredReason.trim()) ? enteredReason.trim() : 'Test rejection'
+    const cleanReason = enteredReason.trim()
+    if (!cleanReason) {
+      window.alert('A rejection reason is required.')
+      return
+    }
 
     setRejectingAdminId(adminId)
     try {
@@ -1557,8 +1224,6 @@ function AdminsManagement() {
       )
 
       const selectedIds = selectedAdmins.map(a => a.id)
-      const adminNames = selectedAdmins.map(a => a.name).join(', ')
-
       const bulkAct = {
         id: Date.now(),
         title: `Bulk Status Update`,
@@ -1600,13 +1265,6 @@ function AdminsManagement() {
         }))
       }
 
-      const globalBulkActivity = {
-        id: Date.now(),
-        title: 'Bulk Status Update',
-        subtitle: `Updated status to ${newStatusLocal} for: ${adminNames}`,
-        timestamp: Date.now()
-      }
-      setActivities(prev => [globalBulkActivity, ...prev])
     } catch (err) {
       console.error('Failed to update bulk admin status:', err)
       const errMsg = err?.response?.data?.message || err?.message || 'Failed to update status for selected admins'
@@ -1700,8 +1358,6 @@ function AdminsManagement() {
     if (selectedAdmins.length === 0) return
 
     const selectedIds = selectedAdmins.map(a => a.id)
-    const adminNames = selectedAdmins.map(a => a.name).join(', ')
-
     setBulkDeleteLoading(true)
     setBulkDeleteError('')
 
@@ -1734,13 +1390,6 @@ function AdminsManagement() {
         setViewedAdmin(null)
       }
 
-      const globalBulkActivity = {
-        id: Date.now(),
-        title: 'Bulk Admins Deleted',
-        subtitle: `Deleted: ${adminNames}`,
-        time: 'Just now'
-      }
-      setActivities(prev => [globalBulkActivity, ...prev])
       setShowBulkDeleteConfirm(false)
     } catch (err) {
       console.error('Failed to bulk delete admins:', err)
@@ -1756,15 +1405,13 @@ function AdminsManagement() {
   const handleDeleteConfirm = async () => {
     if (!deletingAdminId) return
     const adminToDelete = adminsList.find((a) => a.id === deletingAdminId)
-    const adminName = adminToDelete?.name || 'Admin'
-
     setDeleteLoading(true)
     setDeleteError('')
 
     try {
       removeStatusOverride(deletingAdminId, adminToDelete?.userId)
       removeImageOverride(deletingAdminId, adminToDelete?.userId)
-      const res = await deleteAdmin(deletingAdminId)
+      await deleteAdmin(deletingAdminId)
 
       setAdminsList(prevList => {
         const updatedList = prevList.filter((a) => a.id !== deletingAdminId)
@@ -1780,14 +1427,6 @@ function AdminsManagement() {
         } catch {}
         return updatedList
       })
-
-      const deleteActivity = {
-        id: Date.now(),
-        title: 'Admin Account Deleted',
-        subtitle: res?.message || `${adminName} was deleted`,
-        time: 'Just now'
-      }
-      setActivities(prev => [deleteActivity, ...prev])
 
       // If deleting the currently viewed profile admin, reset profile navigation state
       if (viewedAdmin && (viewedAdmin.id === deletingAdminId || viewedAdmin._id === deletingAdminId)) {
@@ -1931,13 +1570,6 @@ function AdminsManagement() {
         time: 'Just now'
       }
 
-      setActivities(prev => [{
-        id: Date.now(),
-        title: 'Permissions Assigned',
-        subtitle: `${permissionAdmin.name} permissions updated`,
-        time: 'Just now'
-      }, ...prev])
-
       setAdminsList(prevList => prevList.map(a => {
         if (a.id === adminId) {
           return {
@@ -2007,13 +1639,6 @@ function AdminsManagement() {
         description: `${permissionAdmin.name}: Permissions reset via API`,
         time: 'Just now'
       }
-      setActivities(prev => [{
-        id: Date.now(),
-        title: 'Permissions Deleted',
-        subtitle: `${permissionAdmin.name} permissions reset`,
-        time: 'Just now'
-      }, ...prev])
-
       setAdminsList(prevList => prevList.map(a => {
         if (a.id === adminId) {
           return {
@@ -2044,40 +1669,6 @@ function AdminsManagement() {
   }
 
   // Filter list
-  const filteredAdmins = adminsList.filter((admin) => {
-    const matchesSearch =
-      admin.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      admin.email.toLowerCase().includes(searchQuery.toLowerCase())
-    const matchesStatus =
-      statusFilter === 'all' ? true : admin.status === statusFilter
-    const matchesApproval =
-      approvalFilter === 'all' ? true : admin.approval === approvalFilter
-    return matchesSearch && matchesStatus && matchesApproval
-  })
-
-  // Pagination index slicing
-  const totalItems = filteredAdmins.length
-  const totalPages = Math.ceil(totalItems / itemsPerPage) || 1
-  const startIndex = (currentPage - 1) * itemsPerPage
-  const paginatedAdmins = filteredAdmins.slice(startIndex, startIndex + itemsPerPage)
-
-  // Mock profile specific activity logs
-  const profileActivities = [
-    { id: 101, title: 'Approved New Vendor Request', description: 'Techno India', time: 'May 22, 2026 11:23 PM' },
-    { id: 102, title: 'Resolved Refund Request', description: 'Order #ORD00087', time: 'May 18, 2026 12:40 AM' },
-    { id: 103, title: 'Cancelled Order #ORD08234', description: 'Order #ORD08234', time: 'Apr 28, 2026 03:15 PM' },
-    { id: 104, title: 'Blocked Customer @JohnDoe', description: 'John Doe', time: 'Mar 02, 2026 04:30 PM' }
-  ]
-
-  // Mock profile specific login history logs
-  const profileLoginHistory = [
-    { id: 201, event: 'Logged In', timestamp: '18 May 2026, 11:31 AM' },
-    { id: 202, event: 'Logged Out', timestamp: '14 May 2026, 12:01 AM' },
-    { id: 203, event: 'Logged In', timestamp: '02 May 2026, 09:30 PM' },
-    { id: 204, event: 'Logged In', timestamp: '02 May 2026, 08:30 PM' },
-    { id: 205, event: 'Logged In', timestamp: '02 May 2026, 09:30 PM' }
-  ]
-
   // Render sub-views conditionally
   if (isAdding) {
     // Add / Edit Admin workspace form
@@ -2408,14 +1999,9 @@ function AdminsManagement() {
           <div className="admin-profile-row">
             <div className="admin-profile-left">
               <img
-                src={viewedAdmin.image || (viewedAdmin.gender === 'Female' ? 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?auto=format&fit=crop&q=80&w=256&h=256' : 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&q=80&w=256&h=256')}
+                src={viewedAdmin.image || undefined}
                 alt={viewedAdmin.name}
                 className="admin-profile-avatar"
-                onError={(e) => {
-                  e.target.src = viewedAdmin.gender === 'Female'
-                    ? 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?auto=format&fit=crop&q=80&w=256&h=256'
-                    : 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&q=80&w=256&h=256'
-                }}
               />
               <div className="admin-profile-info">
                 <h3>{viewedAdmin.name}</h3>
@@ -2509,11 +2095,11 @@ function AdminsManagement() {
             )}
             <div className="admin-detail-item">
               <span className="label">Joined Date</span>
-              <span className="value">{viewedAdmin.joinedDate || '12 Jan 2025'}</span>
+              <span className="value">{viewedAdmin.joinedDate || 'N/A'}</span>
             </div>
             <div className="admin-detail-item">
               <span className="label">Last Login</span>
-              <span className="value">{viewedAdmin.lastLogin || 'Never'}</span>
+              <span className="value">{viewedAdmin.lastLogin || 'N/A'}</span>
             </div>
           </div>
         </div>
@@ -2581,7 +2167,7 @@ function AdminsManagement() {
       filterType: 'status',
       filterVal: 'all',
       label: 'Total Admins',
-      value: totalCount,
+      value: summary.totalAdmins,
       icon: Users,
       background: '#ffecb3',
       color: '#3b82f6',
@@ -2591,7 +2177,7 @@ function AdminsManagement() {
       filterType: 'status',
       filterVal: 'active',
       label: 'Active Admins',
-      value: activeCount,
+      value: summary.activeAdmins,
       icon: UserCheck,
       background: '#c8e6c9',
       color: '#2ecc71',
@@ -2601,7 +2187,7 @@ function AdminsManagement() {
       filterType: 'status',
       filterVal: 'inactive',
       label: 'Inactive Admins',
-      value: inactiveCount,
+      value: summary.inactiveAdmins,
       icon: UserMinus,
       background: '#ffcdd2',
       color: '#f43f5e',
@@ -2611,7 +2197,7 @@ function AdminsManagement() {
       filterType: 'approval',
       filterVal: 'pending',
       label: 'Pending Approval',
-      value: pendingCount,
+      value: summary.pendingApproval,
       icon: Clock,
       background: '#fff3e0',
       color: '#f59e0b',
@@ -2709,6 +2295,7 @@ function AdminsManagement() {
                   setStatusFilter(statusFilter === stat.filterVal ? 'all' : stat.filterVal)
                   setApprovalFilter('all')
                 }
+                setCurrentPage(1)
               }}
               title={`Click to filter by ${stat.label}`}
             >
@@ -2730,14 +2317,14 @@ function AdminsManagement() {
 
         <div className="activities-list">
           {activities.length > 0 ? (
-            activities.map((act) => (
-              <div key={act.id} className="activity-item" style={{ display: 'flex', flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+            activities.map((act, index) => (
+              <div key={`${act.title}-${act.createdAt}-${index}`} className="activity-item" style={{ display: 'flex', flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
                   <div className="activity-title" style={{ fontSize: '14px', fontWeight: '600' }}>{act.title}</div>
-                  <div style={{ fontSize: '12px', color: '#78909c' }}>{act.subtitle}</div>
+                  <div style={{ fontSize: '12px', color: '#78909c' }}>{act.description}</div>
                 </div>
                 <div className="activity-timestamp" style={{ fontSize: '12px', color: '#90a4ae', fontWeight: '500' }}>
-                  {formatElapsedTime(act.timestamp, act.time)}
+                  {act.createdAt ? formatElapsedTime(act.createdAt, act.createdAt) : 'N/A'}
                 </div>
               </div>
             ))
@@ -2759,7 +2346,10 @@ function AdminsManagement() {
               type="text"
               placeholder="Search Admin..."
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={(e) => {
+                setSearchQuery(e.target.value)
+                setCurrentPage(1)
+              }}
             />
           </div>
 
@@ -2767,7 +2357,10 @@ function AdminsManagement() {
             <select
               className="status-select"
               value={approvalFilter}
-              onChange={(e) => setApprovalFilter(e.target.value)}
+              onChange={(e) => {
+                setApprovalFilter(e.target.value)
+                setCurrentPage(1)
+              }}
             >
               <option value="all">All Approval Status</option>
               <option value="approved">Approved</option>
@@ -2778,7 +2371,10 @@ function AdminsManagement() {
             <select
               className="status-select"
               value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
+              onChange={(e) => {
+                setStatusFilter(e.target.value)
+                setCurrentPage(1)
+              }}
             >
               <option value="all">Select Status</option>
               <option value="active">Active</option>
@@ -2795,6 +2391,7 @@ function AdminsManagement() {
                 <th style={{ width: '60px', textAlign: 'center' }}>Sr.No.</th>
                 <th>Admins Name</th>
                 <th>Email</th>
+                <th>Mobile</th>
                 <th>Joined On</th>
                 <th>Last Login</th>
                 <th>Approval</th>
@@ -2805,54 +2402,50 @@ function AdminsManagement() {
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan="8" style={{ textAlign: 'center', padding: '40px', color: '#64748b' }}>
+                  <td colSpan="9" style={{ textAlign: 'center', padding: '40px', color: '#64748b' }}>
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '10px' }}>
                       <RotateCw style={{ width: '18px', height: '18px', animation: 'spin 1s linear infinite' }} />
                       <span>Loading administrators...</span>
                     </div>
                   </td>
                 </tr>
-              ) : paginatedAdmins.length > 0 ? (
-                paginatedAdmins.map((admin, idx) => (
-                  <tr key={admin.id}>
+              ) : adminsList.length > 0 ? (
+                adminsList.map((admin, idx) => (
+                  <tr key={admin.serialNumber || admin.id || idx}>
                     <td style={{ textAlign: 'center', fontWeight: '500', color: '#64748b' }}>
-                      {startIndex + idx + 1}
+                      {admin.serialNumber}
                     </td>
                     <td>
                       <div className="table-admin-name-cell">
                         <img
-                          src={admin.image || (admin.gender === 'Female' ? 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?auto=format&fit=crop&q=80&w=256&h=256' : 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&q=80&w=256&h=256')}
-                          alt={admin.name}
+                          src={admin.profileImage || undefined}
+                          alt={admin.fullName}
                           className="table-admin-avatar"
-                          onError={(e) => {
-                            e.target.src = admin.gender === 'Female'
-                              ? 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?auto=format&fit=crop&q=80&w=256&h=256'
-                              : 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&q=80&w=256&h=256'
-                          }}
                         />
                         <span
                           className="table-link-name"
                           onClick={() => handleViewAdmin(admin)}
                         >
-                          {admin.name}
+                          {admin.fullName}
                         </span>
                       </div>
                     </td>
                     <td>{admin.email}</td>
-                    <td>{admin.joinedDate || 'Jun 15, 2026'}</td>
-                    <td>{admin.lastLogin}</td>
+                    <td>{admin.mobile || 'N/A'}</td>
+                    <td>{admin.joinedOn || 'N/A'}</td>
+                    <td>{admin.lastLogin || 'N/A'}</td>
                     <td>
                       <span className={`vendor-badge ${admin.approval}`} style={{ textTransform: 'capitalize' }}>
-                        {admin.approval}
+                        {({ PENDING: 'Pending', APPROVED: 'Approved', REJECTED: 'Rejected' })[String(admin.approvalStatus).toUpperCase()] || admin.approvalStatus || 'N/A'}
                       </span>
                     </td>
                     <td>
                       <span
-                        className={`admin-status-badge clickable ${admin.status}`}
-                        onClick={() => handleRequestToggleStatus(admin.id)}
-                        title="Click to toggle status"
+                        className={`admin-status-badge ${admin.id ? 'clickable' : ''} ${admin.status}`}
+                        onClick={() => admin.id && handleRequestToggleStatus(admin.id)}
+                        title={admin.id ? 'Click to toggle status' : 'Status change is unavailable without an API identifier'}
                       >
-                        {admin.status}
+                        {({ ACTIVE: 'Active', INACTIVE: 'Inactive' })[String(admin.apiStatus).toUpperCase()] || admin.apiStatus || 'N/A'}
                       </span>
                     </td>
                     <td style={{ textAlign: 'center' }}>
@@ -2861,6 +2454,8 @@ function AdminsManagement() {
                           <button
                             className="table-action-btn"
                             aria-label="Open Actions"
+                            disabled={!admin.id}
+                            title={!admin.id ? 'Admin actions are unavailable without an API identifier' : 'Open Actions'}
                             onClick={(e) => {
                               e.stopPropagation()
                               setActiveActionMenuId(activeActionMenuId === admin.id ? null : admin.id)
@@ -2958,8 +2553,8 @@ function AdminsManagement() {
                 ))
               ) : (
                 <tr>
-                  <td colSpan="8" style={{ textAlign: 'center', padding: '32px', color: '#90a4ae' }}>
-                    No administrators found matching criteria.
+                  <td colSpan="9" style={{ textAlign: 'center', padding: '32px', color: '#90a4ae' }}>
+                    {fetchError ? 'Unable to load administrators.' : 'No administrators found matching criteria.'}
                   </td>
                 </tr>
               )}
@@ -2970,31 +2565,32 @@ function AdminsManagement() {
         {/* Footer Entries and Pagination */}
         <div className="offers-table-footer">
           <div className="footer-entries-text">
-            Showing {Math.min(startIndex + 1, totalItems)} to {Math.min(startIndex + itemsPerPage, totalItems)} of {totalItems} Entries
+            Showing {pagination.total === 0 ? 0 : (pagination.page - 1) * pagination.limit + 1} to {Math.min(pagination.page * pagination.limit, pagination.total)} of {pagination.total} Entries
           </div>
           <div className="offers-pagination">
             <button
               className="pag-btn"
-              onClick={() => currentPage > 1 && setCurrentPage(currentPage - 1)}
-              disabled={currentPage === 1}
-              style={{ opacity: currentPage === 1 ? 0.5 : 1, cursor: currentPage === 1 ? 'not-allowed' : 'pointer' }}
+              onClick={() => pagination.page > 1 && setCurrentPage(pagination.page - 1)}
+              disabled={pagination.page <= 1 || loading}
+              style={{ opacity: pagination.page <= 1 || loading ? 0.5 : 1, cursor: pagination.page <= 1 || loading ? 'not-allowed' : 'pointer' }}
             >
               &lt;
             </button>
-            {Array.from({ length: totalPages }, (_, i) => i + 1).map((pageNum) => (
+            {Array.from({ length: pagination.totalPages }, (_, i) => i + 1).map((pageNum) => (
               <button
                 key={pageNum}
-                className={`pag-btn ${currentPage === pageNum ? 'active' : ''}`}
+                className={`pag-btn ${pagination.page === pageNum ? 'active' : ''}`}
                 onClick={() => setCurrentPage(pageNum)}
+                disabled={loading}
               >
                 {pageNum}
               </button>
             ))}
             <button
               className="pag-btn"
-              onClick={() => currentPage < totalPages && setCurrentPage(currentPage + 1)}
-              disabled={currentPage === totalPages}
-              style={{ opacity: currentPage === totalPages ? 0.5 : 1, cursor: currentPage === totalPages ? 'not-allowed' : 'pointer' }}
+              onClick={() => pagination.page < pagination.totalPages && setCurrentPage(pagination.page + 1)}
+              disabled={pagination.page >= pagination.totalPages || loading}
+              style={{ opacity: pagination.page >= pagination.totalPages || loading ? 0.5 : 1, cursor: pagination.page >= pagination.totalPages || loading ? 'not-allowed' : 'pointer' }}
             >
               &gt;
             </button>
