@@ -1285,8 +1285,6 @@ function VendorsManagement({ onNavigateToPlans }) {
 
   // Fetch Single Vendor By ID, Products, and Orders (GET /api/superadmin/vendors/:id)
   const handleViewVendor = async (vendor) => {
-    const initialProducts = Array.isArray(vendor.productsList) ? vendor.productsList : []
-    const initialOrders = Array.isArray(vendor.ordersList) ? vendor.ordersList : []
     const initialProducts = Array.isArray(vendor.productsList)
       ? vendor.productsList
       : (isApiLoaded ? [] : DEFAULT_DEMO_PRODUCTS)
@@ -1364,7 +1362,6 @@ function VendorsManagement({ onNavigateToPlans }) {
       // Sanitize products so that category, name, price, stock, status are guaranteed strings/primitives
       const rawProductsList = (Array.isArray(combinedProducts) && combinedProducts.length > 0)
         ? combinedProducts
-        : initialProducts
         : (Array.isArray(initialProducts) && initialProducts.length > 0
             ? initialProducts
             : ((isApiLoaded || data) ? [] : DEFAULT_DEMO_PRODUCTS))
@@ -1412,7 +1409,6 @@ function VendorsManagement({ onNavigateToPlans }) {
 
       const rawOrdersList = (Array.isArray(combinedOrders) && combinedOrders.length > 0)
         ? combinedOrders
-        : initialOrders
         : (Array.isArray(initialOrders) && initialOrders.length > 0
             ? initialOrders
             : ((isApiLoaded || data) ? [] : DEFAULT_DEMO_ORDERS))
@@ -1480,7 +1476,6 @@ function VendorsManagement({ onNavigateToPlans }) {
         : (data?.revenue && !data.revenue.includes('96,780')
           ? data.revenue
           : (vendor.revenue || 'N/A'))
-          : (vendor.revenue && !vendor.revenue.includes('96,780') ? vendor.revenue : '₹0'))
 
       setViewedVendor(prev => ({
         ...(prev || {}),

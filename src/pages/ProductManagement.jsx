@@ -1,7 +1,4 @@
 import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react'
-import { LayoutGrid, Eye, Edit, Trash2, Search, ArrowLeft, Upload, Plus, X, ChevronLeft, ChevronRight, ChevronDown, Palette, Calendar, Layers, Tag, Package, CheckCircle2, RotateCw, Mail, Phone, AlertCircle, Check, Maximize2, ZoomIn, ZoomOut, Star, ThumbsUp, MessageSquare, Filter, Sparkles, Truck, Clock, DollarSign, EyeOff } from 'lucide-react'
-import { getAllProducts, getProductById, approveProduct, rejectProduct, createProduct, updateProduct, deleteProduct, updateProductStatus, getAllCategories, createCategory, getAllVendors } from '../services/superAdminService'
-import React, { useState, useRef, useEffect, useMemo } from 'react'
 import { LayoutGrid, Users, UserCheck, ShieldAlert, Eye, Edit, Trash2, Search, ArrowLeft, Upload, Plus, X, ChevronLeft, ChevronRight, ChevronDown, Palette, Calendar, Layers, Tag, Package, CheckCircle2, RotateCw, Mail, Phone, AlertCircle, ToggleLeft, ToggleRight, Check, Maximize2, ZoomIn, ZoomOut, Star, ThumbsUp, MessageSquare, Filter, Sparkles, PackageX, Truck, Clock, DollarSign, EyeOff } from 'lucide-react'
 import { getAllProducts, getProductById, createProduct, updateProduct, deleteProduct, updateProductStatus, approveProduct, rejectProduct, getAllCategories, createCategory, getAllVendors } from '../services/superAdminService'
 import { uploadFileToS3 } from '../services/s3Service'
@@ -1626,38 +1623,16 @@ function ProductManagement() {
       joinedOn: joinedOnValue
         ? new Date(joinedOnValue).toLocaleDateString('en-US', { day: '2-digit', month: 'long', year: 'numeric' })
         : '',
-      sales: product.sales ?? product.totalSales ?? 0
-      id: rawId,
-      _id: rawId,
-      name: rawName,
-      productName: rawName,
-      brand: rawBrand,
-      brandName: rawBrand,
-      price: rawPrice,
-      discountPrice: rawDiscountPrice,
-      stock: rawStock,
-      sku: rawSku,
-      color: rawColor,
-      category: rawCategory,
-      vendor: rawVendor,
-      vendorId: p.vendorId,
-      categoryId: p.categoryId,
-      status: rawStatus,
-      approvalStatus: p.adminApprovalStatus || p.approvalStatus || p.productApprovalStatus || (['pending', 'approved', 'rejected'].includes(String(p.status || '').toLowerCase()) ? String(p.status).toLowerCase() : 'pending'),
-      tag: Array.isArray(p.tags) ? p.tags.join(', ') : (p.tag || `${rawCategory}, ${rawBrand}`),
-      returnPolicy: p.returnPolicy || '7 Days Replacement',
+      sales: product.sales ?? product.totalSales ?? 0,
+      /*
       deliveryTime: p.deliveryTime || p.estimatedDelivery || (rawCategory.toLowerCase().includes('furniture') ? 'Delivery within 5–7 business days' : rawCategory.toLowerCase().includes('jewel') ? 'Delivery within 2–3 business days' : 'Delivery within 3–5 business days'),
-      desc: p.description || p.desc || p.details || `High quality ${rawName} by ${rawBrand}.`,
-      image: primaryImage,
-      images: imagesList,
-      joinedOn: joinedDateFormatted,
-      sales: p.sales || p.totalSales || (rawStock > 0 ? 12 : 0),
+      */
       checked: false
     }
   }
 
   // Fetch All Products from API (/api/superadmin/products)
-  const fetchProducts = async () => {
+  const fetchProductsLegacy = async () => {
     try {
       setLoading(true)
       setFetchError(null)
@@ -1823,7 +1798,6 @@ function ProductManagement() {
   const [statusUpdatingId, setStatusUpdatingId] = useState(null)
   const [approvalUpdatingId, setApprovalUpdatingId] = useState(null)
   const [rejectionTarget, setRejectionTarget] = useState(null)
-  const [rejectionReason, setRejectionReason] = useState('')
   const [toastMessage, setToastMessage] = useState(null)
 
   // Customer Reviews & Ratings state for View Details page
@@ -2292,6 +2266,7 @@ function ProductManagement() {
         return true
       })
   }, [backendCategories])
+  useEffect(() => {
     setCurrentPage(1)
   }, [searchQuery, categoryFilter, statusFilter, approvalFilter])
 
@@ -3160,7 +3135,6 @@ function ProductManagement() {
   const pageLimit = Number(paginationData.limit) || itemsPerPage
   const displayedPage = Number(paginationData.currentPage) || currentPage
   const startIndex = (displayedPage - 1) * pageLimit
-  const paginatedProducts = productsList
   // Filter products list
   const filteredProducts = productsList.filter((product) => {
     const matchesSearch =
@@ -3183,10 +3157,7 @@ function ProductManagement() {
   })
 
   // Pagination index slicing
-  const totalItems = filteredProducts.length
-  const totalPages = Math.ceil(totalItems / itemsPerPage) || 1
-  const startIndex = (currentPage - 1) * itemsPerPage
-  const paginatedProducts = filteredProducts.slice(startIndex, startIndex + itemsPerPage)
+  const paginatedProducts = filteredProducts
 
   // Reviews stats calculations (memoized)
   const reviewsStats = useMemo(() => {
@@ -5096,14 +5067,6 @@ function ProductManagement() {
                 title="Filter by Approval Status"
               >
                 <option value="all">All Approvals</option>
-                <option value="PENDING">Pending</option>
-                <option value="APPROVED">Approved</option>
-                <option value="REJECTED">Rejected</option>
-                onChange={(e) => setApprovalFilter(e.target.value)}
-                style={{ width: '155px', maxWidth: '155px', minWidth: '140px', paddingRight: '30px', textTransform: 'capitalize', appearance: 'none', WebkitAppearance: 'none', cursor: 'pointer' }}
-                title="Filter by approval status"
-                aria-label="Filter by approval status"
-              >
                 <option value="all">All approvals</option>
                 <option value="pending">Pending</option>
                 <option value="approved">Approved</option>
@@ -5271,6 +5234,7 @@ function ProductManagement() {
                           </span>
                         )
                       })()}
+                      </div>
                     </td>
                     <td style={{ textAlign: 'center' }}>
                       <div className="action-icon-group">
