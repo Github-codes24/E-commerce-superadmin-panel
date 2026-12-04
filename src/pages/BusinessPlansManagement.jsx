@@ -69,12 +69,6 @@ const DEFAULT_FORM_STATE = {
   isActive: true
 }
 
-export default function BusinessPlansManagement() {
-  const [plans, setPlans] = useState([])
-  const [summary, setSummary] = useState(null)
-  const [pagination, setPagination] = useState({ page: 1, limit: 10, total: 0, totalPages: 0 })
-  const [currentPage, setCurrentPage] = useState(1)
-  const itemsPerPage = 10
 export default function BusinessPlansManagement({ onNavigate }) {
   const [plans, setPlans] = useState(() => {
     try {
@@ -159,16 +153,6 @@ export default function BusinessPlansManagement({ onNavigate }) {
       ) {
         throw new Error('The Vendor Business Plans API returned an unexpected response.')
       }
-      const response = await getAllVendorBusinessPlans({ page: 1, limit: 100 })
-      const planCandidates = [
-        response?.data,
-        response?.plans,
-        response?.data?.plans,
-        response?.data?.data,
-        response?.message?.plans
-      ]
-      const fetchedList = planCandidates.find(Array.isArray) || (Array.isArray(response) ? response : [])
-
       if (!searchQuery && cycleFilter === 'ALL' && statusFilter === 'ALL') {
         setSummary(response.summary)
       }
@@ -265,7 +249,6 @@ export default function BusinessPlansManagement({ onNavigate }) {
     if (!quickEditPlan) return
     setQuickSubmitting(true)
 
-    const id = quickEditPlan._id
     const id = quickEditPlan._id || quickEditPlan.id
     const quickEditIndex = plans.findIndex(p => p === quickEditPlan)
     const payload = {
@@ -276,8 +259,6 @@ export default function BusinessPlansManagement({ onNavigate }) {
     setPlans(prev => prev.map((p, index) => (index === quickEditIndex ? optimisticPlan : p)))
 
     try {
-      await updateVendorBusinessPlan(id, payload)
-      await fetchPlans()
       let updatedRecord = null
       try {
         const res = await updateVendorBusinessPlan(id, payload)
@@ -391,38 +372,19 @@ export default function BusinessPlansManagement({ onNavigate }) {
     let editingPlanIndex = -1
     try {
       if (editingPlan) {
-        // UPDATE Existing Plan
-        await updateVendorBusinessPlan(editingPlan._id, payload)
-        await fetchPlans()
-        showAlert('Vendor business plan updated successfully and synced with live database.', 'success')
-      } else {
-        // CREATE New Plan on Live Server
-        await createVendorBusinessPlan(payload)
-        if (currentPage === 1) await fetchPlans()
-        else setCurrentPage(1)
-        showAlert(`Business Plan "${payload.name}" created successfully and live on customer website.`, 'success')
         const planId = editingPlan._id || editingPlan.id
-        editingPlanIndex = plans.findIndex(p => p === editingPlan)
-        setPlans(prev => prev.map((p, index) => (index === editingPlanIndex ? { ...p, ...payload, updatedAt: new Date().toISOString() } : p)))
+        editingPlanIndex = plans.findIndex(plan => String(plan._id || plan.id) === String(planId))
+        const optimisticPlan = { ...editingPlan, ...payload, updatedAt: new Date().toISOString() }
+        setPlans(prev => prev.map(plan => String(plan._id || plan.id) === String(planId) ? optimisticPlan : plan))
+
         const res = await updateVendorBusinessPlan(planId, payload)
-        let updatedRecord = null
-        if (res?.data && typeof res.data === 'object') {
-          updatedRecord = Array.isArray(res.data) ? res.data[0] : res.data
-        } else if (res?.plan && typeof res.plan === 'object') {
-          updatedRecord = res.plan
-        }
-
-        const finalPlan = {
-          ...editingPlan,
-          ...payload,
-          ...(updatedRecord || {}),
-          updatedAt: new Date().toISOString()
-        }
-
-        setPlans(prev => prev.map((p, index) => (index === editingPlanIndex ? finalPlan : p)))
+        const updatedRecord = res?.data && typeof res.data === 'object'
+          ? (Array.isArray(res.data) ? res.data[0] : res.data)
+          : (res?.plan && typeof res.plan === 'object' ? res.plan : null)
+        const finalPlan = { ...optimisticPlan, ...(updatedRecord || {}) }
+        setPlans(prev => prev.map(plan => String(plan._id || plan.id) === String(planId) ? finalPlan : plan))
         showAlert('Vendor business plan updated successfully and synced with live database.', 'success')
       } else {
-        // CREATE New Plan on Live Server
         optimisticPlanId = `pending_plan_${Date.now()}`
         const optimisticPlan = { _id: optimisticPlanId, ...payload, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }
         setPlans(prev => [optimisticPlan, ...prev])
@@ -713,7 +675,6 @@ export default function BusinessPlansManagement({ onNavigate }) {
       ) : viewMode === 'grid' ? (
         /* Grid Pricing Cards View */
         <div className="plans-grid-container">
-          {plans.map((plan) => {
           {filteredPlans.map((plan, planIndex) => {
             const planKey = (plan.planKey || 'CUSTOM').toUpperCase()
             const keyClass =
@@ -731,7 +692,6 @@ export default function BusinessPlansManagement({ onNavigate }) {
 
             return (
               <div
-                key={plan._id}
                 key={`plan-card-${planIndex}-${plan._id || plan.id || "missing"}`}
                 className={`business-plan-card ${!plan.isActive ? 'inactive-card' : ''}`}
               >
@@ -850,8 +810,6 @@ export default function BusinessPlansManagement({ onNavigate }) {
               </tr>
             </thead>
             <tbody>
-              {plans.map((plan) => (
-                <tr key={plan._id}>
               {filteredPlans.map((plan, planIndex) => (
                 <tr key={`plan-row-${planIndex}-${plan._id || plan.id || ''}`}>
                   <td>

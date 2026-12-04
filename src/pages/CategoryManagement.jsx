@@ -325,16 +325,14 @@ function CategoryManagement() {
   }
 
   // Helper function to format API categories
-  const formatCategoryItem = (cat) => {
-    if (!cat || typeof cat !== 'object') return null
   const formatCategoryItem = (cat, idx, productCountsMap = {}) => {
-    let status = 'active'
+    let legacyStatus = 'active'
     if (typeof cat.status === 'boolean') {
-      status = cat.status ? 'active' : 'inactive'
+      legacyStatus = cat.status ? 'active' : 'inactive'
     } else if (typeof cat.isActive === 'boolean') {
-      status = cat.isActive ? 'active' : 'inactive'
+      legacyStatus = cat.isActive ? 'active' : 'inactive'
     } else if (typeof cat.status === 'string') {
-      status = cat.status.toLowerCase() === 'inactive' ? 'inactive' : 'active'
+      legacyStatus = cat.status.toLowerCase() === 'inactive' ? 'inactive' : 'active'
     }
 
     const catName = normalizeCategoryName(toSafeString(cat.name || cat.categoryName, 'Unnamed Category'))
@@ -346,13 +344,13 @@ function CategoryManagement() {
     const override = getCategoryOverride(catId, cat._id, cat.id, catName, catSlug)
     const effectiveName = override?.name ? normalizeCategoryName(override.name) : catName
     const effectiveDesc = override?.description !== undefined ? override.description : catDesc
-    const effectiveStatus = override?.status ? override.status : status
+    const effectiveStatus = override?.status ? override.status : legacyStatus
     const effectiveIsActive = override?.isActive !== undefined ? override.isActive : (effectiveStatus === 'active')
 
     const rawImg = override?.image || cat.image || cat.imageUrl || cat.categoryImage || cat.icon
-    const image = rawImg ? getFullImageUrl(rawImg) : 'https://images.unsplash.com/photo-1596462502278-27bfdc403348?auto=format&fit=crop&q=80&w=200&h=200'
+    const legacyImage = rawImg ? getFullImageUrl(rawImg) : 'https://images.unsplash.com/photo-1596462502278-27bfdc403348?auto=format&fit=crop&q=80&w=200&h=200'
 
-    const subcatsCount = toSafeNumber(cat.subcategoriesCount ?? cat.subcatsCount ?? (Array.isArray(cat.subcategories) ? cat.subcategories.length : 0), 0)
+    const legacySubcatsCount = toSafeNumber(cat.subcategoriesCount ?? cat.subcatsCount ?? (Array.isArray(cat.subcategories) ? cat.subcategories.length : 0), 0)
 
     // Live product count from cross-referenced products map or backend
     const mappedByName = productCountsMap[effectiveName.toLowerCase()]
@@ -395,7 +393,7 @@ function CategoryManagement() {
       productsCount: typeof productsCount === 'number' ? productsCount : 0,
       status: effectiveStatus,
       isActive: effectiveIsActive,
-      image: image,
+       image: legacyImage,
       checked: false,
       rawData: cat,
     }
@@ -443,7 +441,7 @@ function CategoryManagement() {
       }
 
       const response = await getAllCategories(params)
-      const categoriesData = response?.data?.categories
+      let categoriesData = response?.data?.categories
       const pagination = response?.data?.pagination
       if (!Array.isArray(categoriesData) || !pagination || typeof pagination !== 'object') {
         throw new Error('The Categories API returned an unexpected response.')
