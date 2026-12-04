@@ -419,6 +419,7 @@ function CategoryManagement() {
         params.search = searchQuery.trim()
       }
 
+      const productCountsMap = {}
       try {
         const prodRes = await getAllProducts()
         const apiProducts = extractProductsList(prodRes)
@@ -562,7 +563,7 @@ function CategoryManagement() {
       const summaryData = response.summary && typeof response.summary === 'object' && !Array.isArray(response.summary)
         ? response.summary
         : null
-      const formattedCategories = categoriesData.map(formatCategoryItem).filter(Boolean)
+      const formattedCategories = Array.from(mergedMap.values()).filter(Boolean)
       const currentPageValue = Number(pagination.currentPage) || categoryPage
       const limitValue = Number(pagination.limit) || categoryItemsPerPage
       const totalCategories = Number(pagination.totalCategories) || 0

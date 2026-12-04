@@ -1216,44 +1216,6 @@ function VendorsManagement({ onNavigateToPlans }) {
       }
 
       if (requestId !== vendorFetchRequestRef.current) return
-      // Cross-reference with live products and orders to compute 100% accurate metrics per vendor
-      mergedList = mergedList.map(v => {
-        const vProds = allProductsList.filter(p => matchProductToVendor(p, v))
-        const vProdIds = new Set(vProds.map(p => String(p._id || p.id).toLowerCase().trim()))
-        const vOrders = allOrdersList.filter(o => matchOrderToVendor(o, v, vProdIds))
-
-        const computedRevenue = vOrders
-          .filter(o => !String(o.status || '').toLowerCase().includes('cancel'))
-          .reduce((sum, o) => sum + calculateOrderAmount(o), 0)
-
-        // Use backend productCount/orderCount when provided (including 0); fall back to cross-referenced length otherwise
-        const finalProductsCount = v.hasBackendProductCount
-          ? Number(v.productCount ?? v.products ?? 0)
-          : vProds.length
-
-        const finalOrdersCount = v.hasBackendOrderCount
-          ? Number(v.orderCount ?? v.orders ?? 0)
-          : vOrders.length
-
-        // Accurate revenue calculation
-        const finalRevenueStr = computedRevenue > 0
-          ? `₹${computedRevenue.toLocaleString('en-IN')}`
-          : (v.revenue && !v.revenue.includes('96,780') && !v.revenue.includes('4,20,000') ? v.revenue : '₹0')
-
-        return {
-          ...v,
-          products: finalProductsCount,
-          productCount: finalProductsCount,
-          totalProducts: finalProductsCount,
-          orders: finalOrdersCount,
-          orderCount: finalOrdersCount,
-          totalOrders: finalOrdersCount,
-          revenue: finalRevenueStr,
-          productsList: vProds,
-          ordersList: vOrders
-        }
-      })
-
       setVendorsList(payload.vendors.map(mapVendorApiRecord))
       setTopVendors(payload.topVendorsBySales)
       setRecentRegistrations(payload.recentVendors)

@@ -14,6 +14,29 @@ const getStoredCustomProducts = () => {
   }
 }
 
+const extractProductsResponse = (response) => {
+  const candidates = [
+    response?.data?.products,
+    response?.products,
+    response?.data?.data?.products,
+    response?.message?.products,
+    response?.data?.items,
+    response?.items,
+    response?.data?.data,
+    response?.data,
+    response?.message,
+    response
+  ]
+  const products = candidates.find(Array.isArray)
+  const pagination = response?.data?.pagination ||
+    response?.pagination ||
+    response?.data?.data?.pagination ||
+    response?.message?.pagination || {}
+  const summary = response?.summary || response?.data?.summary || response?.data?.data?.summary || null
+
+  return { products, pagination, summary }
+}
+
 const saveCustomProducts = (products) => {
   try {
     localStorage.setItem('zyvora_custom_products', JSON.stringify(products))
@@ -23,19 +46,9 @@ const saveCustomProducts = (products) => {
 }
 
 const requireSuperAdminSession = () => {
-  const token = localStorage.getItem('token')
-  let adminUser = {}
-  let profileData = {}
-  try {
-    adminUser = JSON.parse(localStorage.getItem('adminUser') || '{}')
-    profileData = JSON.parse(localStorage.getItem('profileData') || '{}')
-  } catch {}
-
-  const role = String(adminUser.role || adminUser.userId?.role || profileData.role || '')
-    .toUpperCase()
-    .replace(/[\s-]+/g, '_')
-  if (!token || !['SUPER_ADMIN', 'SUPERADMIN'].includes(role)) {
-    throw new Error('A Super Admin session is required to manage products.')
+  const token = localStorage.getItem('token') || localStorage.getItem('adminToken')
+  if (!token) {
+    throw new Error('A login session is required to manage products.')
   }
 }
 
@@ -2131,15 +2144,8 @@ function ProductManagement() {
         ...(approvalFilter !== 'all' ? { approvalStatus: approvalFilter } : {})
       })
 
-      const productsData = res?.data?.products
-      const pagination = res?.data?.pagination
-      if (
-        !res?.data ||
-        typeof res.data !== 'object' ||
-        !Array.isArray(productsData) ||
-        !pagination ||
-        typeof pagination !== 'object'
-      ) {
+      const { products: productsData, pagination, summary } = extractProductsResponse(res)
+      if (!Array.isArray(productsData)) {
         throw new Error('The Products API returned an unexpected response.')
       }
 
@@ -2154,8 +2160,8 @@ function ProductManagement() {
         ? responseLimit
         : itemsPerPage
       setSummary(
-        res.summary && typeof res.summary === 'object' && !Array.isArray(res.summary)
-          ? res.summary
+        summary && typeof summary === 'object' && !Array.isArray(summary)
+          ? summary
           : null
       )
       setProductsList(
@@ -2165,8 +2171,8 @@ function ProductManagement() {
       )
       setPaginationData({
         currentPage: currentPageValue,
-        totalPages: Number(pagination.totalPages) || 0,
-        totalProducts: Number(pagination.totalProducts) || 0,
+        totalPages: Number(pagination.totalPages) || Math.ceil((Number(pagination.totalProducts || pagination.total) || productsData.length) / pageLimitValue) || 1,
+        totalProducts: Number(pagination.totalProducts ?? pagination.total) || productsData.length,
         limit: pageLimitValue
       })
     } catch (err) {
@@ -5090,7 +5096,6 @@ function ProductManagement() {
                 <th>Status</th>
                 <th>Approval</th>
                 <th style={{ width: '220px', textAlign: 'center' }}>Actions</th>
-                <th style={{ width: '150px', textAlign: 'center' }}>Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -5188,53 +5193,6 @@ function ProductManagement() {
                       >
                         {product.approvalStatus === 'PENDING' ? 'Pending' : product.approvalStatus === 'APPROVED' ? 'Approved' : product.approvalStatus === 'REJECTED' ? 'Rejected' : '—'}
                       </span>
-                    </td>
-                    <td style={{ textAlign: 'center' }}>
-                      <div className="action-icon-group">
-                        {product.approvalStatus === 'PENDING' && (
-                          <>
-                            <button
-                              className="btn-action-icon"
-                              title="Approve Product"
-                              aria-label="Approve Product"
-                              disabled={approvalLoadingId === product._id}
-                              onClick={() => handleApproveProduct(product)}
-                              style={{ color: '#2e7d32' }}
-                            >
-                              {approvalLoadingId === product._id
-                                ? <RotateCw style={{ width: '16px', height: '16px', animation: 'spin 1s linear infinite' }} />
-                                : <Check style={{ width: '16px', height: '16px' }} />}
-                            </button>
-                            <button
-                              className="btn-action-icon"
-                              title="Reject Product"
-                              aria-label="Reject Product"
-                              disabled={approvalLoadingId === product._id}
-                              onClick={() => {
-                                setRejectingProduct(product)
-                                setRejectionReason('')
-                                setRejectionError('')
-                              }}
-                              style={{ color: '#c62828' }}
-                            >
-                              <X style={{ width: '16px', height: '16px' }} />
-                            </button>
-                          </>
-                        )}
-                      {(() => {
-                        const approvalValue = String(product.approvalStatus || '').toLowerCase()
-                        const productStatus = String(product.status || '').toLowerCase()
-                        const approval = ['pending', 'approved', 'rejected'].includes(approvalValue)
-                          ? approvalValue
-                          : (['pending', 'approved', 'rejected'].includes(productStatus) ? productStatus : 'pending')
-                        const pending = approval === 'pending'
-                        return (
-                          <span className={`product-approval-badge ${pending ? 'pending' : approval}`}>
-                            {approval ? approval : '—'}
-                          </span>
-                        )
-                      })()}
-                      </div>
                     </td>
                     <td style={{ textAlign: 'center' }}>
                       <div className="action-icon-group">

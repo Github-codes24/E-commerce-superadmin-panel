@@ -62,7 +62,11 @@ export const loginSuperAdmin = async ({ email, password }) => {
         error.response = response;
         throw error;
       }
-      if (response?.data) return response.data;
+      if (response?.data) {
+        return typeof response.data === 'object'
+          ? { ...response.data, _authenticatedEndpoint: endpoint }
+          : response.data;
+      }
     } catch (err) {
       lastError = err;
       const status = err.response?.status;
@@ -937,6 +941,32 @@ export const getAllCategories = async (params = {}) => {
     }
   }
   throw lastErr || new Error('Categories endpoint not found');
+};
+
+// Banner Management (POST/GET/PUT/PATCH/DELETE /api/superadmin/banners)
+export const getSuperAdminBanners = async (params = {}) => {
+  const response = await api.get('/superadmin/banners', { params });
+  return response.data;
+};
+
+export const createSuperAdminBanner = async (formData) => {
+  const response = await api.post('/superadmin/banners', formData);
+  return response.data;
+};
+
+export const updateSuperAdminBanner = async (id, data) => {
+  const response = await api.put(`/superadmin/banners/${encodeURIComponent(id)}`, data);
+  return response.data;
+};
+
+export const updateSuperAdminBannerStatus = async (id, data) => {
+  const response = await api.patch(`/superadmin/banners/${encodeURIComponent(id)}/status`, data);
+  return response.data;
+};
+
+export const deleteSuperAdminBanner = async (id) => {
+  const response = await api.delete(`/superadmin/banners/${encodeURIComponent(id)}`);
+  return response.data;
 };
 
 // 34. Create Category (POST /api/superadmin/categories with fallbacks & dual format)
