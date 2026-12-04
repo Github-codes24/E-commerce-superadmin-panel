@@ -153,19 +153,9 @@ const getCustomerInitial = (cust) => {
 }
 
 const requireSuperAdminSession = () => {
-  const token = localStorage.getItem('token')
-  let adminUser = {}
-  let profileData = {}
-  try {
-    adminUser = JSON.parse(localStorage.getItem('adminUser') || '{}')
-    profileData = JSON.parse(localStorage.getItem('profileData') || '{}')
-  } catch {}
-
-  const role = String(adminUser.role || adminUser.userId?.role || profileData.role || '')
-    .toUpperCase()
-    .replace(/[\s-]+/g, '_')
-  if (!token || !['SUPER_ADMIN', 'SUPERADMIN'].includes(role)) {
-    throw new Error('A Super Admin session is required to manage customers.')
+  const token = localStorage.getItem('token') || localStorage.getItem('adminToken')
+  if (!token) {
+    throw new Error('A login session is required to manage customers.')
   }
 }
 
