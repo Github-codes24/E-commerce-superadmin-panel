@@ -969,66 +969,81 @@ export const deleteSuperAdminBanner = async (id) => {
   return response.data;
 };
 
-// 34. Create Category (POST /api/superadmin/categories with fallbacks & dual format)
+// 34. Create Main Category
 export const createCategory = async (categoryData) => {
   const isFormData = typeof FormData !== 'undefined' && categoryData instanceof FormData;
-
-  let payload = categoryData;
-  if (!isFormData && typeof categoryData === 'object' && categoryData !== null) {
-    const rawName = (categoryData.name || categoryData.categoryName || categoryData.title || '').trim();
-    const rawDesc = categoryData.description || `${rawName} products`;
-    const rawImg = categoryData.image || categoryData.imageUrl || categoryData.categoryImage || categoryData.icon || '';
-    const boolActive = categoryData.isActive !== undefined ? Boolean(categoryData.isActive) : true;
-
-    payload = {
-      name: rawName,
-      categoryName: rawName,
-      title: rawName,
-      slug: categoryData.slug || rawName.toLowerCase().replace(/\s+/g, '-'),
-      description: rawDesc,
-      isActive: boolActive,
-      status: boolActive ? 'active' : 'inactive',
-    };
-    if (rawImg) {
-      payload.image = rawImg;
-      payload.imageUrl = rawImg;
-      payload.categoryImage = rawImg;
-    }
-  }
-
-  const routes = ['/superadmin/categories', '/categories', '/admin/categories', '/super-admin/categories'];
-  const reqHeaders = isFormData ? { 'Content-Type': 'multipart/form-data' } : { 'Content-Type': 'application/json' };
-
-  let lastErr = null;
-  for (const route of routes) {
-    try {
-      const response = await api.post(route, payload, { headers: reqHeaders });
-      return response.data;
-    } catch (err) {
-      if (err?.response?.status === 404) {
-        lastErr = err;
-        continue;
-      }
-      // If server complained about multipart vs json, retry with FormData or JSON
-      if (!isFormData && (err?.response?.status === 415 || (err?.response?.status === 400 && String(err?.response?.data?.message).toLowerCase().includes('multipart')))) {
-        try {
-          const fd = new FormData();
-          Object.keys(payload).forEach(k => {
-            if (payload[k] !== undefined && payload[k] !== null) {
-              fd.append(k, payload[k]);
-            }
-          });
-          const fdRes = await api.post(route, fd, { headers: { 'Content-Type': 'multipart/form-data' } });
-          return fdRes.data;
-        } catch { }
-      }
-      throw err;
-    }
-  }
-  throw lastErr || new Error('Failed to create category');
+  const payload = isFormData ? categoryData : {
+    name: String(categoryData?.name || '').trim(),
+    slug: categoryData?.slug || String(categoryData?.name || '').trim().toLowerCase().replace(/\s+/g, '-'),
+    description: categoryData?.description || '',
+    displayOrder: Number(categoryData?.displayOrder) || 0,
+    isActive: categoryData?.isActive !== false
+  };
+  const response = await api.post('/superadmin/categories', payload, {
+    headers: isFormData ? { 'Content-Type': 'multipart/form-data' } : undefined
+  });
+  return response.data;
 };
 
-// Subcategories used by Category Management
+// Parent categories and subcategories used by Category Management
+export const getSuperAdminParentCategories = async (mainCategoryId, params = {}) => {
+  const response = await api.get(
+    `/superadmin/categories/${encodeURIComponent(String(mainCategoryId))}/parent-categories`,
+    { params }
+  );
+  return response.data;
+};
+
+export const createSuperAdminParentCategory = async (data) => {
+  const isFormData = typeof FormData !== 'undefined' && data instanceof FormData;
+  const response = await api.post('/superadmin/parent-categories', data, {
+    headers: isFormData ? { 'Content-Type': 'multipart/form-data' } : undefined
+  });
+  return response.data;
+};
+
+export const getSuperAdminParentCategoryById = async (id) => {
+  const response = await api.get(`/superadmin/parent-categories/${encodeURIComponent(String(id))}`);
+  return response.data;
+};
+
+export const updateSuperAdminParentCategory = async (id, data) => {
+  const isFormData = typeof FormData !== 'undefined' && data instanceof FormData;
+  const response = await api.put(`/superadmin/parent-categories/${encodeURIComponent(String(id))}`, data, {
+    headers: isFormData ? { 'Content-Type': 'multipart/form-data' } : undefined
+  });
+  return response.data;
+};
+
+export const updateSuperAdminParentCategoryVisibility = async (id, isVisible) => {
+  const response = await api.patch(
+    `/superadmin/parent-categories/${encodeURIComponent(String(id))}/visibility`,
+    { isVisible }
+  );
+  return response.data;
+};
+
+export const deleteSuperAdminParentCategory = async (id) => {
+  const response = await api.delete(`/superadmin/parent-categories/${encodeURIComponent(String(id))}`);
+  return response.data;
+};
+
+export const getSuperAdminParentCategorySubcategories = async (parentCategoryId, params = {}) => {
+  const response = await api.get(
+    `/superadmin/parent-categories/${encodeURIComponent(String(parentCategoryId))}/subcategories`,
+    { params }
+  );
+  return response.data;
+};
+
+export const getSuperAdminMainCategorySubcategories = async (mainCategoryId, params = {}) => {
+  const response = await api.get(
+    `/superadmin/categories/${encodeURIComponent(String(mainCategoryId))}/subcategories`,
+    { params }
+  );
+  return response.data;
+};
+
 export const getSuperAdminSubcategories = async (params = {}) => {
   const response = await api.get('/superadmin/subcategories', { params });
   return response.data;
@@ -1040,20 +1055,25 @@ export const getSuperAdminSubcategoryById = async (id) => {
 };
 
 export const createSuperAdminSubcategory = async (data) => {
-  const response = await api.post('/superadmin/subcategories', data);
+  const isFormData = typeof FormData !== 'undefined' && data instanceof FormData;
+  const response = await api.post('/superadmin/subcategories', data, {
+    headers: isFormData ? { 'Content-Type': 'multipart/form-data' } : undefined
+  });
   return response.data;
 };
 
 export const updateSuperAdminSubcategory = async (id, data) => {
-  const response = await api.put(`/superadmin/subcategories/${encodeURIComponent(String(id))}`, data);
+  const isFormData = typeof FormData !== 'undefined' && data instanceof FormData;
+  const response = await api.put(`/superadmin/subcategories/${encodeURIComponent(String(id))}`, data, {
+    headers: isFormData ? { 'Content-Type': 'multipart/form-data' } : undefined
+  });
   return response.data;
 };
 
-export const updateSuperAdminSubcategoryStatus = async (id, status) => {
-  const normalizedStatus = String(status).toLowerCase() === 'active' ? 'ACTIVE' : 'INACTIVE';
+export const updateSuperAdminSubcategoryStatus = async (id, isActive) => {
   const response = await api.patch(
-    `/superadmin/subcategories/${encodeURIComponent(String(id))}/status`,
-    { status: normalizedStatus }
+    `/superadmin/subcategories/${encodeURIComponent(String(id))}/visibility`,
+    { isVisible: Boolean(isActive) }
   );
   return response.data;
 };
@@ -1085,39 +1105,13 @@ export const getCategoryById = async (id) => {
 // 36. Update Category (PUT /api/superadmin/categories/:id with fallbacks)
 export const updateCategory = async (id, data) => {
   const isFormData = typeof FormData !== 'undefined' && data instanceof FormData;
-  const reqHeaders = isFormData ? { 'Content-Type': 'multipart/form-data' } : { 'Content-Type': 'application/json' };
-  const routes = [`/superadmin/categories/${id}`, `/categories/${id}`, `/admin/categories/${id}`, `/super-admin/categories/${id}`];
-  let lastErr = null;
-  for (const route of routes) {
-    try {
-      const response = await api.put(route, data, { headers: reqHeaders });
-      return response.data;
-    } catch (err) {
-      if (err?.response?.status === 404 || err?.response?.status === 405) {
-        try {
-          const patchRes = await api.patch(route, data, { headers: reqHeaders });
-          return patchRes.data;
-        } catch (patchErr) {
-          lastErr = patchErr;
-          continue;
-        }
-      }
-      if (!isFormData && (err?.response?.status === 415 || (err?.response?.status === 400 && String(err?.response?.data?.message).toLowerCase().includes('multipart')))) {
-        try {
-          const fd = new FormData();
-          Object.keys(data).forEach(k => {
-            if (data[k] !== undefined && data[k] !== null) {
-              fd.append(k, data[k]);
-            }
-          });
-          const fdRes = await api.put(route, fd, { headers: { 'Content-Type': 'multipart/form-data' } });
-          return fdRes.data;
-        } catch {}
-      }
-      lastErr = err;
-    }
-  }
-  throw lastErr;
+  const payload = isFormData ? data : Object.fromEntries(
+    Object.entries(data || {}).filter(([, value]) => value !== undefined && value !== null)
+  );
+  const response = await api.put(`/superadmin/categories/${encodeURIComponent(String(id))}`, payload, {
+    headers: isFormData ? { 'Content-Type': 'multipart/form-data' } : undefined
+  });
+  return response.data;
 };
 
 // 37. Delete Category (DELETE /api/superadmin/categories/:id with fallbacks)
@@ -1141,29 +1135,7 @@ export const deleteCategory = async (id) => {
 
 // 38. Activate / Deactivate Category (PATCH /api/superadmin/categories/:id/status with fallbacks)
 export const updateCategoryStatus = async (id, isActive) => {
-  const payload = {
-    isActive: typeof isActive === 'boolean' ? isActive : isActive === 'active',
-  };
-  const routes = [
-    `/superadmin/categories/${id}/status`,
-    `/categories/${id}/status`,
-    `/admin/categories/${id}/status`,
-    `/superadmin/categories/status/${id}`,
-  ];
-  let lastErr = null;
-  for (const route of routes) {
-    try {
-      const response = await api.patch(route, payload);
-      return response.data;
-    } catch (err) {
-      if (err?.response?.status === 404) {
-        lastErr = err;
-        continue;
-      }
-      throw err;
-    }
-  }
-  throw lastErr;
+  return updateCategory(id, { isActive: typeof isActive === 'boolean' ? isActive : isActive === 'active' });
 };
 
 // 39. Get All Orders (GET /api/superadmin/orders or /super-admin/orders)
@@ -2619,6 +2591,14 @@ export default {
   deleteVendor,
   getAllCategories,
   createCategory,
+  getSuperAdminParentCategories,
+  createSuperAdminParentCategory,
+  getSuperAdminParentCategoryById,
+  updateSuperAdminParentCategory,
+  updateSuperAdminParentCategoryVisibility,
+  deleteSuperAdminParentCategory,
+  getSuperAdminParentCategorySubcategories,
+  getSuperAdminMainCategorySubcategories,
   getSuperAdminSubcategories,
   getSuperAdminSubcategoryById,
   createSuperAdminSubcategory,
