@@ -1,7 +1,14 @@
 import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react'
 import { LayoutGrid, Package, CheckSquare, AlertTriangle, Eye, Edit, Trash2, Search, ArrowLeft, Upload, Plus, ChevronDown, Check, X, ChevronRight, ChevronLeft, Loader2, RefreshCw, AlertCircle, Maximize2, ZoomIn, ZoomOut, CheckCircle2 } from 'lucide-react'
-import { getAllCategories, createCategory, getCategoryById, updateCategory, deleteCategory, updateCategoryStatus, getAllProducts, getSuperAdminSubcategories, getSuperAdminSubcategoryById, createSuperAdminSubcategory, updateSuperAdminSubcategory, updateSuperAdminSubcategoryStatus, deleteSuperAdminSubcategory } from '../services/superAdminService'
-import { uploadFileToS3 } from '../services/s3Service'
+import {
+  getAllCategories, createCategory, getCategoryById, updateCategory, deleteCategory, updateCategoryStatus,
+  getAllProducts, getSuperAdminParentCategories, createSuperAdminParentCategory,
+  getSuperAdminParentCategoryById, updateSuperAdminParentCategory,
+  updateSuperAdminParentCategoryVisibility, deleteSuperAdminParentCategory,
+  getSuperAdminMainCategorySubcategories, getSuperAdminParentCategorySubcategories,
+  getSuperAdminSubcategoryById, createSuperAdminSubcategory, updateSuperAdminSubcategory,
+  updateSuperAdminSubcategoryStatus, deleteSuperAdminSubcategory
+} from '../services/superAdminService'
 import './CategoryManagement.css'
 
 // Universal safe string & number extractors to guarantee NO object can ever be rendered as a React child (prevents React Minified Error #31)
@@ -46,39 +53,56 @@ export const toSafeNumber = (val, fallback = 0) => {
 const extractSubcategoriesList = (res) => {
   if (Array.isArray(res)) return res
   const candidates = [
-    res?.subcategories, res?.data?.subcategories, res?.data?.data,
+    res?.subcategories, res?.parentCategories, res?.data?.subcategories, res?.data?.parentCategories, res?.data?.data,
     res?.data?.items, res?.data, res?.message?.subcategories,
     res?.message?.data, res?.message?.items, res?.message
   ]
   return candidates.find(Array.isArray) || []
 }
 
+const createCategoryFormData = (values, imageFile) => {
+  if (!imageFile) return values
+  const formData = new FormData()
+  Object.entries(values).forEach(([key, value]) => {
+    if (value !== undefined && value !== null) formData.append(key, String(value))
+  })
+  formData.append('image', imageFile)
+  return formData
+}
+
 const formatSubcategoryItem = (item, index, category) => {
-  const parent = item.categoryId || item.parentCategoryId || item.category || item.parentCategory || {}
-  const parentId = typeof parent === 'object' ? (parent._id || parent.id) : parent
-  const parentName = typeof parent === 'object'
-    ? (parent.name || parent.categoryName || item.parentCategoryName || category.name)
-    : (item.parentCategoryName || category.name)
-  const rawStatus = String(item.status || (item.isActive === false ? 'inactive' : 'active')).toLowerCase()
+  const mainCategory = item.mainCategoryId || item.categoryId || item.category || {}
+  const parentCategory = item.parentCategoryId || item.parentCategory || null
+  const mainCategoryId = typeof mainCategory === 'object' ? (mainCategory._id || mainCategory.id) : mainCategory
+  const parentCategoryId = parentCategory && typeof parentCategory === 'object'
+    ? (parentCategory._id || parentCategory.id)
+    : parentCategory
+  const parentNameSource = parentCategory || mainCategory
+  const parentName = typeof parentNameSource === 'object'
+    ? (parentNameSource.name || parentNameSource.categoryName || item.parentCategoryName || (parentCategoryId ? '' : category.name))
+    : (item.parentCategoryName || (parentCategoryId ? '' : category.name))
+  const rawStatus = String(item.status || '').toLowerCase()
+  const rawVisibility = String(item.visibility || '').toLowerCase()
+  const isVisible = item.isVisible ?? item.visible ?? item.isActive ??
+    (!['inactive', 'hidden', 'false'].includes(rawStatus) &&
+      !['inactive', 'hidden', 'false'].includes(rawVisibility))
 
   return {
     ...item,
     id: String(item._id || item.id || `subcategory-${index}`),
     _id: item._id || item.id,
-    parentCategory: toSafeString(parentName, category.name),
-    parentCategoryId: parentId || category.rawId || category.id,
+    parentCategory: parentCategoryId ? toSafeString(parentName, '') : toSafeString(parentName, category.name),
+    categoryId: mainCategoryId || category.rawId || category.id,
+    mainCategoryId: mainCategoryId || category.rawId || category.id,
+    parentCategoryId: parentCategoryId ? String(parentCategoryId) : '',
     name: toSafeString(item.name || item.subcategoryName || item.title, 'Unnamed Sub-Category'),
-    // Menu grouping lets the storefront place this item in a specific mega-menu column.
-    group: toSafeString(item.group || item.menuGroup || item.groupName || item.section || item.column, 'General'),
     productsCount: toSafeNumber(item.productsCount ?? item.productCount, 0),
-    status: rawStatus === 'inactive' || rawStatus === 'false' ? 'inactive' : 'active',
+    displayOrder: toSafeNumber(item.displayOrder ?? item.sortOrder, 0),
+    status: isVisible ? 'active' : 'inactive',
     image: resolveSubcategoryImage(item.image || item.imageUrl || item.imageURL || item.subcategoryImage || item.icon),
     createdDate: toSafeString(item.createdDate || item.createdAt, '')
   }
 }
-
-const getDefaultSubcategoryGroup = (categoryName) =>
-  getCanonicalCategoryKey(categoryName) === 'fashion' ? 'Fashion Subcategories' : 'General'
 
 const resolveSubcategoryImage = (image) => {
   const value = toSafeString(image, '').trim()
@@ -376,6 +400,7 @@ function CategoryManagement() {
       description: toSafeString(cat.description, ''),
       subcatsCount,
       subCategoryCount: subcatsCount,
+      displayOrder: toSafeNumber(cat.displayOrder ?? cat.sortOrder, 0),
       productsCount,
       productCount: productsCount,
       status,
@@ -618,61 +643,21 @@ function CategoryManagement() {
     fetchCategories()
   }, [fetchCategories])
 
-  // Sub-categories mock database
   const [subcategoriesData, setSubcategoriesData] = useState(() => {
     try {
       const saved = localStorage.getItem('zyvora_subcategoriesData')
-      return saved ? JSON.parse(saved) : [
-        { id: 1, parentCategory: 'Electronics', name: 'Mobiles', productsCount: 245, status: 'active', image: 'https://images.unsplash.com/photo-1511707171634-5f897ff02aa9?auto=format&fit=crop&q=80&w=150&h=150', createdDate: '2026-05-10' },
-        { id: 2, parentCategory: 'Electronics', name: 'Laptops', productsCount: 120, status: 'active', image: 'https://images.unsplash.com/photo-1496181130204-7552cc142438?auto=format&fit=crop&q=80&w=150&h=150', createdDate: '2026-05-11' },
-        { id: 3, parentCategory: 'Electronics', name: 'TVs', productsCount: 85, status: 'active', image: 'https://images.unsplash.com/photo-1593305841991-05c297ba4575?auto=format&fit=crop&q=80&w=150&h=150', createdDate: '2026-05-12' },
-        { id: 4, parentCategory: 'Electronics', name: 'Cameras', productsCount: 64, status: 'active', image: 'https://images.unsplash.com/photo-1516035069371-29a1b244cc32?auto=format&fit=crop&q=80&w=150&h=150', createdDate: '2026-05-13' },
-        ...Array.from({ length: 124 }, (_, i) => ({
-          id: i + 5,
-          parentCategory: 'Electronics',
-          name: `Subcat Option ${i + 5}`,
-          productsCount: Math.floor(Math.random() * 80) + 10,
-          status: i % 7 === 0 ? 'inactive' : 'active',
-          image: 'https://images.unsplash.com/photo-1498049794561-7780e7231661?auto=format&fit=crop&q=80&w=150&h=150',
-          createdDate: '2026-05-14'
-        }))
-      ]
+      return saved ? JSON.parse(saved) : []
     } catch {
-      return [
-        { id: 1, parentCategory: 'Electronics', name: 'Mobiles', productsCount: 245, status: 'active', image: 'https://images.unsplash.com/photo-1511707171634-5f897ff02aa9?auto=format&fit=crop&q=80&w=150&h=150', createdDate: '2026-05-10' },
-        { id: 2, parentCategory: 'Electronics', name: 'Laptops', productsCount: 120, status: 'active', image: 'https://images.unsplash.com/photo-1496181130204-7552cc142438?auto=format&fit=crop&q=80&w=150&h=150', createdDate: '2026-05-11' },
-        { id: 3, parentCategory: 'Electronics', name: 'TVs', productsCount: 85, status: 'active', image: 'https://images.unsplash.com/photo-1593305841991-05c297ba4575?auto=format&fit=crop&q=80&w=150&h=150', createdDate: '2026-05-12' },
-        { id: 4, parentCategory: 'Electronics', name: 'Cameras', productsCount: 64, status: 'active', image: 'https://images.unsplash.com/photo-1516035069371-29a1b244cc32?auto=format&fit=crop&q=80&w=150&h=150', createdDate: '2026-05-13' },
-      ]
+      return []
     }
   })
 
-  // Products mock database
   const [productsData, setProductsData] = useState(() => {
     try {
       const saved = localStorage.getItem('zyvora_productsData')
-      return saved ? JSON.parse(saved) : [
-        { id: 1, subcatName: 'Mobiles', parentCategory: 'Electronics', name: 'iPhone 15', price: 79999, stock: 120, status: 'active' },
-        { id: 2, subcatName: 'Mobiles', parentCategory: 'Electronics', name: 'Samsung S25', price: 69999, stock: 95, status: 'active' },
-        { id: 3, subcatName: 'Mobiles', parentCategory: 'Electronics', name: 'OnePlus 13', price: 59999, stock: 80, status: 'active' },
-        { id: 4, subcatName: 'Mobiles', parentCategory: 'Electronics', name: 'Google Pixel', price: 54999, stock: 60, status: 'active' },
-        ...Array.from({ length: 241 }, (_, i) => ({
-          id: i + 5,
-          subcatName: 'Mobiles',
-          parentCategory: 'Electronics',
-          name: `Device Model ${i + 5}`,
-          price: (Math.floor(Math.random() * 50) + 15) * 1000,
-          stock: Math.floor(Math.random() * 150) + 5,
-          status: i % 8 === 0 ? 'inactive' : 'active'
-        }))
-      ]
+      return saved ? JSON.parse(saved) : []
     } catch {
-      return [
-        { id: 1, subcatName: 'Mobiles', parentCategory: 'Electronics', name: 'iPhone 15', price: 79999, stock: 120, status: 'active' },
-        { id: 2, subcatName: 'Mobiles', parentCategory: 'Electronics', name: 'Samsung S25', price: 69999, stock: 95, status: 'active' },
-        { id: 3, subcatName: 'Mobiles', parentCategory: 'Electronics', name: 'OnePlus 13', price: 59999, stock: 80, status: 'active' },
-        { id: 4, subcatName: 'Mobiles', parentCategory: 'Electronics', name: 'Google Pixel', price: 54999, stock: 60, status: 'active' },
-      ]
+      return []
     }
   })
 
@@ -712,6 +697,18 @@ function CategoryManagement() {
 
     return Math.max(localSubcats.length, baseCount + userCreatedSubcats.length, baseCount)
   }, [subcategoriesData])
+  const isParentCategoryItem = (item) => {
+    if (item?.recordType === 'parent') return true
+    if (item?.recordType === 'subcategory') return false
+    const mainCategory = item?.mainCategoryId || item?.categoryId
+    const mainId = typeof mainCategory === 'object'
+      ? mainCategory?._id || mainCategory?.id
+      : mainCategory
+    const parentId = typeof item?.parentCategoryId === 'object'
+      ? item.parentCategoryId?._id || item.parentCategoryId?.id
+      : item?.parentCategoryId
+    return !parentId || !mainId || String(parentId) === String(mainId)
+  }
 
   // Get live accurate product count for any category (including products in subcategories & backend products)
   const getCategoryProductsCount = useCallback((cat) => {
@@ -761,10 +758,12 @@ function CategoryManagement() {
   const [subcatError, setSubcatError] = useState('')
   const [subcatFormData, setSubcatFormData] = useState({
     name: '',
-    group: 'General',
     imagePreview: '',
-    isVisible: true
+    isVisible: true,
+    parentCategoryId: '',
+    displayOrder: 0
   })
+  const [managingParentCategory, setManagingParentCategory] = useState(null)
 
   // Product form states
   const [isAddingProduct, setIsAddingProduct] = useState(false)
@@ -779,7 +778,7 @@ function CategoryManagement() {
   // Filter & pagination states for Sub-Categories inside Category Details
   const [subcatSearch, setSubcatSearch] = useState('')
   const [subcatStatusFilter, setSubcatStatusFilter] = useState('all')
-  const [subcatSort, setSubcatSort] = useState('newest')
+  const [subcatSort, setSubcatSort] = useState('displayOrder')
   const [subcatPage, setSubcatPage] = useState(1)
   const subcatItemsPerPage = 10
 
@@ -795,7 +794,8 @@ function CategoryManagement() {
     description: '',
     isVisible: true,
     imagePreview: '',
-    imageName: ''
+    imageName: '',
+    displayOrder: 0
   })
 
   const fileInputRef = useRef(null)
@@ -830,38 +830,42 @@ function CategoryManagement() {
       setSubcatListLoading(true)
       setSubcatError('')
       try {
-        const response = await getSuperAdminSubcategories()
-        const apiItems = extractSubcategoriesList(response)
-        const categoryItems = Array.isArray(viewedCategory.subcategories) ? viewedCategory.subcategories : []
-        const allItems = apiItems.length > 0 ? apiItems : categoryItems
+        const [parentResponse, legacySubcategoryResponse] = await Promise.all([
+          getSuperAdminParentCategories(categoryId, { limit: 100 }),
+          getSuperAdminMainCategorySubcategories(categoryId, { limit: 100 })
+        ])
+        const parentItems = extractSubcategoriesList(parentResponse)
+          .map((item, index) => formatSubcategoryItem({
+            ...item,
+            mainCategoryId: item.mainCategoryId || item.categoryId || categoryId,
+            parentCategoryId: null,
+            recordType: 'parent'
+          }, index, viewedCategory))
+        const parentSubcategoryResponses = await Promise.all(
+          parentItems.map(parent => getSuperAdminParentCategorySubcategories(parent._id, { limit: 100 }))
+        )
+        const nestedSubcategoryItems = parentSubcategoryResponses.flatMap(response => extractSubcategoriesList(response))
+        const legacySubcategoryItems = extractSubcategoriesList(legacySubcategoryResponse)
+        const subcategoryItems = [...nestedSubcategoryItems, ...legacySubcategoryItems]
+          .map((item, index) => formatSubcategoryItem({ ...item, recordType: 'subcategory' }, index, viewedCategory))
+        const apiItems = [...parentItems, ...subcategoryItems].filter((item, index, rows) =>
+          rows.findIndex(candidate => String(candidate._id) === String(item._id)) === index
+        )
         const categoryKey = getCanonicalCategoryKey(viewedCategory.name)
-        const matchingItems = allItems.filter(item => {
-          const parent = item.categoryId || item.parentCategoryId || item.category || item.parentCategory
-          const parentId = typeof parent === 'object' && parent !== null ? parent._id || parent.id : parent
-          const parentName = typeof parent === 'object' && parent !== null
-            ? parent.name || parent.categoryName
-            : (item.parentCategoryName || parent)
-          if (parentId && String(parentId) !== String(categoryId)) return false
-          if (!parentId && parentName && getCanonicalCategoryKey(parentName) !== categoryKey) return false
-          return true
-        }).map((item, index) => formatSubcategoryItem(item, index, viewedCategory))
 
         if (isCurrent) {
-          // Keep persisted rows when the API returns no matching entries.
-          if (matchingItems.length === 0) return
           setSubcategoriesData(previous => {
-            const existingForCategory = previous.filter(item =>
-              String(item.parentCategoryId || '') === String(categoryId) ||
-              getCanonicalCategoryKey(item.parentCategory) === categoryKey
-            )
-            const otherCategories = previous.filter(item =>
-              String(item.parentCategoryId || '') !== String(categoryId) &&
-              getCanonicalCategoryKey(item.parentCategory) !== categoryKey
-            )
-            const mergedForCategory = [...matchingItems, ...existingForCategory].filter((item, index, rows) => {
-              const key = item._id ? 'id:' + item._id : 'name:' + getCanonicalCategoryKey(item.name)
+            const existingForCategory = previous.filter(item => {
+              const mainId = item.mainCategoryId || item.categoryId
+              return String(mainId || '') === String(categoryId) ||
+                (!mainId && getCanonicalCategoryKey(item.parentCategory) === categoryKey)
+            })
+            const otherCategories = previous.filter(item => !existingForCategory.includes(item))
+            const customItems = existingForCategory.filter(item => !/^[0-9a-fA-F]{24}$/.test(String(item._id || '')))
+            const mergedForCategory = [...apiItems, ...customItems].filter((item, index, rows) => {
+              const key = item._id ? `id:${item._id}` : `name:${getCanonicalCategoryKey(item.name)}:${item.parentCategoryId || ''}`
               return rows.findIndex(candidate => {
-                const candidateKey = candidate._id ? 'id:' + candidate._id : 'name:' + getCanonicalCategoryKey(candidate.name)
+                const candidateKey = candidate._id ? `id:${candidate._id}` : `name:${getCanonicalCategoryKey(candidate.name)}:${candidate.parentCategoryId || ''}`
                 return candidateKey === key
               }) === index
             })
@@ -929,7 +933,8 @@ function CategoryManagement() {
       isVisible: true,
       imageFile: null,
       imagePreview: '',
-      imageName: ''
+      imageName: '',
+      displayOrder: 0
     })
     setFormError('')
   }
@@ -944,39 +949,23 @@ function CategoryManagement() {
     const targetStatus = formData.isVisible ? 'active' : 'inactive'
     setFormError('')
 
-    const uploadedImage = formData.imagePreview || (formData.imageFile ? URL.createObjectURL(formData.imageFile) : '') || 'https://images.unsplash.com/photo-1596462502278-27bfdc403348?auto=format&fit=crop&q=80&w=200&h=200'
-
     if (editingCategory) {
       // Edit mode: Call PUT /api/superadmin/categories/:id
       const catId = editingCategory.rawId || editingCategory._id || editingCategory.id
-      let finalImage = formData.imagePreview || editingCategory.image || uploadedImage
+      const finalImage = formData.imagePreview || editingCategory.image || ''
 
       try {
         setFormLoading(true)
 
-        // Upload new image to S3 if user selected a new file
-        if (formData.imageFile || (formData.imagePreview && formData.imagePreview.startsWith('data:'))) {
-          try {
-            const s3Res = await uploadFileToS3(formData.imageFile || formData.imagePreview, 'categories')
-            if (s3Res?.url) {
-              finalImage = s3Res.url
-            }
-          } catch (s3Err) {
-            console.warn('S3 upload note during category edit:', s3Err?.message)
-          }
-        }
-
         const payload = {
           name: formData.name.trim(),
-          categoryName: formData.name.trim(),
-          title: formData.name.trim(),
           slug: formData.name.trim().toLowerCase().replace(/\s+/g, '-'),
-          description: formData.description ? formData.description.trim() : `${formData.name.trim()} products`,
-          image: finalImage,
-          imageUrl: finalImage,
-          categoryImage: finalImage,
+          description: formData.description ? formData.description.trim() : '',
           isActive: formData.isVisible,
-          status: targetStatus
+          displayOrder: toSafeNumber(formData.displayOrder)
+        }
+        if (catId && typeof catId !== 'number' && !catId.toString().startsWith('cat-')) {
+          await updateCategory(catId, createCategoryFormData(payload, formData.imageFile))
         }
 
         // Save persistent override across all identifiers and canonical keys
@@ -997,14 +986,6 @@ function CategoryManagement() {
         const oldCanonicalKey = getCanonicalCategoryKey(editingCategory.name)
         if (oldCanonicalKey) saveCategoryOverride(oldCanonicalKey, overrideData)
 
-        if (catId && typeof catId !== 'number' && !catId.toString().startsWith('cat-')) {
-          try {
-            await updateCategory(catId, payload)
-          } catch (apiErr) {
-            console.warn('Backend updateCategory note:', apiErr?.message)
-          }
-        }
-
         const updatedCategories = categoriesList.map(c => {
           const isMatch = (
             c.id === editingCategory.id ||
@@ -1020,7 +1001,8 @@ function CategoryManagement() {
               description: payload.description,
               status: targetStatus,
               isActive: formData.isVisible,
-              image: finalImage
+              image: finalImage,
+              displayOrder: payload.displayOrder
             }
           }
           return c
@@ -1039,7 +1021,8 @@ function CategoryManagement() {
             description: payload.description,
             status: targetStatus,
             isActive: formData.isVisible,
-            image: finalImage
+            image: finalImage,
+            displayOrder: payload.displayOrder
           }) : null)
         }
 
@@ -1080,6 +1063,7 @@ function CategoryManagement() {
             status: targetStatus,
             isActive: formData.isVisible,
             image: finalImage,
+            displayOrder: payload.displayOrder,
             checked: false
           })
         }
@@ -1114,36 +1098,18 @@ function CategoryManagement() {
       // Add mode: Call POST /api/superadmin/categories
       try {
         setFormLoading(true)
-        let finalImage = formData.imagePreview || uploadedImage
-
-        // 1. Direct high-speed upload to S3 for clean, persistent URL
-        if (formData.imageFile || (formData.imagePreview && formData.imagePreview.startsWith('data:'))) {
-          try {
-            const s3Res = await uploadFileToS3(formData.imageFile || formData.imagePreview, 'categories')
-            if (s3Res?.url) {
-              finalImage = s3Res.url
-            }
-          } catch (s3Err) {
-            console.warn('S3 upload note during category add:', s3Err?.message)
-          }
-        }
-
+        const finalImage = formData.imagePreview || ''
         const payload = {
           name: formData.name.trim(),
-          categoryName: formData.name.trim(),
-          title: formData.name.trim(),
           slug: formData.name.trim().toLowerCase().replace(/\s+/g, '-'),
-          description: formData.description ? formData.description.trim() : `${formData.name.trim()} products`,
-          image: finalImage,
-          imageUrl: finalImage,
-          categoryImage: finalImage,
+          description: formData.description ? formData.description.trim() : '',
           isActive: formData.isVisible,
-          status: targetStatus
+          displayOrder: toSafeNumber(formData.displayOrder)
         }
 
         let createdRes = null
         try {
-          createdRes = await createCategory(payload)
+          createdRes = await createCategory(createCategoryFormData(payload, formData.imageFile))
         } catch (apiErr) {
           console.error('Backend createCategory error:', apiErr)
           const errorMsg = apiErr?.response?.data?.message || apiErr?.response?.data?.error || apiErr?.message || 'Failed to save category in database.'
@@ -1152,10 +1118,13 @@ function CategoryManagement() {
           return
         }
 
-        const backendItem = createdRes?.data || createdRes?.category || createdRes?.message?.category || createdRes?.result || createdRes
+        const backendItem = createdRes?.category || createdRes?.data?.category ||
+          createdRes?.data?.data || createdRes?.data || createdRes?.message?.category ||
+          createdRes?.result || createdRes
         const generatedId = backendItem?._id || backendItem?.id || `cat-custom-${Date.now()}`
         const finalName = backendItem?.name || backendItem?.categoryName || payload.name
         const finalSlug = backendItem?.slug || payload.slug
+        const savedImage = backendItem?.image ? getFullImageUrl(backendItem.image) : finalImage
 
         const newCat = {
           id: generatedId,
@@ -1168,14 +1137,15 @@ function CategoryManagement() {
           productsCount: 0,
           status: targetStatus,
           isActive: formData.isVisible,
-          image: finalImage,
+          image: savedImage,
+          displayOrder: payload.displayOrder,
           checked: false,
           rawData: backendItem
         }
 
         // Save override for newly created category
         const overrideData = {
-          image: finalImage,
+          image: savedImage,
           name: finalName,
           description: newCat.description,
           status: targetStatus,
@@ -1313,8 +1283,10 @@ function CategoryManagement() {
       name: override?.name || category.name || '',
       description: override?.description !== undefined ? override.description : (category.description || category.rawData?.description || ''),
       isVisible: override?.isActive !== undefined ? override.isActive : (category.status === 'active'),
+      imageFile: null,
       imagePreview: override?.image || category.image || '',
-      imageName: ''
+      imageName: '',
+      displayOrder: toSafeNumber(category.displayOrder ?? category.rawData?.displayOrder, 0)
     })
     setFormError('')
     setIsAdding(true)
@@ -1330,7 +1302,8 @@ function CategoryManagement() {
             name: liveOverride?.name || prev.name || data.name || '',
             description: liveOverride?.description !== undefined ? liveOverride.description : (prev.description || data.description || ''),
             isVisible: liveOverride?.isActive !== undefined ? liveOverride.isActive : (typeof prev.isVisible === 'boolean' ? prev.isVisible : (typeof data.isActive === 'boolean' ? data.isActive : true)),
-            imagePreview: liveOverride?.image || prev.imagePreview || (data.image ? getFullImageUrl(data.image) : '')
+            imagePreview: liveOverride?.image || prev.imagePreview || (data.image ? getFullImageUrl(data.image) : ''),
+            displayOrder: toSafeNumber(data.displayOrder ?? data.sortOrder ?? prev.displayOrder, 0)
           }))
         }
       } catch (err) {
@@ -1427,7 +1400,11 @@ function CategoryManagement() {
     setSubcatError('')
     try {
       if (current._id && /^[0-9a-fA-F]{24}$/.test(String(current._id))) {
-        await updateSuperAdminSubcategoryStatus(current._id, nextStatus)
+        if (isParentCategoryItem(current)) {
+          await updateSuperAdminParentCategoryVisibility(current._id, nextStatus === 'active')
+        } else {
+          await updateSuperAdminSubcategoryStatus(current._id, nextStatus === 'active')
+        }
       }
       setSubcategoriesData(prev => prev.map(sc =>
         String(sc.id) === String(id) ? { ...sc, status: nextStatus } : sc
@@ -1442,15 +1419,21 @@ function CategoryManagement() {
     setSubcatError('')
     try {
       if (subcategory._id && /^[0-9a-fA-F]{24}$/.test(String(subcategory._id))) {
-        await deleteSuperAdminSubcategory(subcategory._id)
+        if (isParentCategoryItem(subcategory)) {
+          await deleteSuperAdminParentCategory(subcategory._id)
+        } else {
+          await deleteSuperAdminSubcategory(subcategory._id)
+        }
       }
       setSubcategoriesData(prev => prev.filter(item => String(item.id) !== String(subcategory.id)))
-      setCategoriesList(prev => prev.map(category =>
-        String(category.rawId || category._id || category.id) === String(viewedCategory?.rawId || viewedCategory?._id || viewedCategory?.id)
-          ? { ...category, subcatsCount: Math.max(0, toSafeNumber(category.subcatsCount) - 1) }
-          : category
-      ))
-      setViewedCategory(prev => prev ? ({ ...prev, subcatsCount: Math.max(0, toSafeNumber(prev.subcatsCount) - 1) }) : null)
+      if (isParentCategoryItem(subcategory)) {
+        setCategoriesList(prev => prev.map(category =>
+          String(category.rawId || category._id || category.id) === String(viewedCategory?.rawId || viewedCategory?._id || viewedCategory?.id)
+            ? { ...category, subcatsCount: Math.max(0, toSafeNumber(category.subcatsCount) - 1) }
+            : category
+        ))
+        setViewedCategory(prev => prev ? ({ ...prev, subcatsCount: Math.max(0, toSafeNumber(prev.subcatsCount) - 1) }) : null)
+      }
     } catch (error) {
       setSubcatError(error?.response?.data?.message || error?.message || 'Failed to delete sub-category.')
     }
@@ -1462,8 +1445,11 @@ function CategoryManagement() {
     if (subcategory._id && /^[0-9a-fA-F]{24}$/.test(String(subcategory._id))) {
       setSubcatLoading(true)
       try {
-        const response = await getSuperAdminSubcategoryById(subcategory._id)
-        source = response?.subcategory || response?.data?.subcategory || response?.data || response
+        const response = isParentCategoryItem(subcategory)
+          ? await getSuperAdminParentCategoryById(subcategory._id)
+          : await getSuperAdminSubcategoryById(subcategory._id)
+        source = response?.parentCategory || response?.subcategory ||
+          response?.data?.parentCategory || response?.data?.subcategory || response?.data || response
       } catch (error) {
         setSubcatError(error?.response?.data?.message || error?.message || 'Failed to load sub-category details.')
         setSubcatLoading(false)
@@ -1474,9 +1460,19 @@ function CategoryManagement() {
     setEditingSubcat(subcategory)
     setSubcatFormData({
       name: toSafeString(source.name || source.subcategoryName || subcategory.name),
-      group: toSafeString(source.group || source.menuGroup || source.groupName || source.section || source.column || subcategory.group, getDefaultSubcategoryGroup(viewedCategory?.name)),
       imagePreview: toSafeString(source.image || source.imageUrl || subcategory.image),
-      isVisible: String(source.status || subcategory.status || 'active').toLowerCase() !== 'inactive'
+      imageFile: null,
+      isVisible: source.isVisible ?? source.isActive ??
+        !['inactive', 'hidden', 'false'].includes(String(source.status || subcategory.status || 'active').toLowerCase()),
+      parentCategoryId: (() => {
+        const mainCategory = source.mainCategoryId || source.categoryId
+        const mainId = typeof mainCategory === 'object' ? mainCategory?._id || mainCategory?.id : mainCategory
+        const parentId = typeof source.parentCategoryId === 'object'
+          ? source.parentCategoryId?._id || source.parentCategoryId?.id
+          : source.parentCategoryId || subcategory.parentCategoryId
+        return mainId && parentId && String(mainId) !== String(parentId) ? String(parentId) : ''
+      })(),
+      displayOrder: toSafeNumber(source.displayOrder ?? source.sortOrder ?? subcategory.displayOrder, 0)
     })
     setIsAddingSubcat(true)
   }
@@ -1590,45 +1586,67 @@ function CategoryManagement() {
   // Sub-category form submit handler
   const handleSubcatSubmit = async (e) => {
     e.preventDefault()
-    if (!subcatFormData.name.trim()) return
+    if (!subcatFormData.name.trim()) {
+      setSubcatError('Category name is required.')
+      return
+    }
 
-    const targetStatus = subcatFormData.isVisible ? 'active' : 'inactive'
     const categoryId = viewedCategory?.rawId || viewedCategory?._id || viewedCategory?.id
     const isBackendSubcategory = Boolean(categoryId && /^[0-9a-fA-F]{24}$/.test(String(categoryId)))
     const subcategoryId = editingSubcat?._id || editingSubcat?.id
+    const targetStatus = subcatFormData.isVisible ? 'active' : 'inactive'
+    const editingParent = Boolean(editingSubcat && isParentCategoryItem(editingSubcat))
+    const creatingParent = !editingSubcat && !subcatFormData.parentCategoryId
+    const isParentCategory = editingParent || creatingParent
+    const parentCategoryId = String(subcatFormData.parentCategoryId || '')
 
     if (isBackendSubcategory && (!editingSubcat || /^[0-9a-fA-F]{24}$/.test(String(subcategoryId)))) {
+      if (!isParentCategory && !parentCategoryId && !editingSubcat) {
+        setSubcatError('Select a parent category for this subcategory.')
+        return
+      }
       setSubcatLoading(true)
       setSubcatError('')
       try {
-        let image = subcatFormData.imagePreview || ''
-        if (image.startsWith('data:')) {
-          const upload = await uploadFileToS3(image, 'subcategories')
-          if (upload?.url) image = upload.url
-        }
-        const payload = {
+        const values = {
           name: subcatFormData.name.trim(),
-          // Persist the selected mega-menu column with the subcategory.
-          group: subcatFormData.group.trim() || getDefaultSubcategoryGroup(viewedCategory?.name),
-          categoryId,
-          status: targetStatus.toUpperCase(),
-          image
+          slug: subcatFormData.name.trim().toLowerCase().replace(/\s+/g, '-'),
+          displayOrder: toSafeNumber(subcatFormData.displayOrder),
+          isVisible: Boolean(subcatFormData.isVisible),
+          ...(isParentCategory
+            ? { mainCategoryId: String(categoryId) }
+            : {
+              mainCategoryId: String(categoryId),
+              ...(parentCategoryId ? { parentCategoryId } : {})
+            })
         }
-        const response = editingSubcat
-          ? await updateSuperAdminSubcategory(subcategoryId, payload)
-          : await createSuperAdminSubcategory(payload)
-        const item = response?.subcategory || response?.data?.subcategory || response?.data || response
+        if (isParentCategory && subcatFormData.imagePreview && !subcatFormData.imagePreview.startsWith('data:')) {
+          values.image = subcatFormData.imagePreview
+        }
+        const payload = createCategoryFormData(values, subcatFormData.imageFile)
+        const response = isParentCategory
+          ? (editingParent
+            ? await updateSuperAdminParentCategory(subcategoryId, payload)
+            : await createSuperAdminParentCategory(payload))
+          : (editingSubcat
+            ? await updateSuperAdminSubcategory(subcategoryId, payload)
+            : await createSuperAdminSubcategory(payload))
+        const item = response?.parentCategory || response?.subcategory ||
+          response?.data?.parentCategory || response?.data?.subcategory || response?.data || response
         const savedSubcategory = formatSubcategoryItem({
-          ...payload,
+          ...values,
           ...(item && typeof item === 'object' ? item : {}),
-          _id: item?._id || item?.id || subcategoryId || `subcategory-${Date.now()}`
+          _id: item?._id || item?.id || subcategoryId || `subcategory-${Date.now()}`,
+          mainCategoryId: item?.mainCategoryId || item?.categoryId || categoryId,
+          parentCategoryId: isParentCategory ? null : (item?.parentCategoryId || parentCategoryId),
+          recordType: isParentCategory ? 'parent' : 'subcategory'
         }, 0, viewedCategory)
 
         setSubcategoriesData(prev => editingSubcat
           ? prev.map(sc => String(sc.id) === String(editingSubcat.id) ? savedSubcategory : sc)
           : [savedSubcategory, ...prev]
         )
-        if (!editingSubcat) {
+        if (isParentCategory && !editingSubcat) {
           setCategoriesList(prev => prev.map(category =>
             String(category.rawId || category._id || category.id) === String(categoryId)
               ? { ...category, subcatsCount: toSafeNumber(category.subcatsCount) + 1 }
@@ -1638,7 +1656,7 @@ function CategoryManagement() {
         }
         setIsAddingSubcat(false)
         setEditingSubcat(null)
-        setSubcatFormData({ name: '', group: getDefaultSubcategoryGroup(viewedCategory?.name), imagePreview: '', isVisible: true })
+        setSubcatFormData({ name: '', imagePreview: '', isVisible: true, parentCategoryId: '', displayOrder: 0 })
       } catch (error) {
         setSubcatError(error?.response?.data?.message || error?.message || 'Failed to save sub-category.')
       } finally {
@@ -1653,7 +1671,8 @@ function CategoryManagement() {
           return {
             ...sc,
             name: subcatFormData.name.trim(),
-            group: subcatFormData.group.trim() || getDefaultSubcategoryGroup(viewedCategory?.name),
+            parentCategoryId: subcatFormData.parentCategoryId || '',
+            displayOrder: toSafeNumber(subcatFormData.displayOrder),
             status: targetStatus,
             image: subcatFormData.imagePreview || sc.image
           }
@@ -1667,12 +1686,16 @@ function CategoryManagement() {
         console.warn('Failed to persist subcategory update:', err)
       }
     } else {
+      const selectedParentCategory = subcategoriesData.find(item =>
+        String(item._id || item.id) === String(subcatFormData.parentCategoryId)
+      )
       const newSub = {
-        id: Date.now(),
-        parentCategory: viewedCategory ? viewedCategory.name : '',
-        parentCategoryId: viewedCategory ? (viewedCategory.id || viewedCategory.rawId) : '',
+        id: `subcategory-${Date.now()}`,
+        parentCategory: selectedParentCategory?.name || (viewedCategory ? viewedCategory.name : ''),
+        categoryId: viewedCategory ? (viewedCategory.rawId || viewedCategory.id) : '',
+        parentCategoryId: subcatFormData.parentCategoryId || '',
         name: subcatFormData.name.trim(),
-        group: subcatFormData.group.trim() || getDefaultSubcategoryGroup(viewedCategory?.name),
+        displayOrder: toSafeNumber(subcatFormData.displayOrder),
         productsCount: 0,
         status: targetStatus,
         image: subcatFormData.imagePreview || 'https://via.placeholder.com/150',
@@ -1687,14 +1710,16 @@ function CategoryManagement() {
       }
 
       // Increment subcatsCount in categories list dynamically
-      setCategoriesList(categoriesList.map(c => {
-        if (viewedCategory && (c.id === viewedCategory.id || getCanonicalCategoryKey(c.name) === getCanonicalCategoryKey(viewedCategory.name))) {
-          return { ...c, subcatsCount: (Number(c.subcatsCount) || 0) + 1 }
+      if (!subcatFormData.parentCategoryId) {
+        setCategoriesList(categoriesList.map(c => {
+          if (viewedCategory && (c.id === viewedCategory.id || getCanonicalCategoryKey(c.name) === getCanonicalCategoryKey(viewedCategory.name))) {
+            return { ...c, subcatsCount: (Number(c.subcatsCount) || 0) + 1 }
+          }
+          return c
+        }))
+        if (viewedCategory) {
+          setViewedCategory(prev => ({ ...prev, subcatsCount: (Number(prev.subcatsCount) || 0) + 1 }))
         }
-        return c
-      }))
-      if (viewedCategory) {
-        setViewedCategory(prev => ({ ...prev, subcatsCount: (Number(prev.subcatsCount) || 0) + 1 }))
       }
     }
 
@@ -1945,15 +1970,18 @@ function CategoryManagement() {
     const catIdStr = toSafeString(viewedCategory._id || viewedCategory.id || viewedCategory.rawId).toLowerCase()
 
     // Get subcategories filtered for this category
-    const rawSubcats = subcategoriesData.filter(sc => 
-      sc.parentCategory && getCanonicalCategoryKey(toSafeString(sc.parentCategory)) === catCanonicalKey
+    const rawSubcats = subcategoriesData.filter(sc =>
+      isParentCategoryItem(sc) &&
+      sc.parentCategory &&
+      getCanonicalCategoryKey(toSafeString(sc.parentCategory)) === catCanonicalKey
     )
     const filteredSubcats = rawSubcats.filter(sc => {
       const matchesSearch = toSafeString(sc.name).toLowerCase().includes(subcatSearch.toLowerCase())
       const matchesStatus = subcatStatusFilter === 'all' ? true : sc.status === subcatStatusFilter
       return matchesSearch && matchesStatus
     }).sort((a, b) => {
-      if (subcatSort === 'newest') return b.id - a.id
+      if (subcatSort === 'displayOrder') return a.displayOrder - b.displayOrder
+      if (subcatSort === 'newest') return String(b.id).localeCompare(String(a.id))
       if (subcatSort === 'oldest') return a.id - b.id
       if (subcatSort === 'alpha') return toSafeString(a.name).localeCompare(toSafeString(b.name))
       return 0
@@ -2144,20 +2172,19 @@ function CategoryManagement() {
         {/* Sub-categories Table Section */}
         <div className="dashboard-card-panel" style={{ marginTop: '8px' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '24px', borderBottom: '1px solid #f1f3f4', paddingBottom: '16px' }}>
-            <h3 style={{ fontSize: '16px', fontWeight: '800', margin: 0, color: 'var(--text-dark)' }}>Sub-Category Details</h3>
+            <h3 style={{ fontSize: '16px', fontWeight: '800', margin: 0, color: 'var(--text-dark)' }}>Parent Category Details</h3>
             <button
               className="edit-profile-btn"
               style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '8px 16px', fontSize: '13px' }}
               onClick={() => {
                 setSubcatError('')
-                // New subcategories start in the general column, or the Fashion default when applicable.
-                setSubcatFormData({ name: '', group: getDefaultSubcategoryGroup(viewedCategory?.name), imagePreview: '', isVisible: true })
+                setSubcatFormData({ name: '', imagePreview: '', isVisible: true, parentCategoryId: '', displayOrder: 0 })
                 setEditingSubcat(null)
                 setIsAddingSubcat(true)
               }}
             >
               <Plus style={{ width: '16px', height: '16px' }} />
-              Add Sub-Category
+              Add Parent Category
             </button>
           </div>
 
@@ -2173,7 +2200,7 @@ function CategoryManagement() {
               <Search />
               <input
                 type="text"
-                placeholder="Search Sub-Category..."
+                placeholder="Search parent categories..."
                 value={subcatSearch}
                 onChange={(e) => setSubcatSearch(e.target.value)}
               />
@@ -2185,6 +2212,7 @@ function CategoryManagement() {
                 <option value="inactive">Inactive</option>
               </select>
               <select className="status-select" value={subcatSort} onChange={(e) => setSubcatSort(e.target.value)}>
+                <option value="displayOrder">Sort: Display order</option>
                 <option value="newest">Sort: Newest</option>
                 <option value="oldest">Sort: Oldest</option>
                 <option value="alpha">Sort: A-Z</option>
@@ -2198,10 +2226,10 @@ function CategoryManagement() {
               <thead>
                 <tr>
                   <th style={{ width: '60px', textAlign: 'center' }}>Expand</th>
-                  <th>Sub-Category Name</th>
-                  <th>Products</th>
-                  <th>Status</th>
-                  <th>Created Date</th>
+                  <th>Parent Category Name</th>
+                  <th>Subcategories</th>
+                  <th>Visibility</th>
+                  <th>Display Order</th>
                   <th style={{ width: '150px', textAlign: 'center' }}>Actions</th>
                 </tr>
               </thead>
@@ -2259,33 +2287,54 @@ function CategoryManagement() {
                               />
                               <div>
                                 <div>{toSafeString(sc.name)}</div>
-                                <span className="subcategory-menu-group">{toSafeString(sc.group, 'General')}</span>
                               </div>
                             </div>
                           </td>
-                          <td>{Math.max(rawProducts.length, toSafeNumber(sc.productsCount))} Products</td>
+                          <td>{subcategoriesData.filter(item => String(item.parentCategoryId || '') === String(sc._id || sc.id)).length}</td>
                           <td>
                             <span
                               className={`admin-status-badge clickable ${sc.status === 'active' ? 'active' : 'inactive-orange'}`}
                               onClick={() => handleToggleSubcatStatus(sc.id)}
                               title="Click to toggle status"
                             >
-                              {sc.status === 'active' ? 'Active' : 'Inactive'}
+                              {sc.status === 'active' ? 'Visible' : 'Hidden'}
                             </span>
                           </td>
-                          <td>{toSafeString(sc.createdDate, '2026-05-14')}</td>
+                          <td>{toSafeNumber(sc.displayOrder)}</td>
                           <td style={{ textAlign: 'center' }}>
                             <div className="action-icon-group">
                               <button
+                                type="button"
+                                className="btn-outline-purple"
+                                style={{ padding: '5px 8px', fontSize: '11px', whiteSpace: 'nowrap' }}
+                                title="Add subcategory under this parent category"
+                                onClick={() => {
+                                  setSubcatError('')
+                                  setEditingSubcat(null)
+                                  setSubcatFormData({
+                                    name: '',
+                                    imagePreview: '',
+                                    imageFile: null,
+                                    isVisible: true,
+                                    parentCategoryId: String(sc._id || sc.id),
+                                    displayOrder: 0
+                                  })
+                                  setIsAddingSubcat(true)
+                                }}
+                              >
+                                <Plus style={{ width: '13px', height: '13px', marginRight: '4px' }} />
+                                Add Subcategory
+                              </button>
+                              <button
                                 className="btn-action-icon view-details"
-                                title="Edit Sub-Category"
+                                title="Edit Parent Category"
                                 onClick={() => handleEditSubcategory(sc)}
                               >
                                 <Edit style={{ width: '15px', height: '15px' }} />
                               </button>
                               <button
                                 className="btn-action-icon delete-record"
-                                title="Delete Sub-Category"
+                                title="Delete Parent Category"
                                 onClick={() => handleDeleteSubcategory(sc)}
                               >
                                 <Trash2 style={{ width: '15px', height: '15px' }} />
@@ -2624,41 +2673,145 @@ function CategoryManagement() {
           )}
         </div>
 
-        {/* Nested Add/Edit Sub-Category modal popup */}
+        {managingParentCategory && !isAddingSubcat && (
+          <div className="modal-overlay" onClick={() => setManagingParentCategory(null)}>
+            <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+              <h3 className="modal-title">Subcategories under {toSafeString(managingParentCategory.name)}</h3>
+              <div className="modal-field">
+                <label className="modal-label">Main Category</label>
+                <input type="text" className="modal-input" value={toSafeString(viewedCategory.name)} disabled />
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '16px' }}>
+                <button
+                  type="button"
+                  className="edit-profile-btn"
+                  onClick={() => {
+                    setSubcatError('')
+                    setEditingSubcat(null)
+                    setSubcatFormData({
+                      name: '',
+                      imagePreview: '',
+                      isVisible: true,
+                      parentCategoryId: String(managingParentCategory._id || managingParentCategory.id),
+                      displayOrder: 0
+                    })
+                    setIsAddingSubcat(true)
+                  }}
+                >
+                  <Plus style={{ width: '15px', height: '15px' }} />
+                  Add Subcategory
+                </button>
+              </div>
+              {subcatError && <div role="alert" style={{ color: '#b91c1c', fontSize: '13px', marginBottom: '12px' }}>{subcatError}</div>}
+              <div className="admins-table-wrapper">
+                <table className="admins-table">
+                  <thead>
+                    <tr>
+                      <th>Subcategory</th>
+                      <th>Display Order</th>
+                      <th>Visibility</th>
+                      <th style={{ textAlign: 'center' }}>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {subcategoriesData.filter(item =>
+                      String(item.parentCategoryId || '') === String(managingParentCategory._id || managingParentCategory.id)
+                    ).length ? subcategoriesData.filter(item =>
+                      String(item.parentCategoryId || '') === String(managingParentCategory._id || managingParentCategory.id)
+                    ).sort((a, b) => a.displayOrder - b.displayOrder).map(item => (
+                      <tr key={item.id}>
+                        <td>{toSafeString(item.name)}</td>
+                        <td>{toSafeNumber(item.displayOrder)}</td>
+                        <td>
+                          <span
+                            className={`admin-status-badge clickable ${item.status === 'active' ? 'active' : 'inactive-orange'}`}
+                            onClick={() => handleToggleSubcatStatus(item.id)}
+                          >
+                            {item.status === 'active' ? 'Visible' : 'Hidden'}
+                          </span>
+                        </td>
+                        <td style={{ textAlign: 'center' }}>
+                          <div className="action-icon-group">
+                            <button type="button" className="btn-action-icon view-details" title="Edit subcategory" onClick={() => handleEditSubcategory(item)}>
+                              <Edit style={{ width: '15px', height: '15px' }} />
+                            </button>
+                            <button type="button" className="btn-action-icon delete-record" title="Delete subcategory" onClick={() => handleDeleteSubcategory(item)}>
+                              <Trash2 style={{ width: '15px', height: '15px' }} />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    )) : (
+                      <tr><td colSpan="4" style={{ textAlign: 'center', padding: '22px', color: '#64748b' }}>No subcategories yet.</td></tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+              <div className="modal-actions">
+                <button type="button" className="modal-btn cancel-btn" onClick={() => setManagingParentCategory(null)}>Close</button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Nested Add/Edit Parent Category or Subcategory modal */}
         {isAddingSubcat && (
           <div className="modal-overlay" onClick={() => !subcatLoading && setIsAddingSubcat(false)}>
             <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-              <h3 className="modal-title">{editingSubcat ? 'Edit Sub-Category' : 'Add Sub-Category'}</h3>
+              <h3 className="modal-title">
+                {subcatFormData.parentCategoryId
+                  ? (editingSubcat ? 'Edit Subcategory' : 'Add Subcategory')
+                  : (editingSubcat ? 'Edit Parent Category' : 'Add Parent Category')}
+              </h3>
               <form onSubmit={handleSubcatSubmit}>
                 {subcatError && <div role="alert" style={{ color: '#b91c1c', fontSize: '13px' }}>{subcatError}</div>}
                 <div className="modal-field">
-                  <label className="modal-label">Parent Category</label>
+                  <label className="modal-label">Main Category</label>
                   <input type="text" className="modal-input" value={toSafeString(viewedCategory.name)} disabled />
                 </div>
+                {(subcatFormData.parentCategoryId || editingSubcat?.parentCategoryId) && (
+                  <div className="modal-field">
+                    <label className="modal-label">Parent Category</label>
+                    <select
+                      className="modal-input"
+                      value={subcatFormData.parentCategoryId}
+                      onChange={(e) => setSubcatFormData(prev => ({ ...prev, parentCategoryId: e.target.value }))}
+                      required
+                    >
+                      <option value="">Select parent category</option>
+                      {subcategoriesData.filter(parent =>
+                        isParentCategoryItem(parent) &&
+                        String(parent.categoryId || viewedCategory.rawId || viewedCategory.id) === String(viewedCategory.rawId || viewedCategory.id)
+                      ).map(parent => (
+                        <option key={parent.id} value={parent._id || parent.id}>{toSafeString(parent.name)}</option>
+                      ))}
+                    </select>
+                  </div>
+                )}
                 <div className="modal-field">
-                  <label className="modal-label">Sub-Category Name</label>
+                  <label className="modal-label">{subcatFormData.parentCategoryId ? 'Subcategory Name' : 'Parent Category Name'}</label>
                   <input
                     type="text"
-                    placeholder="Enter Sub-Category Name"
+                    placeholder={subcatFormData.parentCategoryId ? 'Enter subcategory name' : 'Enter parent category name'}
                     className="modal-input"
                     value={subcatFormData.name}
                     onChange={(e) => setSubcatFormData({ ...subcatFormData, name: e.target.value })}
                     required
                   />
                 </div>
-                {/* Optional menu column name consumed by the storefront navigation. */}
                 <div className="modal-field">
-                  <label className="modal-label">Menu Group / Column</label>
+                  <label className="modal-label">Display Order</label>
                   <input
-                    type="text"
-                    placeholder="e.g. Women's Fashion, Men's Fashion, Kids"
+                    type="number"
+                    min="0"
+                    step="1"
                     className="modal-input"
-                    value={subcatFormData.group}
-                    onChange={event => setSubcatFormData(prev => ({ ...prev, group: event.target.value }))}
+                    value={subcatFormData.displayOrder}
+                    onChange={(e) => setSubcatFormData(prev => ({ ...prev, displayOrder: e.target.value }))}
                   />
                 </div>
                 <div className="modal-field">
-                  <label className="modal-label">Sub-Category Image</label>
+                  <label className="modal-label">Image (Optional)</label>
                   <input
                     type="file"
                     ref={subcatFileInputRef}
@@ -2668,7 +2821,7 @@ function CategoryManagement() {
                       const file = e.target.files[0]
                       if (file) {
                         const reader = new FileReader()
-                        reader.onloadend = () => setSubcatFormData(prev => ({ ...prev, imagePreview: reader.result }))
+                        reader.onloadend = () => setSubcatFormData(prev => ({ ...prev, imageFile: file, imagePreview: reader.result }))
                         reader.readAsDataURL(file)
                       }
                     }}
@@ -2681,7 +2834,7 @@ function CategoryManagement() {
                   ) : (
                     <div className="image-upload-box" style={{ height: '100px' }} onClick={() => subcatFileInputRef.current && subcatFileInputRef.current.click()}>
                       <Upload className="upload-icon-cloud" style={{ width: '20px', height: '20px' }} />
-                      <span className="upload-primary-text" style={{ fontSize: '11px' }}>Upload Sub-Category Image</span>
+                      <span className="upload-primary-text" style={{ fontSize: '11px' }}>Upload Image</span>
                     </div>
                   )}
                 </div>
@@ -2692,7 +2845,7 @@ function CategoryManagement() {
                     onClick={() => setSubcatFormData(prev => ({ ...prev, isVisible: !prev.isVisible }))}
                   >
                     <div className="status-toggle-pill">
-                      <span className="status-toggle-text">{subcatFormData.isVisible ? 'Active' : 'Inactive'}</span>
+                      <span className="status-toggle-text">{subcatFormData.isVisible ? 'Visible' : 'Hidden'}</span>
                     </div>
                   </div>
                 </div>
@@ -2830,6 +2983,18 @@ function CategoryManagement() {
                   value={formData.name}
                   onChange={(e) => setFormData({ ...formData, name: e.target.value })}
                   required
+                />
+              </div>
+
+              <div className="form-field-item">
+                <label htmlFor="cat-display-order">Display Order</label>
+                <input
+                  id="cat-display-order"
+                  type="number"
+                  min="0"
+                  step="1"
+                  value={formData.displayOrder}
+                  onChange={(e) => setFormData({ ...formData, displayOrder: e.target.value })}
                 />
               </div>
 
@@ -3152,6 +3317,7 @@ function CategoryManagement() {
                 <th style={{ width: '60px', textAlign: 'center' }}>Sr.No.</th>
                 <th>Category Image</th>
                 <th>Category Name</th>
+                <th>Display Order</th>
                 <th>Sub-categories</th>
                 <th>Products</th>
                 <th>Status</th>
@@ -3161,7 +3327,7 @@ function CategoryManagement() {
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan="7" style={{ textAlign: 'center', padding: '48px', color: '#607d8b' }}>
+                  <td colSpan="8" style={{ textAlign: 'center', padding: '48px', color: '#607d8b' }}>
                     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '12px' }}>
                       <Loader2 className="spinning-loader" style={{ width: '32px', height: '32px', color: 'var(--primary-teal, #00897b)' }} />
                       <span style={{ fontSize: '14px', fontWeight: '500' }}>Fetching categories...</span>
@@ -3191,6 +3357,7 @@ function CategoryManagement() {
                         {toSafeString(cat.name)}
                       </span>
                     </td>
+                    <td>{toSafeNumber(cat.displayOrder)}</td>
                     <td>{toSafeNumber(cat.subCategoryCount).toLocaleString()}</td>
                     <td>{toSafeNumber(cat.productCount).toLocaleString()}</td>
                     <td>
@@ -3246,7 +3413,7 @@ function CategoryManagement() {
                 ))
               ) : (
                 <tr>
-                  <td colSpan="7" style={{ textAlign: 'center', padding: '32px', color: '#90a4ae' }}>
+                  <td colSpan="8" style={{ textAlign: 'center', padding: '32px', color: '#90a4ae' }}>
                     No categories found matching criteria.
                   </td>
                 </tr>
