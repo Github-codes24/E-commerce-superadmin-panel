@@ -25,9 +25,42 @@ import {
   RotateCw,
   PackageX
 } from 'lucide-react'
-import { getDashboardStats, getAllAdmins, getAllCustomers, getAllProducts } from '../services/superAdminService'
+import { getDashboardStats, getAllAdmins, getAllCustomers, getAllProducts, getAllVendors, getAllOrders } from '../services/superAdminService'
 import { resolveCustomerStatus } from './CustomersManagement'
 import './Dashboard.css'
+
+const STAT_TARGET_PAGES = {
+  'total-orders': 'Order Management',
+  'pending-orders': 'Order Management',
+  'processing-orders': 'Order Management',
+  'delivered-orders': 'Order Management',
+  'cancelled-orders': 'Order Management',
+  'total-products': 'Product Management',
+  'active-products': 'Product Management',
+  'inactive-products': 'Product Management',
+  'outofstock-products': 'Product Management',
+  'total-skus': 'Product Management',
+  'low-stock': 'Product Management',
+  'out-of-stock-inv': 'Product Management',
+  'total-categories': 'Category Management',
+  'total-customers': 'Customers Management',
+  'active-customers': 'Customers Management',
+  'blocked-customers': 'Customers Management',
+  'total-vendors': 'Vendor Management',
+  'active-vendors': 'Vendor Management',
+  'inactive-vendors': 'Vendor Management',
+  'total-admins': 'Admin Management',
+  'active-admins': 'Admin Management',
+  'total-offers': 'Offers & Coupons',
+  'active-offers': 'Offers & Coupons',
+  'total-coupons': 'Offers & Coupons',
+  'active-coupons': 'Offers & Coupons',
+  'total-revenue': 'Reports',
+  'total-sales': 'Reports',
+  'total-payments': 'Payment Monitoring',
+  'success-payments': 'Payment Monitoring',
+  'refunded-payments': 'Payment Monitoring'
+}
 
 function Dashboard({ onViewAllOrders, onNavigate }) {
   const [selectedOrder, setSelectedOrder] = useState(null)
@@ -56,6 +89,8 @@ function Dashboard({ onViewAllOrders, onNavigate }) {
       return null
     }
   })
+  const [vendorCounts, setVendorCounts] = useState(null)
+  const [orderCounts, setOrderCounts] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
 
@@ -73,6 +108,31 @@ function Dashboard({ onViewAllOrders, onNavigate }) {
       } catch (statsErr) {
         // A dashboard summary outage should not prevent independent product counts from loading.
         console.warn('Failed to load summary stats; continuing with live counts:', statsErr)
+      }
+
+      // Use the same order summary as Order Management so both screens display matching counts.
+      try {
+        const ordersRes = await getAllOrders({ page: 1, limit: 10 })
+        if (ordersRes?.summary && typeof ordersRes.summary === 'object') {
+          setOrderCounts(ordersRes.summary)
+        }
+      } catch (ordersErr) {
+        console.warn('Failed to load order stats for dashboard:', ordersErr)
+      }
+
+      // Use the same vendor summary as Vendor Management so both screens display matching counts.
+      try {
+        const vendorsRes = await getAllVendors({ page: 1, limit: 10, search: '', accountStatus: '' })
+        const summary = vendorsRes?.data?.summary
+        if (summary) {
+          setVendorCounts({
+            total: summary.totalVendors,
+            active: summary.activeVendors,
+            inactive: summary.inactiveVendors
+          })
+        }
+      } catch (vendorErr) {
+        console.warn('Failed to load vendor stats for dashboard:', vendorErr)
       }
 
       // Also fetch live admin counts and respect persistent overrides
@@ -221,35 +281,35 @@ function Dashboard({ onViewAllOrders, onNavigate }) {
         { 
           id: 'total-orders', 
           label: 'Total Orders', 
-          value: statsData?.totalOrders !== undefined ? Number(statsData.totalOrders).toLocaleString() : '320', 
+          value: orderCounts?.totalOrders !== undefined ? Number(orderCounts.totalOrders).toLocaleString() : '—',
           icon: ShoppingBag, 
           colorClass: 'plum' 
         },
         { 
           id: 'pending-orders', 
           label: 'Pending Orders', 
-          value: statsData?.pendingOrders !== undefined ? Number(statsData.pendingOrders).toLocaleString() : '412', 
+          value: orderCounts?.pendingOrders !== undefined ? Number(orderCounts.pendingOrders).toLocaleString() : '—',
           icon: Clock, 
           colorClass: 'plum' 
         },
         { 
           id: 'processing-orders', 
           label: 'Processing Orders', 
-          value: statsData?.processingOrders !== undefined ? Number(statsData.processingOrders).toLocaleString() : '1,823', 
+          value: orderCounts?.processingOrders !== undefined ? Number(orderCounts.processingOrders).toLocaleString() : '—',
           icon: Package, 
           colorClass: 'plum' 
         },
         { 
           id: 'delivered-orders', 
           label: 'Delivered Orders', 
-          value: statsData?.deliveredOrders !== undefined ? Number(statsData.deliveredOrders).toLocaleString() : '10,245', 
+          value: orderCounts?.deliveredOrders !== undefined ? Number(orderCounts.deliveredOrders).toLocaleString() : '—',
           icon: CheckCircle2, 
           colorClass: 'plum' 
         },
         { 
           id: 'cancelled-orders', 
           label: 'Cancelled Orders', 
-          value: statsData?.cancelledOrders !== undefined ? Number(statsData.cancelledOrders).toLocaleString() : '377', 
+          value: orderCounts?.cancelledOrders !== undefined ? Number(orderCounts.cancelledOrders).toLocaleString() : '—',
           icon: XCircle, 
           colorClass: 'plum' 
         }
@@ -366,12 +426,12 @@ function Dashboard({ onViewAllOrders, onNavigate }) {
         { 
           id: 'total-vendors', 
           label: 'Total Vendors', 
-          value: statsData?.totalVendors !== undefined ? Number(statsData.totalVendors).toLocaleString() : '25', 
+          value: vendorCounts?.total !== undefined ? Number(vendorCounts.total).toLocaleString() : '—',
           icon: Store, 
           colorClass: 'plum' 
         },
-        { id: 'active-vendors', label: 'Active Vendors', value: '196', icon: UserCheck, colorClass: 'plum' },
-        { id: 'inactive-vendors', label: 'Inactive Vendors', value: '13', icon: UserMinus, colorClass: 'plum' },
+        { id: 'active-vendors', label: 'Active Vendors', value: vendorCounts?.active !== undefined ? Number(vendorCounts.active).toLocaleString() : '—', icon: UserCheck, colorClass: 'plum' },
+        { id: 'inactive-vendors', label: 'Inactive Vendors', value: vendorCounts?.inactive !== undefined ? Number(vendorCounts.inactive).toLocaleString() : '—', icon: UserMinus, colorClass: 'plum' },
         { 
           id: 'total-admins', 
           label: 'Total Admins', 
@@ -495,32 +555,29 @@ function Dashboard({ onViewAllOrders, onNavigate }) {
           <div className="stats-grid">
             {section.items.map((stat) => {
               const Icon = stat.icon
-              const isClickable = Boolean(stat.clickable || stat.filterVal !== undefined)
               const handleStatClick = () => {
-                if (stat.targetPage === 'Product Management' && stat.filterVal !== undefined) {
+                const targetPage = stat.targetPage || STAT_TARGET_PAGES[stat.id]
+                if (stat.filterVal !== undefined && targetPage === 'Product Management') {
                   try {
                     sessionStorage.setItem('products_initial_filter', stat.filterVal)
                   } catch {}
-                  if (onNavigate) {
-                    onNavigate('Product Management')
-                  }
                 } else if (stat.filterVal !== undefined) {
                   try {
                     sessionStorage.setItem('customers_initial_filter', stat.filterVal)
                   } catch {}
-                  if (onNavigate) {
-                    onNavigate('Customers Management')
-                  }
+                }
+                if (targetPage && onNavigate) {
+                  onNavigate(targetPage)
                 }
               }
 
               return (
-                <div 
-                  key={stat.id} 
-                  className={`stat-card-new ${isClickable ? 'clickable' : ''}`}
-                  onClick={isClickable ? handleStatClick : undefined}
-                  style={isClickable ? { cursor: 'pointer', transition: 'transform 0.15s ease, box-shadow 0.15s ease' } : {}}
-                  title={isClickable ? `Click to view ${stat.label} list` : undefined}
+                <button
+                  type="button"
+                  key={stat.id}
+                  className="stat-card-new clickable"
+                  onClick={handleStatClick}
+                  title={`Click to view ${stat.label}`}
                 >
                   <div className={`stat-icon-new ${stat.colorClass}`}>
                     <Icon />
@@ -529,7 +586,7 @@ function Dashboard({ onViewAllOrders, onNavigate }) {
                     <span className="stat-label-new">{stat.label}</span>
                     <span className="stat-value-new">{stat.value}</span>
                   </div>
-                </div>
+                </button>
               )
             })}
           </div>
