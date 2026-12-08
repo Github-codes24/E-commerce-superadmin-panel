@@ -693,6 +693,11 @@ function CategoryManagement() {
   const [editingCategory, setEditingCategory] = useState(null)
   const [deletingCategoryId, setDeletingCategoryId] = useState(null)
   const [viewedCategory, setViewedCategory] = useState(null)
+  const [selectedParentForModal, setSelectedParentForModal] = useState(null)
+  const [viewedParentCategory, setViewedParentCategory] = useState(null)
+  const [parentSubcatSearch, setParentSubcatSearch] = useState('')
+  const [parentSubcatStatusFilter, setParentSubcatStatusFilter] = useState('all')
+  const [parentSubcatLoading, setParentSubcatLoading] = useState(false)
   const [liveProductsList, setLiveProductsList] = useState([])
   const [associatedProdSearch, setAssociatedProdSearch] = useState('')
   const [associatedProdStatusFilter, setAssociatedProdStatusFilter] = useState('all')
@@ -790,11 +795,6 @@ function CategoryManagement() {
     parentCategoryId: '',
     displayOrder: 0
   })
-  const [viewedParentCategory, setViewedParentCategory] = useState(null)
-  const [parentSubcatSearch, setParentSubcatSearch] = useState('')
-  const [parentSubcatStatusFilter, setParentSubcatStatusFilter] = useState('all')
-  const [parentSubcatLoading, setParentSubcatLoading] = useState(false)
-
   // Product form states
   const [isAddingProduct, setIsAddingProduct] = useState(false)
   const [editingProduct, setEditingProduct] = useState(null)
@@ -2872,7 +2872,7 @@ function CategoryManagement() {
                             <button
                               type="button"
                               aria-label={`View subcategories under ${toSafeString(sc.name)}`}
-                              onClick={() => setManagingParentCategory(sc)}
+                              onClick={() => setSelectedParentForModal(sc)}
                               style={{
                                 border: 'none',
                                 background: 'transparent',
@@ -3279,10 +3279,10 @@ function CategoryManagement() {
           )}
         </div>
 
-        {managingParentCategory && !isAddingSubcat && (
-          <div className="modal-overlay" onClick={() => setManagingParentCategory(null)}>
+        {selectedParentForModal && !isAddingSubcat && (
+          <div className="modal-overlay" onClick={() => setSelectedParentForModal(null)}>
             <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-              <h3 className="modal-title">Subcategories under {toSafeString(managingParentCategory.name)}</h3>
+              <h3 className="modal-title">Subcategories under {toSafeString(selectedParentForModal.name)}</h3>
               <div className="modal-field">
                 <label className="modal-label">Main Category</label>
                 <input type="text" className="modal-input" value={toSafeString(viewedCategory.name)} disabled />
@@ -3298,7 +3298,7 @@ function CategoryManagement() {
                       name: '',
                       imagePreview: '',
                       isVisible: true,
-                      parentCategoryId: String(managingParentCategory._id || managingParentCategory.id),
+                      parentCategoryId: String(selectedParentForModal._id || selectedParentForModal.id),
                       displayOrder: 0
                     })
                     setIsAddingSubcat(true)
@@ -3322,10 +3322,10 @@ function CategoryManagement() {
                   <tbody>
                     {subcategoriesData.filter(item =>
                       String(getReferenceId(item.parentCategoryId || item.parentCategory) || '') ===
-                        String(getReferenceId(managingParentCategory._id || managingParentCategory.id) || '')
+                        String(getReferenceId(selectedParentForModal._id || selectedParentForModal.id) || '')
                     ).length ? subcategoriesData.filter(item =>
                       String(getReferenceId(item.parentCategoryId || item.parentCategory) || '') ===
-                        String(getReferenceId(managingParentCategory._id || managingParentCategory.id) || '')
+                        String(getReferenceId(selectedParentForModal._id || selectedParentForModal.id) || '')
                     ).sort((a, b) => a.displayOrder - b.displayOrder).map(item => (
                       <tr key={item.id}>
                         <td>{toSafeString(item.name)}</td>
@@ -3356,7 +3356,7 @@ function CategoryManagement() {
                 </table>
               </div>
               <div className="modal-actions">
-                <button type="button" className="modal-btn cancel-btn" onClick={() => setManagingParentCategory(null)}>Close</button>
+                <button type="button" className="modal-btn cancel-btn" onClick={() => setSelectedParentForModal(null)}>Close</button>
               </div>
             </div>
           </div>
