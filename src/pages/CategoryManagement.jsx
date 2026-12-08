@@ -6,7 +6,7 @@ import {
   getSuperAdminParentCategoryById, updateSuperAdminParentCategory,
   updateSuperAdminParentCategoryVisibility, deleteSuperAdminParentCategory,
   getSuperAdminMainCategorySubcategories, getSuperAdminParentCategorySubcategories,
-  getSuperAdminSubcategoryById, createSuperAdminSubcategory, updateSuperAdminSubcategory,
+  getSuperAdminSubcategories, getSuperAdminSubcategoryById, createSuperAdminSubcategory, updateSuperAdminSubcategory,
   updateSuperAdminSubcategoryStatus, deleteSuperAdminSubcategory
 } from '../services/superAdminService'
 import './CategoryManagement.css'
@@ -53,12 +53,35 @@ export const toSafeNumber = (val, fallback = 0) => {
 const extractSubcategoriesList = (res) => {
   if (Array.isArray(res)) return res
   const candidates = [
-    res?.subcategories, res?.parentCategories, res?.data?.subcategories, res?.data?.parentCategories, res?.data?.data,
-    res?.data?.items, res?.data, res?.message?.subcategories,
-    res?.message?.data, res?.message?.items, res?.message
+    res?.subcategories, res?.subCategories, res?.parentCategories,
+    res?.data?.subcategories, res?.data?.subCategories, res?.data?.parentCategories, res?.data?.data,
+    res?.data?.items, res?.data?.results, res?.data, res?.message?.subcategories, res?.message?.subCategories,
+    res?.message?.data?.subcategories, res?.message?.data?.subCategories,
+    res?.message?.data?.items, res?.message?.data, res?.message?.items, res?.message
   ]
   return candidates.find(Array.isArray) || []
 }
+
+const fetchAllSubcategoryPages = async (fetchPage) => {
+  const firstResponse = await fetchPage({ page: 1, limit: 100 })
+  const firstItems = extractSubcategoriesList(firstResponse)
+  const pagination = firstResponse?.pagination || firstResponse?.data?.pagination || firstResponse?.message?.pagination
+  const limit = Number(pagination?.limit) || 100
+  const totalItems = Number(pagination?.totalItems ?? pagination?.total ?? pagination?.totalCount)
+  const totalPages = Number(pagination?.totalPages) ||
+    (totalItems > 0 ? Math.ceil(totalItems / limit) : 1)
+
+  if (totalPages <= 1) return firstItems
+
+  const remainingResponses = await Promise.all(
+    Array.from({ length: totalPages - 1 }, (_, index) => fetchPage({ page: index + 2, limit }))
+  )
+  return [...firstItems, ...remainingResponses.flatMap(extractSubcategoriesList)]
+}
+
+const getReferenceId = (value) => (
+  value && typeof value === 'object' ? value._id || value.id : value
+)
 
 const createCategoryFormData = (values, imageFile) => {
   if (!imageFile) return values
@@ -71,7 +94,7 @@ const createCategoryFormData = (values, imageFile) => {
 }
 
 const formatSubcategoryItem = (item, index, category) => {
-  const mainCategory = item.mainCategoryId || item.categoryId || item.category || {}
+  const mainCategory = item.mainCategoryId || item.categoryId || item.mainCategory || item.category || {}
   const parentCategory = item.parentCategoryId || item.parentCategory || null
   const mainCategoryId = typeof mainCategory === 'object' ? (mainCategory._id || mainCategory.id) : mainCategory
   const parentCategoryId = parentCategory && typeof parentCategory === 'object'
@@ -83,9 +106,13 @@ const formatSubcategoryItem = (item, index, category) => {
     : (item.parentCategoryName || (parentCategoryId ? '' : category.name))
   const rawStatus = String(item.status || '').toLowerCase()
   const rawVisibility = String(item.visibility || '').toLowerCase()
-  const isVisible = item.isVisible ?? item.visible ?? item.isActive ??
-    (!['inactive', 'hidden', 'false'].includes(rawStatus) &&
-      !['inactive', 'hidden', 'false'].includes(rawVisibility))
+  const visibilityValue = item.isVisible ?? item.visible ?? item.isActive
+  const isVisible = visibilityValue !== undefined
+    ? ![false, 0, '0', 'false', 'inactive', 'hidden'].includes(
+      typeof visibilityValue === 'string' ? visibilityValue.toLowerCase() : visibilityValue
+    )
+    : !['inactive', 'hidden', 'false'].includes(rawStatus) &&
+      !['inactive', 'hidden', 'false'].includes(rawVisibility)
 
   return {
     ...item,
@@ -820,38 +847,143 @@ function CategoryManagement() {
     }
   }, [subcategoriesData])
 
+  const viewedCategoryId = viewedCategory?.rawId || viewedCategory?._id || viewedCategory?.id
+  const viewedCategoryName = viewedCategory?.name
+  const viewedCategorySubcategories = viewedCategory?.subcategories
+
   useEffect(() => {
-    if (!viewedCategory) return undefined
-    const categoryId = viewedCategory.rawId || viewedCategory._id || viewedCategory.id
+    const categoryId = viewedCategoryId
+    const categoryName = viewedCategoryName
+    const categorySubcategories = viewedCategorySubcategories
     if (!categoryId || typeof categoryId === 'number' || String(categoryId).startsWith('cat-')) return undefined
+    const categoryContext = { name: categoryName, rawId: categoryId, _id: categoryId, id: categoryId }
 
     let isCurrent = true
     const loadSubcategories = async () => {
       setSubcatListLoading(true)
       setSubcatError('')
       try {
-        const [parentResponse, legacySubcategoryResponse] = await Promise.all([
-          getSuperAdminParentCategories(categoryId, { limit: 100 }),
-          getSuperAdminMainCategorySubcategories(categoryId, { limit: 100 })
-        ])
-        const parentItems = extractSubcategoriesList(parentResponse)
+        const categoryRequests = [
+          {
+            name: 'parent categories',
+            request: fetchAllSubcategoryPages(params => getSuperAdminParentCategories(categoryId, params))
+          },
+          {
+            name: 'category subcategories',
+            request: fetchAllSubcategoryPages(params => getSuperAdminMainCategorySubcategories(categoryId, params))
+          },
+          {
+            name: 'all subcategories',
+            request: fetchAllSubcategoryPages(params => getSuperAdminSubcategories(params))
+          },
+          { name: 'category details', request: getCategoryById(categoryId) }
+        ]
+        const categoryResults = await Promise.allSettled(categoryRequests.map(source => source.request))
+        const categoryItems = categoryResults.map((result, index) => {
+          if (result.status === 'fulfilled') return result.value
+          console.warn(`Could not load ${categoryRequests[index].name}:`, result.reason)
+          return null
+        })
+        if (categoryItems.every(items => items === null)) {
+          throw categoryResults.find(result => result.status === 'rejected')?.reason ||
+            new Error('Unable to load category subcategories.')
+        }
+        const [parentItemsRaw = [], legacyItemsRaw = [], allItemsRaw = [], categoryDetails] =
+          categoryItems.map(items => items || [])
+        const categoryDetail = categoryDetails?.category || categoryDetails?.data?.category ||
+          categoryDetails?.data || categoryDetails
+        const categoryDetailItems = categoryDetails?.subcategories ||
+          categoryDetails?.data?.subcategories || categoryDetail?.subcategories || []
+        const parentItems = parentItemsRaw
           .map((item, index) => formatSubcategoryItem({
             ...item,
             mainCategoryId: item.mainCategoryId || item.categoryId || categoryId,
             parentCategoryId: null,
             recordType: 'parent'
-          }, index, viewedCategory))
+          }, index, categoryContext))
         const parentSubcategoryResponses = await Promise.all(
-          parentItems.map(parent => getSuperAdminParentCategorySubcategories(parent._id, { limit: 100 }))
+          parentItems.map(async parent => {
+            try {
+              const items = await fetchAllSubcategoryPages(
+                params => getSuperAdminParentCategorySubcategories(parent._id, params)
+              )
+              return { parent, items }
+            } catch (error) {
+              console.warn(`Could not load subcategories for parent "${parent.name}":`, error)
+              return { parent, items: [] }
+            }
+          })
         )
-        const nestedSubcategoryItems = parentSubcategoryResponses.flatMap(response => extractSubcategoriesList(response))
-        const legacySubcategoryItems = extractSubcategoriesList(legacySubcategoryResponse)
-        const subcategoryItems = [...nestedSubcategoryItems, ...legacySubcategoryItems]
-          .map((item, index) => formatSubcategoryItem({ ...item, recordType: 'subcategory' }, index, viewedCategory))
-        const apiItems = [...parentItems, ...subcategoryItems].filter((item, index, rows) =>
-          rows.findIndex(candidate => String(candidate._id) === String(item._id)) === index
-        )
-        const categoryKey = getCanonicalCategoryKey(viewedCategory.name)
+        const nestedSubcategoryItems = parentSubcategoryResponses.flatMap(({ parent, items }) => {
+          return items.map(item => ({
+            ...item,
+            mainCategoryId: item.mainCategoryId || item.categoryId || categoryId,
+            parentCategoryId: item.parentCategoryId || parent._id,
+            parentCategoryName: item.parentCategoryName || parent.name,
+            recordType: 'subcategory'
+          }))
+        })
+        const categoryKey = getCanonicalCategoryKey(categoryName)
+        const parentIds = new Set(parentItems.map(item => String(item._id || item.id)))
+        const belongsToCategory = (item) => {
+          const mainCategory = item.mainCategoryId || item.categoryId || item.mainCategory || item.category
+          const mainCategoryId = getReferenceId(mainCategory)
+          if (mainCategoryId) {
+            return String(mainCategoryId) === String(categoryId) ||
+              (typeof mainCategory === 'string' && getCanonicalCategoryKey(mainCategory) === categoryKey)
+          }
+
+          const parentCategory = item.parentCategoryId || item.parentCategory
+          const parentCategoryId = getReferenceId(parentCategory)
+          if (parentCategoryId) {
+            return String(parentCategoryId) === String(categoryId) ||
+              parentIds.has(String(parentCategoryId)) ||
+              (typeof parentCategory === 'string' && getCanonicalCategoryKey(parentCategory) === categoryKey)
+          }
+
+          const categoryName = item.mainCategoryName || item.categoryName ||
+            (typeof item.mainCategory === 'object' ? item.mainCategory.name : item.mainCategory) ||
+            (typeof item.category === 'object' ? item.category.name : item.category) ||
+            item.parentCategoryName
+          return Boolean(categoryName && getCanonicalCategoryKey(categoryName) === categoryKey)
+        }
+        const embeddedItems = Array.isArray(categorySubcategories) ? categorySubcategories : []
+        const directSubcategoryItems = [
+          ...legacyItemsRaw,
+          ...(Array.isArray(categoryDetailItems) ? categoryDetailItems : []),
+          ...embeddedItems,
+          ...allItemsRaw.filter(belongsToCategory)
+        ]
+          .map(item => {
+            const parentCategoryId = getReferenceId(item.parentCategoryId || item.parentCategory)
+            const mainCategoryId = getReferenceId(item.mainCategoryId || item.categoryId) || categoryId
+            const isNested = parentCategoryId &&
+              String(parentCategoryId) !== String(mainCategoryId) &&
+              (parentIds.has(String(parentCategoryId)) || /^[0-9a-fA-F]{24}$/.test(String(parentCategoryId)))
+            return {
+              ...item,
+              mainCategoryId: item.mainCategoryId || item.categoryId || categoryId,
+              parentCategoryId: isNested ? parentCategoryId : null,
+              parentCategory: isNested ? item.parentCategory : null,
+              parentCategoryName: isNested
+                ? (item.parentCategoryName || parentItems.find(parent => String(parent._id) === String(parentCategoryId))?.name)
+                : categoryName,
+              recordType: isNested ? 'subcategory' : 'parent'
+            }
+          })
+          .map((item, index) => formatSubcategoryItem(item, index, categoryContext))
+        const apiItems = [...parentItems, ...directSubcategoryItems, ...nestedSubcategoryItems]
+          .filter((item, index, rows) => {
+            const key = item._id
+              ? `id:${item._id}`
+              : `name:${getCanonicalCategoryKey(item.name)}:${item.parentCategoryId || ''}`
+            return rows.findIndex(candidate => {
+              const candidateKey = candidate._id
+                ? `id:${candidate._id}`
+                : `name:${getCanonicalCategoryKey(candidate.name)}:${candidate.parentCategoryId || ''}`
+              return candidateKey === key
+            }) === index
+          })
 
         if (isCurrent) {
           setSubcategoriesData(previous => {
@@ -883,7 +1015,7 @@ function CategoryManagement() {
 
     loadSubcategories()
     return () => { isCurrent = false }
-  }, [viewedCategory?.rawId, viewedCategory?._id, viewedCategory?.id, viewedCategory?.name])
+  }, [viewedCategoryId, viewedCategoryName, viewedCategorySubcategories])
 
   useEffect(() => {
     localStorage.setItem('zyvora_productsData', JSON.stringify(productsData))
@@ -2290,7 +2422,26 @@ function CategoryManagement() {
                               </div>
                             </div>
                           </td>
-                          <td>{subcategoriesData.filter(item => String(item.parentCategoryId || '') === String(sc._id || sc.id)).length}</td>
+                          <td>
+                            <button
+                              type="button"
+                              aria-label={`View subcategories under ${toSafeString(sc.name)}`}
+                              onClick={() => setManagingParentCategory(sc)}
+                              style={{
+                                border: 'none',
+                                background: 'transparent',
+                                color: 'inherit',
+                                font: 'inherit',
+                                padding: 0,
+                                cursor: 'pointer'
+                              }}
+                            >
+                              {subcategoriesData.filter(item =>
+                                String(getReferenceId(item.parentCategoryId || item.parentCategory) || '') ===
+                                  String(getReferenceId(sc._id || sc.id) || '')
+                              ).length}
+                            </button>
+                          </td>
                           <td>
                             <span
                               className={`admin-status-badge clickable ${sc.status === 'active' ? 'active' : 'inactive-orange'}`}
@@ -2715,9 +2866,11 @@ function CategoryManagement() {
                   </thead>
                   <tbody>
                     {subcategoriesData.filter(item =>
-                      String(item.parentCategoryId || '') === String(managingParentCategory._id || managingParentCategory.id)
+                      String(getReferenceId(item.parentCategoryId || item.parentCategory) || '') ===
+                        String(getReferenceId(managingParentCategory._id || managingParentCategory.id) || '')
                     ).length ? subcategoriesData.filter(item =>
-                      String(item.parentCategoryId || '') === String(managingParentCategory._id || managingParentCategory.id)
+                      String(getReferenceId(item.parentCategoryId || item.parentCategory) || '') ===
+                        String(getReferenceId(managingParentCategory._id || managingParentCategory.id) || '')
                     ).sort((a, b) => a.displayOrder - b.displayOrder).map(item => (
                       <tr key={item.id}>
                         <td>{toSafeString(item.name)}</td>
