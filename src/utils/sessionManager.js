@@ -59,6 +59,7 @@ export const clearSession = () => {
     localStorage.removeItem('adminToken');
     localStorage.removeItem('refreshToken');
     localStorage.removeItem('adminUser');
+    localStorage.removeItem('profileData');
     localStorage.removeItem('sessionExpiry');
     localStorage.removeItem('sessionStartTime');
     localStorage.removeItem('lastActiveTime');

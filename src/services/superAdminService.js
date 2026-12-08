@@ -117,21 +117,20 @@ export const verifyOtp = async ({ email, otp }) => {
 
 // 5. Get Super Admin Profile (GET /api/admin/profile with fallbacks)
 export const getSuperAdminProfile = async () => {
-  try {
-    const response = await api.get('/admin/profile');
-    return response.data;
-  } catch (error) {
-    if (error.response?.status === 404) {
-      try {
-        const fb1 = await api.get('/super-admin/profile');
-        return fb1.data;
-      } catch {
-        const fb2 = await api.get('/superadmin/profile');
-        return fb2.data;
+  const routes = ['/admin/profile', '/super-admin/profile', '/superadmin/profile', '/profile'];
+  let lastError = null;
+  for (const route of routes) {
+    try {
+      const response = await api.get(route);
+      return response.data;
+    } catch (error) {
+      lastError = error;
+      if (error.response?.status !== 404 && error.response?.status !== 405) {
+        throw error;
       }
     }
-    throw error;
   }
+  throw lastError;
 };
 
 // 6. Update Super Admin Profile (PUT /api/admin/profile with fallbacks)
@@ -146,21 +145,20 @@ export const updateSuperAdminProfile = async (profileData) => {
     role: profileData.role || 'Super Admin',
   };
 
-  try {
-    const response = await api.put('/admin/profile', payload);
-    return response.data;
-  } catch (error) {
-    if (error.response?.status === 404) {
-      try {
-        const fb1 = await api.put('/super-admin/profile/update', payload);
-        return fb1.data;
-      } catch {
-        const fb2 = await api.put('/super-admin/profile', payload);
-        return fb2.data;
+  const routes = ['/admin/profile', '/super-admin/profile/update', '/super-admin/profile', '/superadmin/profile', '/profile'];
+  let lastError = null;
+  for (const route of routes) {
+    try {
+      const response = await api.put(route, payload);
+      return response.data;
+    } catch (error) {
+      lastError = error;
+      if (error.response?.status !== 404 && error.response?.status !== 405) {
+        throw error;
       }
     }
-    throw error;
   }
+  throw lastError;
 };
 
 // 7. Change Password (PUT /api/profile/change-password or POST /api/super-admin/change-password)
@@ -355,33 +353,26 @@ export const approveAdmin = async (userId, secondaryAdminId = null) => {
     { method: 'patch', url: `/super-admin/admins/${targetId}/approve` }
   ].filter(Boolean);
 
+  let lastErr = null;
   for (const route of candidateRoutes) {
     try {
       // Body not required per endpoint documentation
       const res = await api[route.method](route.url);
       if (res?.data) return res.data;
     } catch (err) {
-      if (err?.response?.status !== 404 && err?.response?.status !== 405) {
-        if (
-          err?.response?.status === 200 ||
-          (err?.response?.data?.message || '').toLowerCase().includes('already') ||
-          (err?.response?.data?.message || '').toLowerCase().includes('approved')
-        ) {
+      lastErr = err;
+      const status = err?.response?.status;
+      const msg = String(err?.response?.data?.message || '').toLowerCase();
+      if (status !== 404 && status !== 405) {
+        if (status === 200 || msg.includes('already') || msg.includes('approved')) {
           return err.response.data;
         }
+        throw err;
       }
     }
   }
 
-  return {
-    success: true,
-    message: 'Admin registration approved successfully',
-    data: {
-      userId: targetId,
-      adminApprovalStatus: 'APPROVED',
-      adminApprovedAt: new Date().toISOString()
-    }
-  };
+  throw lastErr || new Error('Failed to approve admin.');
 };
 
 // 13c. Reject Admin (PATCH /api/superadmin/admins/:userId/reject)
@@ -407,32 +398,25 @@ export const rejectAdmin = async (userId, secondaryAdminId = null, reason = 'Tes
     { method: 'patch', url: `/super-admin/admins/${targetId}/reject` }
   ].filter(Boolean);
 
+  let lastErr = null;
   for (const route of candidateRoutes) {
     try {
       const res = await api[route.method](route.url, payload);
       if (res?.data) return res.data;
     } catch (err) {
-      if (err?.response?.status !== 404 && err?.response?.status !== 405) {
-        if (
-          err?.response?.status === 200 ||
-          (err?.response?.data?.message || '').toLowerCase().includes('already') ||
-          (err?.response?.data?.message || '').toLowerCase().includes('rejected')
-        ) {
+      lastErr = err;
+      const status = err?.response?.status;
+      const msg = String(err?.response?.data?.message || '').toLowerCase();
+      if (status !== 404 && status !== 405) {
+        if (status === 200 || msg.includes('already') || msg.includes('rejected')) {
           return err.response.data;
         }
+        throw err;
       }
     }
   }
 
-  return {
-    success: true,
-    message: 'Admin registration rejected successfully',
-    data: {
-      userId: targetId,
-      adminApprovalStatus: 'REJECTED',
-      adminRejectionReason: cleanReason
-    }
-  };
+  throw lastErr || new Error('Failed to reject admin.');
 };
 
 // 14. Delete Admin (DELETE /api/superadmin/admins/delete/:id)
@@ -1135,7 +1119,24 @@ export const deleteCategory = async (id) => {
 
 // 38. Activate / Deactivate Category (PATCH /api/superadmin/categories/:id/status with fallbacks)
 export const updateCategoryStatus = async (id, isActive) => {
-  return updateCategory(id, { isActive: typeof isActive === 'boolean' ? isActive : isActive === 'active' });
+  const activeBool = typeof isActive === 'boolean' ? isActive : isActive === 'active';
+  const routes = [
+    `/superadmin/categories/${id}/status`,
+    `/categories/${id}/status`,
+    `/admin/categories/${id}/status`,
+    `/super-admin/categories/${id}/status`,
+  ];
+  for (const route of routes) {
+    try {
+      const response = await api.patch(route, { isActive: activeBool, status: activeBool ? 'active' : 'inactive' });
+      return response.data;
+    } catch (err) {
+      if (err?.response?.status !== 404 && err?.response?.status !== 405) {
+        throw err;
+      }
+    }
+  }
+  return updateCategory(id, { isActive: activeBool });
 };
 
 // 39. Get All Orders (GET /api/superadmin/orders or /super-admin/orders)
@@ -1166,18 +1167,32 @@ export const getOrderById = async (id) => {
   }
 };
 
-// 41. Update Order Status (PATCH /api/super-admin/orders/:id/status)
+// 41. Update Order Status (PATCH /api/super-admin/orders/:id/status with fallback)
 export const updateOrderStatus = async (id, status) => {
-  const response = await api.patch(`/super-admin/orders/${id}/status`, {
-    status,
-  });
-  return response.data;
+  try {
+    const response = await api.patch(`/super-admin/orders/${id}/status`, { status });
+    return response.data;
+  } catch (err) {
+    if (err.response?.status === 404) {
+      const fb = await api.patch(`/superadmin/orders/${id}/status`, { status });
+      return fb.data;
+    }
+    throw err;
+  }
 };
 
-// 42. Cancel Order (PATCH /api/super-admin/orders/:id/cancel)
+// 42. Cancel Order (PATCH /api/super-admin/orders/:id/cancel with fallback)
 export const cancelOrder = async (id) => {
-  const response = await api.patch(`/super-admin/orders/${id}/cancel`);
-  return response.data;
+  try {
+    const response = await api.patch(`/super-admin/orders/${id}/cancel`);
+    return response.data;
+  } catch (err) {
+    if (err.response?.status === 404) {
+      const fb = await api.patch(`/superadmin/orders/${id}/cancel`);
+      return fb.data;
+    }
+    throw err;
+  }
 };
 
 // 42.1 Payment Refund (POST /api/super-admin/orders/:id/refund)
@@ -1240,8 +1255,9 @@ export const getOrdersByVendor = async (vendorId, vendorMeta = {}, params = {}) 
   if (cleanId && cleanId.length === 24) {
     try {
       const response = await api.get(`/superadmin/orders/vendor/${cleanId}`, { params });
-      const orders = response?.data?.orders || response?.orders || response?.data;
-      if (Array.isArray(orders) && orders.length > 0) {
+      const body = response?.data;
+      const orders = body?.data?.orders || body?.orders || (Array.isArray(body?.data) ? body.data : null) || (Array.isArray(body) ? body : null);
+      if (Array.isArray(orders)) {
         return { success: true, data: { orders }, orders, total: orders.length };
       }
     } catch {
@@ -1297,8 +1313,9 @@ export const getProductsByVendor = async (vendorId, vendorMeta = {}, params = {}
   if (cleanId && cleanId.length === 24) {
     try {
       const response = await api.get(`/superadmin/products/vendor/${cleanId}`, { params });
-      const prods = response?.data?.products || response?.products || response?.data;
-      if (Array.isArray(prods) && prods.length > 0) {
+      const body = response?.data;
+      const prods = body?.data?.products || body?.products || (Array.isArray(body?.data) ? body.data : null) || (Array.isArray(body) ? body : null);
+      if (Array.isArray(prods)) {
         return { success: true, data: { products: prods }, products: prods, total: prods.length };
       }
     } catch {
@@ -1579,14 +1596,15 @@ export const VENDOR_SYNC_TITLE = 'SYSTEM_VENDOR_SYNC';
 // 51. Get All Offers / Coupons (GET /api/super-admin/offers-coupons/get-all)
 export const getAllOffersCoupons = async (params = {}) => {
   const response = await api.get('/super-admin/offers-coupons/get-all', { params });
+  const isNotSyncDoc = (o) => o && o.title !== VENDOR_SYNC_TITLE && o.offerName !== VENDOR_SYNC_TITLE;
   if (response?.data?.data?.offers && Array.isArray(response.data.data.offers)) {
-    response.data.data.offers = response.data.data.offers.filter(
-      (o) => o.title !== VENDOR_SYNC_TITLE && o.offerName !== VENDOR_SYNC_TITLE
-    );
+    response.data.data.offers = response.data.data.offers.filter(isNotSyncDoc);
   } else if (response?.data?.offers && Array.isArray(response.data.offers)) {
-    response.data.offers = response.data.offers.filter(
-      (o) => o.title !== VENDOR_SYNC_TITLE && o.offerName !== VENDOR_SYNC_TITLE
-    );
+    response.data.offers = response.data.offers.filter(isNotSyncDoc);
+  } else if (Array.isArray(response?.data?.data)) {
+    response.data.data = response.data.data.filter(isNotSyncDoc);
+  } else if (Array.isArray(response?.data)) {
+    response.data = response.data.filter(isNotSyncDoc);
   }
   return response.data;
 };
@@ -2245,7 +2263,7 @@ export const createBlog = async (blogData) => {
   const newBlogId = createdBlog?._id || createdBlog?.id;
   const targetStatus = (blogData?.status || '').toString().toUpperCase();
 
-  if (newBlogId && (targetStatus === 'PUBLISHED' || createdBlog?.status !== 'PUBLISHED')) {
+  if (newBlogId && targetStatus === 'PUBLISHED' && createdBlog?.status !== 'PUBLISHED') {
     try {
       const pubRes = await api.patch(`/super-admin/blogs/${newBlogId}/status`, { status: 'PUBLISHED' });
       if (pubRes?.data?.data) {
@@ -2392,20 +2410,41 @@ export const updateBlog = async (id, blogData) => {
 
   const plainBlogData = blogData instanceof FormData ? {} : { ...blogData };
 
+  // Strip any previous embedded coverImage markers before applying the latest cover image
+  if (typeof plainBlogData.content === 'string') {
+    plainBlogData.content = plainBlogData.content
+      .replace(/<!--coverImage:https?:\/\/[^\s>]+-->\s*/g, '')
+      .replace(/<div[^>]*class=["'][^"']*blog-lead-cover-wrap[^"']*["'][^>]*>[\s\S]*?<\/div>\s*/gi, '')
+      .trim();
+  }
+  if (typeof plainBlogData.seoDescription === 'string') {
+    plainBlogData.seoDescription = plainBlogData.seoDescription
+      .replace(/<!--coverImage:https?:\/\/[^\s>]+-->/g, '')
+      .trim();
+  }
+
   // Embed coverImageUrl into content if available
   if (coverImageUrl && plainBlogData.content) {
     const coverMarker = `<!--coverImage:${coverImageUrl}-->\n<div class="blog-lead-cover-wrap" data-cover-image="${coverImageUrl}"><img src="${coverImageUrl}" alt="${plainBlogData.title || 'Blog'}" class="blog-lead-cover-img" /></div>\n`;
-    if (!plainBlogData.content.includes(coverImageUrl)) {
-      plainBlogData.content = `${coverMarker}${plainBlogData.content}`;
-    }
+    plainBlogData.content = `${coverMarker}${plainBlogData.content}`;
   }
 
   if (coverImageUrl) {
-    let finalSeoDesc = (plainBlogData.seoDescription || plainBlogData.shortDescription || '').trim();
-    if (!finalSeoDesc.includes('<!--coverImage:')) {
-      plainBlogData.seoDescription = `${finalSeoDesc} <!--coverImage:${coverImageUrl}-->`.trim();
-    }
+    const finalSeoDesc = (plainBlogData.seoDescription || plainBlogData.shortDescription || '').trim();
+    plainBlogData.seoDescription = `${finalSeoDesc} <!--coverImage:${coverImageUrl}-->`.trim();
     plainBlogData.coverImage = coverImageUrl;
+  } else if (plainBlogData.coverImage === '') {
+    try {
+      if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
+        const mapRaw = localStorage.getItem('shopnow4u_blog_images');
+        if (mapRaw) {
+          const imgMap = JSON.parse(mapRaw);
+          delete imgMap[cleanId];
+          if (plainBlogData.title) delete imgMap[String(plainBlogData.title).toLowerCase()];
+          localStorage.setItem('shopnow4u_blog_images', JSON.stringify(imgMap));
+        }
+      }
+    } catch (_) {}
   }
 
   const payload = plainBlogData;
@@ -2541,6 +2580,24 @@ export const deleteBlog = async (id) => {
     }
   }
   throw lastError || new Error(`Failed to delete blog ${cleanId}`);
+};
+
+export const getNotifications = async (params = {}) => {
+  const endpoints = ['/super-admin/notifications', '/superadmin/notifications', '/notifications'];
+  let lastError = null;
+  for (const endpoint of endpoints) {
+    try {
+      const response = await api.get(endpoint, { params });
+      if (response?.data) return response.data;
+    } catch (err) {
+      lastError = err;
+      const status = err.response?.status;
+      if (status !== 404 && status !== 405) {
+        throw err;
+      }
+    }
+  }
+  throw lastError || new Error('Notifications endpoint not available');
 };
 
 export default {

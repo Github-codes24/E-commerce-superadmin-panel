@@ -30,6 +30,7 @@ const attemptBackgroundTokenRenew = async () => {
   try {
     let email = '';
     let password = '';
+    let isRegularAdmin = false;
 
     const rawUser = localStorage.getItem('adminUser');
     if (rawUser) {
@@ -37,29 +38,32 @@ const attemptBackgroundTokenRenew = async () => {
         const u = JSON.parse(rawUser);
         email = u.email;
         password = u.password;
+        const role = String(u.role || '').toUpperCase();
+        isRegularAdmin = role === 'ADMIN';
       } catch {}
     }
 
-    if (!email || !password) {
-      const rawSync = localStorage.getItem('admin_credential_sync');
-      if (rawSync) {
-        try {
-          const s = JSON.parse(rawSync);
-          email = s.email;
-          password = s.currentPassword;
-        } catch {}
-      }
+    const rawSync = localStorage.getItem('admin_credential_sync');
+    if (rawSync) {
+      try {
+        const s = JSON.parse(rawSync);
+        if (!email) email = s.email;
+        if (!password) {
+          password = s.isPendingBackend && s.backendPassword ? s.backendPassword : s.currentPassword;
+        }
+      } catch {}
     }
 
     if (email && password) {
       const baseURL = import.meta.env.VITE_API_BASE_URL || 'https://e-commerce-backend-1-we80.onrender.com/api';
-      const res = await axios.post(`${baseURL}/super-admin/login`, {
+      const loginUrl = isRegularAdmin ? `${baseURL}/admin/login` : `${baseURL}/super-admin/login`;
+      const res = await axios.post(loginUrl, {
         email: email.trim(),
         password: password,
       });
 
       const data = res?.data;
-      const newToken = data?.token || data?.data?.token || data?.data?.accessToken || data?.accessToken;
+      const newToken = data?.token || data?.data?.token || data?.data?.accessToken || data?.accessToken || data?.message?.token;
       if (newToken) {
         localStorage.setItem('token', newToken);
         localStorage.setItem('adminToken', newToken);
@@ -139,12 +143,11 @@ api.interceptors.response.use(
       const msg = (error.response.data?.message || error.response.data?.error || '').toString().toLowerCase();
       const status = error.response.status;
 
-      // Do NOT trigger session_expired on auth endpoints (login, forgot, otp) or optional profile endpoints
+      // Do NOT trigger session_expired on auth endpoints (login, forgot, otp)
       const isAuthOrOptionalRoute =
         url.includes('/login') ||
         url.includes('/forgot') ||
-        url.includes('/verify-otp') ||
-        url.includes('/profile');
+        url.includes('/verify-otp');
 
       const isExplicitTokenExpired =
         msg.includes('jwt expired') ||

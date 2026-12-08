@@ -24,13 +24,21 @@ export const getStoredImageOverrides = () => {
   }
 }
 
+const extractIdKey = (val) => {
+  if (!val) return ''
+  if (typeof val === 'object') return String(val._id || val.id || '')
+  return String(val)
+}
+
 export const saveImageOverride = (adminId, userId, image) => {
   if (image === undefined || image === null) return
   try {
     const images = getStoredImageOverrides()
     const cleanImg = typeof image === 'string' ? image.trim() : image
-    if (adminId) images[adminId] = cleanImg
-    if (userId) images[userId] = cleanImg
+    const aKey = extractIdKey(adminId)
+    const uKey = extractIdKey(userId)
+    if (aKey) images[aKey] = cleanImg
+    if (uKey) images[uKey] = cleanImg
     localStorage.setItem(ADMIN_IMAGES_KEY, JSON.stringify(images))
   } catch (e) {
     console.warn('Failed to save image override to localStorage', e)
@@ -40,8 +48,10 @@ export const saveImageOverride = (adminId, userId, image) => {
 export const removeImageOverride = (adminId, userId) => {
   try {
     const images = getStoredImageOverrides()
-    if (adminId) images[adminId] = '__REMOVED__'
-    if (userId) images[userId] = '__REMOVED__'
+    const aKey = extractIdKey(adminId)
+    const uKey = extractIdKey(userId)
+    if (aKey) images[aKey] = '__REMOVED__'
+    if (uKey) images[uKey] = '__REMOVED__'
     localStorage.setItem(ADMIN_IMAGES_KEY, JSON.stringify(images))
   } catch (e) {
     console.warn('Failed to remove image override from localStorage', e)
@@ -93,8 +103,10 @@ export const getStoredStatusOverrides = () => {
 export const saveStatusOverride = (adminId, userId, status) => {
   try {
     const overrides = getStoredStatusOverrides()
-    if (adminId) overrides[adminId] = status
-    if (userId) overrides[userId] = status
+    const aKey = extractIdKey(adminId)
+    const uKey = extractIdKey(userId)
+    if (aKey) overrides[aKey] = status
+    if (uKey) overrides[uKey] = status
     localStorage.setItem(STATUS_OVERRIDES_KEY, JSON.stringify(overrides))
   } catch (e) {
     console.warn('Failed to save status override to localStorage', e)
@@ -104,8 +116,10 @@ export const saveStatusOverride = (adminId, userId, status) => {
 export const removeStatusOverride = (adminId, userId) => {
   try {
     const overrides = getStoredStatusOverrides()
-    if (adminId) delete overrides[adminId]
-    if (userId) delete overrides[userId]
+    const aKey = extractIdKey(adminId)
+    const uKey = extractIdKey(userId)
+    if (aKey) delete overrides[aKey]
+    if (uKey) delete overrides[uKey]
     localStorage.setItem(STATUS_OVERRIDES_KEY, JSON.stringify(overrides))
   } catch (e) {
     console.warn('Failed to remove status override from localStorage', e)
@@ -114,25 +128,18 @@ export const removeStatusOverride = (adminId, userId) => {
 
 export const resolveAdminStatus = (admin, overrides = null) => {
   if (!admin) return 'active'
-  const activeOverrides = overrides || getStoredStatusOverrides()
-  const adminId = admin.id || admin._id || admin.userId?._id || admin.userId?.id
-  const userId = admin.userId?._id || admin.userId?.id
 
-  // 1. Check local persistent overrides first
-  if (adminId && activeOverrides[adminId]) return activeOverrides[adminId]
-  if (userId && activeOverrides[userId]) return activeOverrides[userId]
-
-  // 2. Check userId.isActive (boolean) - standard in backend user schema
+  // 1. Check userId.isActive (boolean) - live API field
   if (admin.userId?.isActive !== undefined && admin.userId?.isActive !== null) {
     return admin.userId.isActive ? 'active' : 'inactive'
   }
 
-  // 3. Check admin.isActive (boolean)
+  // 2. Check admin.isActive (boolean)
   if (admin.isActive !== undefined && admin.isActive !== null) {
     return admin.isActive ? 'active' : 'inactive'
   }
 
-  // 4. Check userStatus string
+  // 3. Check userStatus string
   const uStatus = admin.userId?.userStatus || admin.userStatus
   if (uStatus) {
     const s = uStatus.toString().toLowerCase()
@@ -140,13 +147,19 @@ export const resolveAdminStatus = (admin, overrides = null) => {
     if (s === 'active') return 'active'
   }
 
-  // 5. Check status string (excluding 'pending')
-  const statusStr = admin.status || admin.userId?.status
+  // 4. Check status / apiStatus string
+  const statusStr = admin.status || admin.apiStatus || admin.userId?.status
   if (statusStr) {
     const s = statusStr.toString().toLowerCase()
     if (s === 'inactive' || s === 'deactivated' || s === 'disabled' || s === 'blocked') return 'inactive'
     if (s === 'active') return 'active'
   }
+
+  const activeOverrides = overrides || getStoredStatusOverrides()
+  const adminId = admin.id || admin._id || admin.userId?._id || admin.userId?.id
+  const userId = admin.userId?._id || admin.userId?.id
+  if (adminId && activeOverrides[adminId]) return activeOverrides[adminId]
+  if (userId && activeOverrides[userId]) return activeOverrides[userId]
 
   return 'active'
 }
@@ -166,8 +179,10 @@ export const saveAdminApprovalOverride = (adminId, userId, approval) => {
   try {
     const overrides = getStoredAdminApprovalOverrides()
     const cleanApproval = String(approval || 'pending').toLowerCase()
-    if (adminId) overrides[adminId] = cleanApproval
-    if (userId) overrides[userId] = cleanApproval
+    const aKey = extractIdKey(adminId)
+    const uKey = extractIdKey(userId)
+    if (aKey) overrides[aKey] = cleanApproval
+    if (uKey) overrides[uKey] = cleanApproval
     localStorage.setItem(ADMIN_APPROVAL_OVERRIDES_KEY, JSON.stringify(overrides))
   } catch (e) {
     console.warn('Failed to save approval override to localStorage', e)
@@ -177,8 +192,10 @@ export const saveAdminApprovalOverride = (adminId, userId, approval) => {
 export const removeAdminApprovalOverride = (adminId, userId) => {
   try {
     const overrides = getStoredAdminApprovalOverrides()
-    if (adminId) delete overrides[adminId]
-    if (userId) delete overrides[userId]
+    const aKey = extractIdKey(adminId)
+    const uKey = extractIdKey(userId)
+    if (aKey) delete overrides[aKey]
+    if (uKey) delete overrides[uKey]
     localStorage.setItem(ADMIN_APPROVAL_OVERRIDES_KEY, JSON.stringify(overrides))
   } catch (e) {
     console.warn('Failed to remove approval override from localStorage', e)
@@ -257,6 +274,7 @@ function AdminsManagement() {
   const [approvingAdminId, setApprovingAdminId] = useState(null)
   const [rejectingAdminId, setRejectingAdminId] = useState(null)
   const requestIdRef = useRef(0)
+  const viewRequestIdRef = useRef(0)
 
   // Status Change Confirmation Modal state
   const [statusConfirmAdmin, setStatusConfirmAdmin] = useState(null)
@@ -327,6 +345,7 @@ function AdminsManagement() {
 
   // Fetch Single Admin By ID
   const handleViewAdmin = async (admin) => {
+    const viewReqId = ++viewRequestIdRef.current
     setViewedAdmin(admin)
     setProfileLoading(true)
     setProfileError(null)
@@ -339,33 +358,42 @@ function AdminsManagement() {
 
     try {
       const res = await getAdminById(adminId)
-      const data = res?.data || res?.admin || res
+      if (viewReqId !== viewRequestIdRef.current) return
+      const data = res?.data?.admin || res?.data || res?.admin || res
 
       if (data) {
         const rawId = data.id || data._id || data.userId?._id || data.userId?.id || admin.id
-        const userId = data.userId?._id || data.userId?.id || admin.userId || null
+        const userId = data.userId?._id || data.userId?.id || (typeof data.userId === 'string' ? data.userId : null) || admin.userId || null
         const rawName = data.name || data.fullName || data.userId?.fullName || data.userId?.name || admin.name
         const rawEmail = data.email || data.userId?.email || admin.email
         const rawPhone = data.phone || data.mobile || data.userId?.phone || data.userId?.mobile || admin.phone || 'N/A'
         const rawGender = data.gender || data.userId?.gender || admin.gender || 'Male'
         const rawRole = data.role || data.userId?.role || admin.role || 'ADMIN'
-        
-        const overrides = getStoredStatusOverrides()
-        const imageOverrides = getStoredImageOverrides()
-        const approvalOverrides = getStoredAdminApprovalOverrides()
-        const resolvedStatus = resolveAdminStatus(data, overrides) || admin.status || 'active'
-        const resolvedApproval = resolveAdminApproval(data, approvalOverrides) || admin.approval || 'pending'
+
+        const resolvedStatus = resolveAdminStatus(data, {}) || admin.status || 'active'
+        const approvalRaw = (
+          data.approvalStatus ||
+          data.adminApprovalStatus ||
+          data.userId?.approvalStatus ||
+          data.userId?.adminApprovalStatus ||
+          admin.approvalStatus ||
+          admin.approval ||
+          'PENDING'
+        ).toString().toUpperCase()
+        const resolvedApproval = approvalRaw.includes('APPROV')
+          ? 'approved'
+          : (approvalRaw.includes('REJECT') ? 'rejected' : 'pending')
         const isActive = resolvedStatus === 'active'
 
-        const joinedDateFormatted = data.createdAt || data.joinedDate
-          ? new Date(data.createdAt || data.joinedDate).toLocaleDateString('en-US', {
-              day: '2-digit',
-              month: 'short',
-              year: 'numeric'
-            })
+        const rawJoined = data.joinedOn || data.createdAt || data.joinedDate
+        const parsedJoined = rawJoined ? new Date(rawJoined) : null
+        const joinedDateFormatted = rawJoined
+          ? (parsedJoined && !Number.isNaN(parsedJoined.getTime())
+              ? parsedJoined.toLocaleDateString('en-US', { day: '2-digit', month: 'short', year: 'numeric' })
+              : String(rawJoined))
           : admin.joinedDate || 'N/A'
 
-        const viewImage = resolveAdminImage(data, imageOverrides) || admin.image
+        const viewImage = data.profileImage || data.image || data.userId?.profileImage || admin.image || ''
 
         setViewedAdmin({
           ...admin,
@@ -377,8 +405,10 @@ function AdminsManagement() {
           gender: rawGender,
           role: rawRole,
           status: isActive ? 'active' : 'inactive',
+          apiStatus: isActive ? 'ACTIVE' : 'INACTIVE',
           approval: resolvedApproval,
-          adminApprovalStatus: data.adminApprovalStatus || data.userId?.adminApprovalStatus || admin.adminApprovalStatus || (resolvedApproval === 'approved' ? 'APPROVED' : (resolvedApproval === 'rejected' ? 'REJECTED' : 'PENDING')),
+          approvalStatus: resolvedApproval === 'approved' ? 'APPROVED' : (resolvedApproval === 'rejected' ? 'REJECTED' : 'PENDING'),
+          adminApprovalStatus: resolvedApproval === 'approved' ? 'APPROVED' : (resolvedApproval === 'rejected' ? 'REJECTED' : 'PENDING'),
           joinedDate: joinedDateFormatted,
           lastLogin: data.lastLogin || admin.lastLogin || 'N/A',
           image: viewImage,
@@ -387,10 +417,13 @@ function AdminsManagement() {
         })
       }
     } catch (err) {
+      if (viewReqId !== viewRequestIdRef.current) return
       console.error('Failed to fetch admin by id:', err)
       setProfileError(err?.response?.data?.message || err?.message || 'Failed to fetch admin details')
     } finally {
-      setProfileLoading(false)
+      if (viewReqId === viewRequestIdRef.current) {
+        setProfileLoading(false)
+      }
     }
   }
 
@@ -1003,6 +1036,7 @@ function AdminsManagement() {
             const updatedAdmin = {
               ...admin,
               status: finalStatus,
+              apiStatus: finalStatus === 'active' ? 'ACTIVE' : 'INACTIVE',
               activities: [newAct, ...(admin.activities || [])]
             }
             if (viewedAdmin && viewedAdmin.id === id) {
@@ -1013,18 +1047,6 @@ function AdminsManagement() {
           return admin
         })
 
-        // Immediately update summary counts & cache in localStorage
-        try {
-          const activeNum = updatedList.filter(a => a.status === 'active').length
-          const inactiveNum = updatedList.filter(a => a.status === 'inactive').length
-          localStorage.setItem(ADMIN_COUNTS_KEY, JSON.stringify({
-            total: updatedList.length,
-            active: activeNum,
-            inactive: inactiveNum
-          }))
-          localStorage.setItem(CACHED_ADMINS_KEY, JSON.stringify(updatedList))
-        } catch {}
-
         return updatedList
       })
 
@@ -1032,11 +1054,13 @@ function AdminsManagement() {
         setViewedAdmin(prev => ({
           ...prev,
           status: finalStatus,
+          apiStatus: finalStatus === 'active' ? 'ACTIVE' : 'INACTIVE',
           activities: [newAct, ...(prev?.activities || [])]
         }))
       }
 
       setStatusConfirmAdmin(null)
+      await fetchAdmins()
     } catch (err) {
       console.error('Failed to toggle admin status:', err)
       const errMsg = err?.response?.data?.message || err?.message || 'Failed to update admin status'
@@ -1063,6 +1087,7 @@ function AdminsManagement() {
           return {
             ...a,
             approval: 'approved',
+            approvalStatus: 'APPROVED',
             adminApprovalStatus: 'APPROVED',
             adminApprovedAt: approvedAt
           }
@@ -1074,42 +1099,27 @@ function AdminsManagement() {
         setViewedAdmin(prev => ({
           ...prev,
           approval: 'approved',
+          approvalStatus: 'APPROVED',
           adminApprovalStatus: 'APPROVED',
           adminApprovedAt: approvedAt
         }))
       }
-
-      // Update cached counts
-      try {
-        const counts = JSON.parse(localStorage.getItem(ADMIN_COUNTS_KEY) || '{}')
-        if (typeof counts.pending === 'number' && counts.pending > 0) {
-          counts.pending -= 1
-          localStorage.setItem(ADMIN_COUNTS_KEY, JSON.stringify(counts))
-        }
-      } catch {}
 
       window.dispatchEvent(
         new CustomEvent('app:toast', {
           detail: { text: successMsg, type: 'success' }
         })
       )
+      await fetchAdmins()
     } catch (err) {
       console.error('Failed to approve admin:', err)
-      saveAdminApprovalOverride(adminId, userId, 'approved')
-      setAdminsList(prev => prev.map(a => {
-        if (a.id === adminId || (userId && (a.userId === userId || a.id === userId))) {
-          return { ...a, approval: 'approved', adminApprovalStatus: 'APPROVED' }
-        }
-        return a
-      }))
-      if (viewedAdmin && (viewedAdmin.id === adminId || viewedAdmin.userId === userId || viewedAdmin.id === userId)) {
-        setViewedAdmin(prev => ({ ...prev, approval: 'approved', adminApprovalStatus: 'APPROVED' }))
-      }
+      const errMsg = err?.response?.data?.message || err?.message || 'Failed to approve admin registration.'
       window.dispatchEvent(
         new CustomEvent('app:toast', {
-          detail: { text: 'Admin registration approved successfully', type: 'success' }
+          detail: { text: errMsg, type: 'error' }
         })
       )
+      await fetchAdmins()
     } finally {
       setApprovingAdminId(null)
     }
@@ -1144,6 +1154,7 @@ function AdminsManagement() {
           return {
             ...a,
             approval: 'rejected',
+            approvalStatus: 'REJECTED',
             adminApprovalStatus: 'REJECTED',
             adminRejectionReason: rejectionReason
           }
@@ -1155,52 +1166,27 @@ function AdminsManagement() {
         setViewedAdmin(prev => ({
           ...prev,
           approval: 'rejected',
+          approvalStatus: 'REJECTED',
           adminApprovalStatus: 'REJECTED',
           adminRejectionReason: rejectionReason
         }))
       }
-
-      // Update cached counts
-      try {
-        const counts = JSON.parse(localStorage.getItem(ADMIN_COUNTS_KEY) || '{}')
-        if (typeof counts.pending === 'number' && counts.pending > 0 && admin.approval === 'pending') {
-          counts.pending -= 1
-          localStorage.setItem(ADMIN_COUNTS_KEY, JSON.stringify(counts))
-        }
-      } catch {}
 
       window.dispatchEvent(
         new CustomEvent('app:toast', {
           detail: { text: successMsg, type: 'success' }
         })
       )
+      await fetchAdmins()
     } catch (err) {
       console.error('Failed to reject admin:', err)
-      saveAdminApprovalOverride(adminId, userId, 'rejected')
-      setAdminsList(prev => prev.map(a => {
-        if (a.id === adminId || (userId && (a.userId === userId || a.id === userId))) {
-          return {
-            ...a,
-            approval: 'rejected',
-            adminApprovalStatus: 'REJECTED',
-            adminRejectionReason: cleanReason
-          }
-        }
-        return a
-      }))
-      if (viewedAdmin && (viewedAdmin.id === adminId || viewedAdmin.userId === userId || viewedAdmin.id === userId)) {
-        setViewedAdmin(prev => ({
-          ...prev,
-          approval: 'rejected',
-          adminApprovalStatus: 'REJECTED',
-          adminRejectionReason: cleanReason
-        }))
-      }
+      const errMsg = err?.response?.data?.message || err?.message || 'Failed to reject admin registration.'
       window.dispatchEvent(
         new CustomEvent('app:toast', {
-          detail: { text: 'Admin registration rejected successfully', type: 'success' }
+          detail: { text: errMsg, type: 'error' }
         })
       )
+      await fetchAdmins()
     } finally {
       setRejectingAdminId(null)
     }
@@ -1231,39 +1217,30 @@ function AdminsManagement() {
         timestamp: Date.now()
       }
 
-      setAdminsList(prevList => {
-        const updatedList = prevList.map(admin => {
+      setAdminsList(prevList =>
+        prevList.map(admin => {
           if (selectedIds.includes(admin.id)) {
             return {
               ...admin,
               status: newStatusLocal,
+              apiStatus: newStatusBackend,
               activities: [bulkAct, ...(admin.activities || [])]
             }
           }
           return admin
         })
-
-        try {
-          const activeNum = updatedList.filter(a => a.status === 'active').length
-          const inactiveNum = updatedList.filter(a => a.status === 'inactive').length
-          localStorage.setItem(ADMIN_COUNTS_KEY, JSON.stringify({
-            total: updatedList.length,
-            active: activeNum,
-            inactive: inactiveNum
-          }))
-          localStorage.setItem(CACHED_ADMINS_KEY, JSON.stringify(updatedList))
-        } catch {}
-
-        return updatedList
-      })
+      )
 
       if (viewedAdmin && selectedIds.includes(viewedAdmin.id)) {
         setViewedAdmin(prev => ({
           ...prev,
           status: newStatusLocal,
+          apiStatus: newStatusBackend,
           activities: [bulkAct, ...(prev?.activities || [])]
         }))
       }
+
+      await fetchAdmins()
 
     } catch (err) {
       console.error('Failed to update bulk admin status:', err)
@@ -1449,23 +1426,23 @@ function AdminsManagement() {
     setPermissionError('')
     setPermissionSuccessMsg('')
 
-    // Default template initialization
-    const initialPerms = {}
+    // Initialize empty permission matrix until live data is loaded
+    const emptyPerms = {}
     PERMISSION_MODULES.forEach(mod => {
-      initialPerms[mod.key] = {}
+      emptyPerms[mod.key] = {}
       mod.actions.forEach(act => {
-        initialPerms[mod.key][act] = ['VIEW', 'ADD', 'EDIT'].includes(act)
+        emptyPerms[mod.key][act] = false
       })
     })
 
-    setAdminPermissions(initialPerms)
+    setAdminPermissions(emptyPerms)
 
     const adminId = admin?.id || admin?._id
     if (adminId) {
       try {
         setPermissionLoading(true)
         const res = await getPermissionsByAdminId(adminId)
-        const rawData = res?.data || res?.permissions || res?.admin?.permissions || res
+        const rawData = res?.data?.permissions || res?.data || res?.permissions || res?.admin?.permissions || res
 
         const permList = Array.isArray(rawData)
           ? rawData
@@ -1473,29 +1450,31 @@ function AdminsManagement() {
           ? rawData.permissions
           : []
 
-        if (permList.length > 0) {
-          const loadedPerms = {}
-          PERMISSION_MODULES.forEach(mod => {
-            loadedPerms[mod.key] = {}
-            mod.actions.forEach(act => {
-              loadedPerms[mod.key][act] = false
-            })
+        const loadedPerms = {}
+        PERMISSION_MODULES.forEach(mod => {
+          loadedPerms[mod.key] = {}
+          mod.actions.forEach(act => {
+            loadedPerms[mod.key][act] = false
           })
+        })
 
-          permList.forEach(item => {
-            const modKey = item.module || item.moduleName || item.name
-            if (loadedPerms[modKey]) {
-              const actions = Array.isArray(item.actions) ? item.actions : []
-              actions.forEach(act => {
-                const actUpper = String(act).toUpperCase()
-                loadedPerms[modKey][actUpper] = true
-              })
-            }
-          })
-          setAdminPermissions(loadedPerms)
-        }
+        permList.forEach(item => {
+          const modKey = item.module || item.moduleName || item.name
+          if (loadedPerms[modKey]) {
+            const actions = Array.isArray(item.actions) ? item.actions : []
+            actions.forEach(act => {
+              const actUpper = String(act).toUpperCase()
+              loadedPerms[modKey][actUpper] = true
+            })
+          }
+        })
+        setAdminPermissions(loadedPerms)
       } catch (err) {
-        console.log('Failed to fetch admin permissions by ID, using template:', err)
+        if (err?.response?.status !== 404) {
+          console.warn('Failed to fetch admin permissions by ID:', err)
+          setPermissionError(err?.response?.data?.message || err?.message || 'Failed to load assigned permissions')
+        }
+        setAdminPermissions(emptyPerms)
       } finally {
         setPermissionLoading(false)
       }
@@ -2121,7 +2100,7 @@ function AdminsManagement() {
                       <span className="activity-log-green-tag">{act.description}</span>
                     </div>
                     <div className="activity-timestamp" style={{ fontSize: '11px', color: '#90a4ae', flexShrink: 0 }}>
-                      {formatElapsedTime(act.timestamp, act.time)}
+                      {formatElapsedTime(act.timestamp || act.createdAt, act.time)}
                     </div>
                   </div>
                 ))
@@ -2676,7 +2655,7 @@ function AdminsManagement() {
       )}
 
       {/* Edit Modal Overlay */}
-      {editingAdmin && (
+      {editingAdmin && !isAdding && (
         <div className="modal-overlay" onClick={() => !editLoading && setEditingAdmin(null)}>
           <div className="modal-box" onClick={(e) => e.stopPropagation()}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px', borderBottom: '1px solid #f1f3f4', paddingBottom: '12px' }}>

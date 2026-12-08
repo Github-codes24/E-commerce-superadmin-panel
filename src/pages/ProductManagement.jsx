@@ -1100,20 +1100,10 @@ export const getStoredProductReviews = (productId, product) => {
       } catch { }
     }
 
-    // 3. Generate fresh category-specific default reviews
-    const defaults = getDefaultReviewsForProduct(product)
-    const combinedList = [...userCustomReviews, ...defaults]
-
-    try {
-      localStorage.setItem(v4Key, JSON.stringify(combinedList))
-      // Clean legacy key to avoid old data lingering
-      localStorage.removeItem(legacyKey)
-    } catch { }
-
-    return combinedList
+    return userCustomReviews
   } catch (e) {
     console.warn('Error reading stored product reviews:', e)
-    return getDefaultReviewsForProduct(product)
+    return []
   }
 }
 
@@ -1461,6 +1451,7 @@ function ProductManagement() {
   })
   const productsRequestRef = useRef(0)
   const productStatsRequestRef = useRef(0)
+  const productViewRequestRef = useRef(0)
 
   // Helper to get backend base URL for relative image paths
   // Helper to get backend base URL for relative image paths
@@ -1592,54 +1583,81 @@ function ProductManagement() {
     if (!product || typeof product !== 'object') return null
 
     const joinedOnValue = product.joinedOn || product.createdAt
-    const status = String(product.status || '').toLowerCase().replace(/_/g, '-')
-    const categoryName = product.categoryId?.name || product.category?.name || ''
-    const vendorName = product.vendorId?.fullName || ''
+    const rawStockVal = product.stock ?? product.quantity ?? product.stockQuantity ?? product.countInStock
+    const stockNum = rawStockVal !== undefined && rawStockVal !== null && rawStockVal !== '' ? Number(rawStockVal) : Number.NaN
+    let status = String(product.status || '').toLowerCase().replace(/_/g, '-')
+    if (!status) {
+      status = product.isActive === false ? 'inactive' : (!Number.isNaN(stockNum) && stockNum === 0 ? 'out-of-stock' : 'active')
+    } else if (status === 'active' && !Number.isNaN(stockNum) && stockNum === 0) {
+      status = 'out-of-stock'
+    }
+
+    const categoryObj = typeof product.categoryId === 'object' && product.categoryId !== null
+      ? product.categoryId
+      : (typeof product.category === 'object' && product.category !== null ? product.category : null)
+    const resolvedCatId = categoryObj?._id || categoryObj?.id || (typeof product.categoryId === 'string' ? product.categoryId : '')
+    const categoryName =
+      categoryObj?.name ||
+      categoryObj?.categoryName ||
+      (typeof product.category === 'string' ? product.category : '') ||
+      product.categoryName ||
+      ''
+    const vendorObj = typeof product.vendorId === 'object' && product.vendorId !== null
+      ? product.vendorId
+      : (typeof product.vendor === 'object' && product.vendor !== null ? product.vendor : null)
+    const vendorName =
+      vendorObj?.storeName ||
+      vendorObj?.shopName ||
+      vendorObj?.fullName ||
+      vendorObj?.name ||
+      product.vendorName ||
+      (typeof product.vendor === 'string' ? product.vendor : '') ||
+      ''
+    const productTitle = product.productName || product.name || product.title || ''
     const brandName = product.brandName || product.brand || ''
     const productImages = Array.isArray(product.images) ? product.images : []
     const firstImage = productImages[0]
-    const image = typeof firstImage === 'string'
+    const imageFromArr = typeof firstImage === 'string'
       ? firstImage
       : (typeof firstImage?.url === 'string' ? firstImage.url : '')
+    const directImage = imageFromArr || (typeof product.image === 'string' ? product.image : '') || (typeof product.imageUrl === 'string' ? product.imageUrl : '') || (typeof product.thumbnail === 'string' ? product.thumbnail : '')
     const fallbackImage = getProductFallbackImage({
-      productName: product.productName,
+      productName: productTitle,
       category: categoryName
     })
 
     return {
       ...product,
-      id: product._id,
-      _id: product._id,
+      id: product._id || product.id,
+      _id: product._id || product.id,
       serialNumber: (currentPage - 1) * pageLimit + index + 1,
-      name: product.productName || '',
-      productName: product.productName || '',
+      name: productTitle,
+      productName: productTitle,
       brand: brandName,
       brandName,
       price: product.price ?? product.regularPrice ?? '',
       discountPrice: product.discountPrice ?? product.discountedPrice ?? null,
-      stock: product.stock ?? product.quantity ?? product.countInStock ?? '',
+      stock: rawStockVal ?? '',
       sku: product.sku || product.productSku || product.code || '',
       color: product.color || product.colour || '',
       category: categoryName,
       categoryName,
+      categoryRefId: resolvedCatId,
       vendor: vendorName,
       vendorName,
       status,
       apiStatus: product.status,
-      approvalStatus: product.approvalStatus,
+      approvalStatus: String(product.approvalStatus || product.adminApprovalStatus || '').trim().toUpperCase(),
       tag: Array.isArray(product.tags) ? product.tags.join(', ') : (product.tag || ''),
       returnPolicy: product.returnPolicy || '',
       deliveryTime: product.deliveryTime || product.estimatedDelivery || '',
       desc: product.description || product.desc || product.details || '',
-      image: image || fallbackImage,
-      images: productImages.length > 0 ? productImages : [fallbackImage],
+      image: directImage || fallbackImage,
+      images: productImages.length > 0 ? productImages : (directImage ? [directImage] : [fallbackImage]),
       joinedOn: joinedOnValue
         ? new Date(joinedOnValue).toLocaleDateString('en-US', { day: '2-digit', month: 'long', year: 'numeric' })
         : '',
       sales: product.sales ?? product.totalSales ?? 0,
-      /*
-      deliveryTime: p.deliveryTime || p.estimatedDelivery || (rawCategory.toLowerCase().includes('furniture') ? 'Delivery within 5–7 business days' : rawCategory.toLowerCase().includes('jewel') ? 'Delivery within 2–3 business days' : 'Delivery within 3–5 business days'),
-      */
       checked: false
     }
   }
@@ -1710,7 +1728,7 @@ function ProductManagement() {
   // Fetch all categories from backend API
   const fetchCategories = async () => {
     try {
-      const res = await getAllCategories()
+      const res = await getAllCategories({ page: 1, limit: 1000 })
       let cats = []
       let categoriesFound = false
       if (res?.message && typeof res.message === 'object') {
@@ -1763,7 +1781,7 @@ function ProductManagement() {
   // Fetch all vendors from backend API
   const fetchVendorsList = async () => {
     try {
-      const res = await getAllVendors()
+      const res = await getAllVendors({ page: 1, limit: 1000 })
       let vends = []
       if (res?.data && Array.isArray(res.data)) vends = res.data
       else if (res?.vendors && Array.isArray(res.vendors)) vends = res.vendors
@@ -1865,12 +1883,13 @@ function ProductManagement() {
       const result = action === 'rejected'
         ? await actionRequest(productId, reason)
         : await actionRequest(productId)
-      const approvalStatus = action
+      const approvalStatus = action.toUpperCase()
       setProductsList(prev => prev.map(item =>
         String(item._id || item.id) === String(productId) ? { ...item, approvalStatus } : item
       ))
-      showToast(result?.message || `Product ${approvalStatus} successfully.`, 'success')
+      showToast(result?.message || `Product ${action} successfully.`, 'success')
       await fetchProducts()
+      await fetchUnfilteredProductStats()
       return true
     } catch (err) {
       console.error(`Failed to set product review status to ${action}:`, err)
@@ -1979,11 +1998,12 @@ function ProductManagement() {
 
   // Fetch Single Product By ID (/api/superadmin/products/:id)
   const handleViewProduct = async (product) => {
+    const viewReqId = ++productViewRequestRef.current
     setViewedProduct(product)
     setActiveSlideIndex(0)
     setProductDetailsError(null)
 
-    const productId = product._id
+    const productId = product._id || product.id
     // Initialize reviews immediately for the product
     const initialReviews = getStoredProductReviews(productId, product)
     setProductReviews(initialReviews)
@@ -2001,36 +2021,42 @@ function ProductManagement() {
       requireSuperAdminSession()
       setProductDetailsLoading(true)
       const res = await getProductById(productId)
-      const data = res?.data || res?.product || res
+      if (viewReqId !== productViewRequestRef.current) return
+      const data = res?.data?.product || res?.product || res?.data || res
 
-      if (data) {
+      if (data && typeof data === 'object') {
         const rawId = data._id || data.id || product.id
-        const rawName = data.productName || data.name || product.name
+        const rawName = data.productName || data.name || data.title || product.name
         const rawBrand = data.brandName || data.brand || product.brand
         const rawDesc = data.description || data.desc || product.desc
         const rawPrice = data.price !== undefined ? data.price : product.price
         const rawDiscountPrice = data.discountPrice !== undefined ? data.discountPrice : product.discountPrice
-        const rawStock = data.stock !== undefined ? Number(data.stock) : product.stock
+        const rawStock = data.stock !== undefined ? Number(data.stock) : (data.quantity !== undefined ? Number(data.quantity) : product.stock)
         const rawSku = data.sku || product.sku
         const rawColor = data.color || product.color
         const rawStatus = (data.status || product.status || 'active').toString().toLowerCase() === 'active'
-          ? (rawStock === 0 ? 'out-of-stock' : 'active')
-          : (data.status?.toLowerCase() || product.status)
+          ? (Number(rawStock) === 0 ? 'out-of-stock' : 'active')
+          : (data.status?.toLowerCase().replace(/_/g, '-') || product.status)
 
-        let rawCategory = data.categoryId?.name || data.category?.name || (typeof data.category === 'string' ? data.category : product.category)
-        const lowerDetailName = (rawName || '').toLowerCase()
-        if (lowerDetailName.includes('chair') || lowerDetailName.includes('table') || lowerDetailName.includes('sofa') || lowerDetailName.includes('bed') || lowerDetailName.includes('furniture')) {
-          rawCategory = 'Furniture'
-        } else if ((lowerDetailName.includes('iphone') || lowerDetailName.includes('phone') || lowerDetailName.includes('mobile')) && (!rawCategory || rawCategory.toLowerCase() === 'general')) {
-          rawCategory = 'Mobiles'
-        } else if (lowerDetailName.includes('laptop') && (!rawCategory || rawCategory.toLowerCase() === 'general')) {
-          rawCategory = 'Electronics Items'
-        } else {
-          rawCategory = normalizeCategoryName(rawCategory)
-        }
+        const rawCategory = normalizeCategoryName(
+          data.categoryId?.name ||
+          data.categoryId?.categoryName ||
+          data.category?.name ||
+          (typeof data.category === 'string' ? data.category : '') ||
+          data.categoryName ||
+          product.category ||
+          ''
+        )
         const rawCategorySlug = data.categoryId?.slug || ''
 
-        const rawVendorName = data.vendorId?.fullName || data.vendorId?.name || data.vendor?.name || (typeof data.vendor === 'string' ? data.vendor : product.vendor)
+        const rawVendorName =
+          data.vendorId?.storeName ||
+          data.vendorId?.shopName ||
+          data.vendorId?.fullName ||
+          data.vendorId?.name ||
+          data.vendor?.storeName ||
+          data.vendor?.name ||
+          (typeof data.vendor === 'string' ? data.vendor : product.vendor)
         const rawVendorEmail = data.vendorId?.email || ''
         const rawVendorPhone = data.vendorId?.mobile || data.vendorId?.phone || ''
 
@@ -2039,7 +2065,7 @@ function ProductManagement() {
           ? data.images
           : (data.image ? [data.image] : (product.images || [smartFallback]))
 
-        const formattedImages = rawImagesList.map(img => getFullImageUrl(img)).filter(Boolean)
+        const formattedImages = rawImagesList.map(img => getFullImageUrl(typeof img === 'string' ? img : img?.url)).filter(Boolean)
         const imagesList = formattedImages.length > 0 ? formattedImages : [smartFallback]
 
         // Load fresh reviews matching backend data
@@ -2059,6 +2085,7 @@ function ProductManagement() {
           price: rawPrice,
           discountPrice: rawDiscountPrice,
           stock: rawStock,
+          sales: data.sales ?? data.totalSales ?? product.sales ?? 0,
           sku: rawSku,
           color: rawColor,
           status: rawStatus,
@@ -2069,17 +2096,20 @@ function ProductManagement() {
           vendorPhone: rawVendorPhone,
           vendorId: data.vendorId,
           categoryId: data.categoryId,
-          deliveryTime: data.deliveryTime || data.estimatedDelivery || product.deliveryTime || (rawCategory.toLowerCase().includes('furniture') ? 'Delivery within 5–7 business days' : rawCategory.toLowerCase().includes('jewel') ? 'Delivery within 2–3 business days' : 'Delivery within 3–5 business days'),
-          returnPolicy: data.returnPolicy || product.returnPolicy || '7 Days Replacement',
+          deliveryTime: data.deliveryTime || data.estimatedDelivery || product.deliveryTime || '',
+          returnPolicy: data.returnPolicy || product.returnPolicy || '',
           images: imagesList,
           image: imagesList[0] || product.image,
         }))
       }
     } catch (err) {
+      if (viewReqId !== productViewRequestRef.current) return
       console.error('Failed to fetch product by ID:', err)
       setProductDetailsError(err?.response?.data?.message || err?.message || 'Failed to fetch product details')
     } finally {
-      setProductDetailsLoading(false)
+      if (viewReqId === productViewRequestRef.current) {
+        setProductDetailsLoading(false)
+      }
     }
   }
 
@@ -2198,32 +2228,22 @@ function ProductManagement() {
       requireSuperAdminSession()
       const limit = 100
       const firstResponse = await getAllProducts({ page: 1, limit })
-      const firstProducts = firstResponse?.data?.products
-      const firstPagination = firstResponse?.data?.pagination
+      const { products: firstProducts, pagination: firstPagination } = extractProductsResponse(firstResponse)
       if (!Array.isArray(firstProducts) || !firstPagination || typeof firstPagination !== 'object') {
         throw new Error('The Products API returned an unexpected response for unfiltered statistics.')
       }
-      const rawTotal = firstPagination.totalProducts
+      const rawTotal = firstPagination.totalProducts ?? firstPagination.total ?? firstProducts.length
       const totalProducts = Number(rawTotal)
-      const totalPages = Number(firstPagination.totalPages)
-      if (
-        rawTotal === null ||
-        rawTotal === undefined ||
-        rawTotal === '' ||
-        !Number.isFinite(totalProducts) ||
-        totalProducts < 0 ||
-        !Number.isFinite(totalPages) ||
-        totalPages < 0
-      ) {
+      const totalPages = Number(firstPagination.totalPages ?? 1)
+      if (!Number.isFinite(totalProducts) || totalProducts < 0 || !Number.isFinite(totalPages) || totalPages < 0) {
         throw new Error('The Products API did not return valid unfiltered pagination totals.')
       }
 
       const allProducts = [...firstProducts]
       for (let page = 2; page <= totalPages; page += 1) {
         const response = await getAllProducts({ page, limit })
-        const products = response?.data?.products
-        const pagination = response?.data?.pagination
-        if (!Array.isArray(products) || !pagination || typeof pagination !== 'object') {
+        const { products } = extractProductsResponse(response)
+        if (!Array.isArray(products)) {
           throw new Error(`The Products API returned an unexpected response for page ${page}.`)
         }
         allProducts.push(...products)
@@ -2649,8 +2669,11 @@ function ProductManagement() {
         const prodId = editingProduct._id || editingProduct.id
         const updatePayload = {
           productName: formData.name.trim(),
+          name: formData.name.trim(),
           price: Number(formData.price),
           stock: Number(formData.stock) || 0,
+          status: nextStatus === 'active' ? 'ACTIVE' : (nextStatus === 'out-of-stock' ? 'OUT_OF_STOCK' : 'INACTIVE'),
+          isActive: Boolean(formData.isActive)
         }
         if (formData.sku) {
           updatePayload.sku = formData.sku.trim()
@@ -2670,15 +2693,34 @@ function ProductManagement() {
         if (formData.returnPolicy) {
           updatePayload.returnPolicy = formData.returnPolicy.trim()
         }
+        if (formData.deliveryTime) {
+          updatePayload.deliveryTime = formData.deliveryTime.trim()
+        }
+        if (formData.tag) {
+          updatePayload.tag = formData.tag.trim()
+          updatePayload.tags = formData.tag.split(',').map(t => t.trim()).filter(Boolean)
+        }
+        if (formData.categoryId) {
+          updatePayload.categoryId = formData.categoryId
+        }
+        if (formData.category) {
+          updatePayload.category = formData.category
+        }
+        if (formData.vendorId) {
+          updatePayload.vendorId = formData.vendorId
+        }
+        if (formData.vendor) {
+          updatePayload.vendor = formData.vendor
+        }
+        if (imagesToSave.length > 0) {
+          updatePayload.images = imagesToSave
+          updatePayload.image = primaryImage
+        }
 
         // Call PUT /api/superadmin/products/:id if it's a valid 24-character hex MongoDB ID
         const isValidMongoId = typeof prodId === 'string' && /^[0-9a-fA-F]{24}$/.test(prodId)
         if (isValidMongoId) {
-          try {
-            await updateProduct(prodId, updatePayload)
-          } catch (apiErr) {
-            console.warn('Update product API note (persisting update locally):', apiErr?.response?.data?.message || apiErr?.message)
-          }
+          await updateProduct(prodId, updatePayload)
         }
 
         // Update local products state
@@ -2701,8 +2743,8 @@ function ProductManagement() {
               desc: formData.desc.trim(),
               description: formData.desc.trim(),
               tag: formData.tag.trim(),
-              returnPolicy: formData.returnPolicy.trim() || '7 Days Replacement',
-              deliveryTime: formData.deliveryTime ? formData.deliveryTime.trim() : (p.deliveryTime || 'Delivery within 3–5 business days'),
+              returnPolicy: formData.returnPolicy.trim() || '',
+              deliveryTime: formData.deliveryTime ? formData.deliveryTime.trim() : (p.deliveryTime || ''),
               status: nextStatus,
               image: primaryImage,
               images: imagesToSave
@@ -2717,40 +2759,8 @@ function ProductManagement() {
         })
         setProductsList(updatedProducts)
 
-        // Save in custom products storage (guaranteeing that SKU and custom product details are always persisted)
-        const storedCustom = getStoredCustomProducts()
-        const existsInCustom = storedCustom.some(p => p.id === editingProduct.id || p._id === prodId)
-        let updatedCustom = []
-        if (existsInCustom) {
-          updatedCustom = storedCustom.map(p => (p.id === editingProduct.id || p._id === prodId) ? (targetUpdatedProduct || {
-            ...p,
-            name: formData.name.trim(),
-            productName: formData.name.trim(),
-            brand: formData.brand.trim(),
-            brandName: formData.brand.trim(),
-            color: formData.color.trim() || 'N/A',
-            price: formData.price,
-            discountPrice: formData.discountPrice ? Number(formData.discountPrice) : null,
-            stock: parseInt(formData.stock) || 0,
-            sku: formData.sku.trim() || p.sku,
-            category: formData.category,
-            vendor: formData.vendor || p.vendor,
-            desc: formData.desc.trim(),
-            description: formData.desc.trim(),
-            tag: formData.tag.trim(),
-            returnPolicy: formData.returnPolicy.trim() || '7 Days Replacement',
-            deliveryTime: formData.deliveryTime ? formData.deliveryTime.trim() : (p.deliveryTime || 'Delivery within 3–5 business days'),
-            status: nextStatus,
-            image: primaryImage,
-            images: imagesToSave
-          }) : p)
-        } else if (targetUpdatedProduct) {
-          updatedCustom = [targetUpdatedProduct, ...storedCustom]
-        } else {
-          updatedCustom = storedCustom
-        }
-        saveCustomProducts(updatedCustom)
         showToast('Product updated successfully.', 'success')
+        await fetchProducts()
         await fetchUnfilteredProductStats()
       } else {
         // =========================================================================
@@ -3148,10 +3158,16 @@ function ProductManagement() {
       (product.productName || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
       (product.vendor || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
       (product.sku || '').toLowerCase().includes(searchQuery.toLowerCase())
+    const selectedCatOpt = categoryFilter !== 'all'
+      ? categoryFilterOptions.find(opt => String(opt.id) === String(categoryFilter))
+      : null
     const matchesCategory =
       categoryFilter === 'all'
         ? true
-        : getCanonicalCategoryKey(product.category) === getCanonicalCategoryKey(categoryFilter)
+        : (
+            String(product.categoryRefId || product.categoryId?._id || product.categoryId || '') === String(categoryFilter) ||
+            getCanonicalCategoryKey(product.category) === getCanonicalCategoryKey(selectedCatOpt?.name || categoryFilter)
+          )
     const matchesStatus =
       statusFilter === 'all' ? true : (product.status || '').trim().toLowerCase() === statusFilter.trim().toLowerCase()
     const rawApproval = String(product.approvalStatus || product.adminApprovalStatus || '').trim().toLowerCase()
@@ -3836,7 +3852,7 @@ function ProductManagement() {
                 <span className="prod-stats-label">Stock</span>
               </div>
               <div className="prod-stats-card">
-                <span className="prod-stats-value">{viewedProduct.sales || 128}</span>
+                <span className="prod-stats-value">{viewedProduct.sales ?? 0}</span>
                 <span className="prod-stats-label">Sales</span>
               </div>
             </div>
