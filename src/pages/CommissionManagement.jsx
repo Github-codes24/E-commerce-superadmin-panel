@@ -681,7 +681,7 @@ function CommissionManagement() {
                 <tr>
                   <td colSpan="8" style={{ textAlign: 'center', padding: '48px 24px' }}>
                     <div className="commission-loading-state">
-                      <RotateCw className="spin-icon" style={{ width: '24px', height: '24px', color: '#7cb342' }} />
+                      <RotateCw className="spin-icon" style={{ width: '24px', height: '24px', color: 'var(--primary-color, #8b5cf6)' }} />
                       <span>Loading live commission data...</span>
                     </div>
                   </td>
@@ -697,7 +697,7 @@ function CommissionManagement() {
                     <tr key={item._id || item.id || idx}>
                       <td style={{ fontWeight: '500' }}>{item.srNo || idx + 1}</td>
                       <td style={{ fontWeight: '600', color: 'var(--text-dark)' }}>{item.category}</td>
-                      <td style={{ fontWeight: '600', color: '#2e7d32' }}>{item.rate}</td>
+                      <td style={{ fontWeight: '600', color: 'var(--primary-dark, #6d28d9)' }}>{item.rate}</td>
                       <td style={{ fontWeight: '600', color: '#334155' }}>
                         ₹{itemProdPrice.toLocaleString('en-IN')}
                       </td>
@@ -709,11 +709,11 @@ function CommissionManagement() {
                             gap: '4px',
                             padding: '4px 10px',
                             borderRadius: '6px',
-                            backgroundColor: '#e8f5e9',
-                            color: '#1b5e20',
+                            backgroundColor: 'var(--primary-soft, #ede9fe)',
+                            color: 'var(--primary-dark, #6d28d9)',
                             fontWeight: '700',
                             fontSize: '13px',
-                            border: '1px solid #c8e6c9'
+                            border: '1px solid var(--primary-light, #d8c2ff)'
                           }}>
                             ₹{Number(calculatedCommPrice).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                           </span>
@@ -736,7 +736,7 @@ function CommissionManagement() {
                             title="View Commission Details"
                             aria-label="View Commission"
                           >
-                            <Eye style={{ width: '16px', height: '16px', color: '#2196f3' }} />
+                            <Eye style={{ width: '16px', height: '16px', color: 'var(--primary-color, #8b5cf6)' }} />
                           </button>
                           <button
                             className="commission-action-btn edit"
@@ -744,7 +744,7 @@ function CommissionManagement() {
                             title="Edit Commission"
                             aria-label="Edit Commission"
                           >
-                            <Edit style={{ width: '16px', height: '16px', color: '#2196f3' }} />
+                            <Edit style={{ width: '16px', height: '16px', color: 'var(--primary-color, #8b5cf6)' }} />
                           </button>
                           <button
                             className="commission-action-btn delete"
@@ -960,22 +960,22 @@ function CommissionManagement() {
               <div style={{
                 margin: '10px 0 16px 0',
                 padding: '12px 16px',
-                background: '#f1f8e9',
-                border: '1px solid #c5e1a5',
-                borderRadius: '8px',
+                background: 'var(--primary-soft, #ede9fe)',
+                border: '1px solid var(--primary-light, #d8c2ff)',
+                borderRadius: '10px',
                 display: 'flex',
                 justifyContent: 'space-between',
                 alignItems: 'center'
               }}>
                 <div>
-                  <div style={{ fontSize: '11px', color: '#558b2f', fontWeight: '700', textTransform: 'uppercase' }}>
+                  <div style={{ fontSize: '11px', color: 'var(--primary-dark, #6d28d9)', fontWeight: '700', textTransform: 'uppercase' }}>
                     Calculated Commission Price
                   </div>
-                  <div style={{ fontSize: '12px', color: '#33691e', marginTop: '2px' }}>
+                  <div style={{ fontSize: '12px', color: 'var(--text-muted, #64748b)', marginTop: '2px' }}>
                     {formData.rate || 0}% of ₹{Number(formData.productPrice || 1000).toLocaleString('en-IN')} product price
                   </div>
                 </div>
-                <div style={{ fontSize: '18px', fontWeight: '800', color: '#2e7d32' }}>
+                <div style={{ fontSize: '18px', fontWeight: '800', color: 'var(--primary-hover, #7c3aed)' }}>
                   ₹{(((Number(formData.productPrice || 1000)) * (parseFloat(formData.rate) || 0)) / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </div>
               </div>
@@ -1045,7 +1045,7 @@ function CommissionManagement() {
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <h2>View Commission Details</h2>
                 {viewLoading && (
-                  <RotateCw className="spin-icon" style={{ width: '16px', height: '16px', color: '#7cb342' }} />
+                  <RotateCw className="spin-icon" style={{ width: '16px', height: '16px', color: 'var(--primary-color, #8b5cf6)' }} />
                 )}
               </div>
               <button className="commission-modal-close" onClick={() => setViewedItem(null)}>
@@ -1084,7 +1084,7 @@ function CommissionManagement() {
                 )}
                 <div className="commission-view-row">
                   <span className="view-label">Rate</span>
-                  <span className="view-value" style={{ fontWeight: '700', color: '#2e7d32' }}>
+                  <span className="view-value" style={{ fontWeight: '700', color: 'var(--primary-dark, #6d28d9)' }}>
                     {viewedItem.rate}
                   </span>
                 </div>
@@ -1096,7 +1096,7 @@ function CommissionManagement() {
                 </div>
                 <div className="commission-view-row">
                   <span className="view-label">Commission Price</span>
-                  <span className="view-value" style={{ fontWeight: '800', color: '#2e7d32', fontSize: '15px' }}>
+                  <span className="view-value" style={{ fontWeight: '800', color: 'var(--primary-dark, #6d28d9)', fontSize: '15px' }}>
                     ₹{Number(viewedItem.commissionPrice !== undefined ? viewedItem.commissionPrice : ((Number(viewedItem.productPrice || 1000) * (viewedItem.rawRateNumber || 0)) / 100)).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                     <span style={{ fontSize: '11px', fontWeight: '500', color: '#64748b', marginLeft: '6px' }}>
                       ({viewedItem.rate} of Product Price)

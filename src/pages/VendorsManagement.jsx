@@ -4169,8 +4169,7 @@ function VendorsManagement({ onNavigateToPlans }) {
           {onNavigateToPlans && (
             <button
               type="button"
-              className="vendor-refresh-btn"
-              style={{ backgroundColor: '#f1f8e9', borderColor: '#c8e6c9', color: '#2e7d32' }}
+              className="vendor-plans-btn"
               onClick={onNavigateToPlans}
               title="Manage Business Plans"
             >

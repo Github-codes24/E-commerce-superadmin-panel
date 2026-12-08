@@ -524,54 +524,30 @@ function Reports() {
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-            <Calendar size={15} color="#78909c" />
+            <Calendar size={15} color="var(--primary-color, #8b5cf6)" />
             <input 
               type="date" 
+              className="reports-date-input"
               value={startDate} 
               onChange={(e) => setStartDate(e.target.value)}
-              style={{
-                border: '1px solid #cfd8dc',
-                borderRadius: '6px',
-                padding: '5px 8px',
-                fontSize: '12px',
-                color: '#37474f',
-                outline: 'none'
-              }}
               title="Start Date"
             />
           </div>
-          <span style={{ color: '#90a4ae', fontSize: '12px' }}>to</span>
+          <span style={{ color: 'var(--text-muted, #64748b)', fontSize: '12px' }}>to</span>
           <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
             <input 
               type="date" 
+              className="reports-date-input"
               value={endDate} 
               onChange={(e) => setEndDate(e.target.value)}
-              style={{
-                border: '1px solid #cfd8dc',
-                borderRadius: '6px',
-                padding: '5px 8px',
-                fontSize: '12px',
-                color: '#37474f',
-                outline: 'none'
-              }}
               title="End Date"
             />
           </div>
 
           <button 
             type="submit"
+            className="reports-filter-btn"
             disabled={loading}
-            style={{
-              backgroundColor: '#2e7d32',
-              color: '#ffffff',
-              border: 'none',
-              borderRadius: '6px',
-              padding: '6px 12px',
-              fontSize: '12px',
-              fontWeight: 600,
-              cursor: 'pointer',
-              transition: 'background-color 0.2s'
-            }}
           >
             Filter
           </button>
@@ -579,16 +555,8 @@ function Reports() {
           {(startDate || endDate) && (
             <button 
               type="button"
+              className="reports-reset-btn"
               onClick={handleResetFilters}
-              style={{
-                backgroundColor: 'transparent',
-                color: '#78909c',
-                border: '1px solid #cfd8dc',
-                borderRadius: '6px',
-                padding: '5px 10px',
-                fontSize: '12px',
-                cursor: 'pointer'
-              }}
             >
               Reset
             </button>
@@ -596,18 +564,10 @@ function Reports() {
 
           <button 
             type="button"
+            className="reports-refresh-btn"
             onClick={() => fetchReportData(startDate, endDate)}
             disabled={loading}
             title="Refresh sales report"
-            style={{
-              backgroundColor: 'transparent',
-              border: 'none',
-              cursor: 'pointer',
-              padding: '4px',
-              color: '#546e7a',
-              display: 'flex',
-              alignItems: 'center'
-            }}
           >
             <RotateCw size={16} className={loading ? 'btn-spinner' : ''} />
           </button>

@@ -800,7 +800,7 @@ function PermissionsManagement() {
           {toastType === 'error' ? (
             <AlertCircle style={{ width: '18px', height: '18px', color: '#dc2626', flexShrink: 0 }} />
           ) : (
-            <CheckCircle style={{ width: '18px', height: '18px', color: '#2e7d32', flexShrink: 0 }} />
+            <CheckCircle style={{ width: '18px', height: '18px', color: 'var(--primary-color, #8b5cf6)', flexShrink: 0 }} />
           )}
           <span>{toastMessage}</span>
           <button

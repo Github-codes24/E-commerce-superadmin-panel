@@ -408,6 +408,7 @@ function PaymentMonitoring() {
   const [fetchError, setFetchError] = useState(null)
   const [toastMessage, setToastMessage] = useState(null)
   const [paymentStats, setPaymentStats] = useState(null)
+  const [paymentSummary, setPaymentSummary] = useState(null)
   const [pendingApiStats, setPendingApiStats] = useState(null)
   const [paymentRevenue, setPaymentRevenue] = useState(null)
 
@@ -442,11 +443,17 @@ function PaymentMonitoring() {
 
       let response = null
       let allMappedPayments = []
+      let extractedSummary = null
 
       if (paymentsRes.status === 'fulfilled') {
         response = paymentsRes.value
         const rawPayments = extractPaymentsArray(response)
         allMappedPayments = rawPayments.map((item, index) => mapPaymentRecord(item, index + 1))
+        extractedSummary =
+          response?.data?.summary ||
+          response?.summary ||
+          response?.data?.data?.summary ||
+          null
       }
 
       if (pendingRes.status === 'fulfilled') {
@@ -485,6 +492,9 @@ function PaymentMonitoring() {
         const revData = extractPaymentObject(revenueRes.value)
         if (revData && typeof revData === 'object') {
           setPaymentRevenue(revData)
+          if (!extractedSummary && revData.summary && typeof revData.summary === 'object') {
+            extractedSummary = revData.summary
+          }
         }
       }
 
@@ -495,9 +505,18 @@ function PaymentMonitoring() {
       if (statsRes.status === 'fulfilled') {
         const statsData = extractPaymentObject(statsRes.value)
         if (statsData && typeof statsData === 'object') {
+          const statsInnerSummary =
+            statsRes.value?.data?.summary ||
+            statsRes.value?.summary ||
+            statsData.summary ||
+            statsData
           setPaymentStats(statsData)
+          if (!extractedSummary && statsInnerSummary && typeof statsInnerSummary === 'object') {
+            extractedSummary = statsInnerSummary
+          }
         }
       }
+      setPaymentSummary(extractedSummary && typeof extractedSummary === 'object' ? extractedSummary : null)
 
       if (showToastNotice) {
         const successMsg = typeof response?.message === 'string'
@@ -612,56 +631,71 @@ function PaymentMonitoring() {
     return undefined
   }
 
-  const apiPaidCount = getApiCount(paymentStats, ['paid', 'success', 'successful', 'completed', 'paidPayments', 'paidCount', 'successCount'])
-  const apiPaidAmount = getApiAmount(paymentStats, ['paidAmount', 'successAmount', 'totalPaidAmount'], ['paid', 'success'])
+  const resolvedStats = paymentSummary || paymentStats?.summary || paymentStats || null
 
-  const apiPendingCount = getApiCount(paymentStats, ['pending', 'pendingPayments', 'pendingCount']) ?? (pendingApiStats?.count !== undefined ? Number(pendingApiStats.count) : undefined)
-  const apiPendingAmount = getApiAmount(paymentStats, ['pendingAmount', 'totalPendingAmount'], ['pending']) ?? (pendingApiStats?.totalAmount !== undefined ? Number(pendingApiStats.totalAmount) : undefined)
+  const apiPaidCount = getApiCount(resolvedStats, ['paidPayments', 'paid', 'success', 'successful', 'completed', 'paidCount', 'successCount'])
+  const apiPaidAmount = getApiAmount(resolvedStats, ['paidAmount', 'successAmount', 'totalPaidAmount'], ['paid', 'success'])
 
-  const apiFailedCount = getApiCount(paymentStats, ['failed', 'refund', 'refunded', 'failedPayments', 'failedCount', 'refundCount'])
-  const apiFailedAmount = getApiAmount(paymentStats, ['failedAmount', 'refundAmount', 'totalFailedAmount'], ['failed', 'refund'])
+  const apiPendingCount =
+    getApiCount(resolvedStats, ['pendingPayments', 'pending', 'pendingCount']) ??
+    getApiCount(paymentStats, ['pendingPayments', 'pending', 'pendingCount']) ??
+    (pendingApiStats?.count !== undefined ? Number(pendingApiStats.count) : undefined)
+  const apiPendingAmount =
+    getApiAmount(resolvedStats, ['pendingAmount', 'totalPendingAmount'], ['pending']) ??
+    getApiAmount(paymentStats, ['pendingAmount', 'totalPendingAmount'], ['pending']) ??
+    (pendingApiStats?.totalAmount !== undefined ? Number(pendingApiStats.totalAmount) : undefined)
 
-  // Total Payments Count: take maximum of table length and API transaction count
-  const totalPaymentsCount = Math.max(
-    paymentsList.length,
-    paymentRevenue?.totalTransactions !== undefined ? Number(paymentRevenue.totalTransactions) : 0,
-    paymentStats?.totalPayments !== undefined ? Number(paymentStats.totalPayments) : 0
-  )
+  const apiFailedCount = getApiCount(resolvedStats, ['failedOrRefundCount', 'failedPayments', 'failed', 'refund', 'refunded', 'failedCount', 'refundCount'])
+  const apiFailedAmount = getApiAmount(resolvedStats, ['failedOrRefundAmount', 'failedAmount', 'refundAmount', 'totalFailedAmount'], ['failed', 'refund'])
 
-  // Total Revenue Amount: respect explicit 0 from revenue/stats endpoints
+  // Total Payments Count: prefer authoritative summary/stats count over local table fallback
+  const apiTotalPayments = getApiCount(resolvedStats, ['totalPayments', 'totalTransactions'])
+  const totalPaymentsCount =
+    apiTotalPayments !== undefined && !isNaN(apiTotalPayments)
+      ? apiTotalPayments
+      : (paymentRevenue?.totalTransactions !== undefined
+          ? Number(paymentRevenue.totalTransactions)
+          : paymentsList.length)
+
+  // Total Revenue Amount: respect explicit 0 from summary/revenue/stats endpoints
   const totalRevenueNumeric =
-    paymentRevenue?.totalRevenue !== undefined && paymentRevenue?.totalRevenue !== null
-      ? Number(paymentRevenue.totalRevenue)
-      : (paymentStats?.totalAmount !== undefined && paymentStats?.totalAmount !== null
-          ? Number(paymentStats.totalAmount)
-          : tablePaidAmountSum)
+    resolvedStats?.totalRevenue !== undefined && resolvedStats?.totalRevenue !== null
+      ? Number(resolvedStats.totalRevenue)
+      : (paymentRevenue?.totalRevenue !== undefined && paymentRevenue?.totalRevenue !== null
+          ? Number(paymentRevenue.totalRevenue)
+          : (paymentStats?.totalAmount !== undefined && paymentStats?.totalAmount !== null
+              ? Number(paymentStats.totalAmount)
+              : tablePaidAmountSum))
 
   const totalRevenueAmount = formatCurrency(Number.isNaN(totalRevenueNumeric) ? 0 : totalRevenueNumeric)
 
   // Average Transaction Amount
-  const rawAvg = paymentRevenue?.averageTransaction !== undefined ? Number(paymentRevenue.averageTransaction) : 0
-  const averageTransactionAmount = rawAvg > 0
+  const rawAvg =
+    resolvedStats?.averagePaymentAmount !== undefined && resolvedStats?.averagePaymentAmount !== null
+      ? Number(resolvedStats.averagePaymentAmount)
+      : (paymentRevenue?.averageTransaction !== undefined ? Number(paymentRevenue.averageTransaction) : null)
+  const averageTransactionAmount = rawAvg !== null && !Number.isNaN(rawAvg)
     ? formatCurrency(rawAvg)
     : (totalPaymentsCount > 0 && totalRevenueNumeric > 0
         ? formatCurrency(Math.round(totalRevenueNumeric / totalPaymentsCount))
         : null)
 
-  // Paid Payments Count
-  const totalPaidCount = apiPaidCount !== undefined && !isNaN(apiPaidCount) ? Math.max(tablePaidCount, apiPaidCount) : tablePaidCount
+  // Paid Payments Count & Amount
+  const totalPaidCount = apiPaidCount !== undefined && !isNaN(apiPaidCount) ? apiPaidCount : tablePaidCount
 
   const paidAmountNumeric = apiPaidAmount !== undefined && !isNaN(apiPaidAmount) ? apiPaidAmount : tablePaidAmountSum
 
   const totalPaidAmount = formatCurrency(paidAmountNumeric)
 
-  // Failed / Refund Payments Count
-  const totalFailedCount = apiFailedCount !== undefined && !isNaN(apiFailedCount) ? Math.max(tableFailedCount, apiFailedCount) : tableFailedCount
+  // Failed / Refund Payments Count & Amount
+  const totalFailedCount = apiFailedCount !== undefined && !isNaN(apiFailedCount) ? apiFailedCount : tableFailedCount
 
   const failedAmountNumeric = apiFailedAmount !== undefined && !isNaN(apiFailedAmount) ? apiFailedAmount : tableFailedAmountSum
 
   const totalFailedAmount = formatCurrency(failedAmountNumeric)
 
-  // Pending Payments Count & Amount (use real counts/amounts, do not synthesize slots)
-  const totalPendingCount = apiPendingCount !== undefined && !isNaN(apiPendingCount) ? Math.max(tablePendingCount, apiPendingCount) : tablePendingCount
+  // Pending Payments Count & Amount: prefer backend summary (e.g. excludes cancelled pending orders)
+  const totalPendingCount = apiPendingCount !== undefined && !isNaN(apiPendingCount) ? apiPendingCount : tablePendingCount
 
   const pendingAmountNumeric = apiPendingAmount !== undefined && !isNaN(apiPendingAmount) ? apiPendingAmount : tablePendingAmountSum
 
@@ -807,7 +841,7 @@ function PaymentMonitoring() {
         <div 
           className={`payment-stat-card card-yellow clickable ${statusFilter === '' ? 'active-filter' : ''}`}
           onClick={() => { setStatusFilter(''); setCurrentPage(1); }}
-          style={{ cursor: 'pointer', color: '#3b82f6' }}
+          style={{ cursor: 'pointer' }}
         >
           <div className="payment-stat-icon icon-yellow">
             <DollarSign />
@@ -826,7 +860,7 @@ function PaymentMonitoring() {
         <div 
           className={`payment-stat-card card-green clickable ${statusFilter === 'Success' ? 'active-filter' : ''}`}
           onClick={() => { setStatusFilter(prev => prev === 'Success' ? '' : 'Success'); setCurrentPage(1); }}
-          style={{ cursor: 'pointer', color: '#2ecc71' }}
+          style={{ cursor: 'pointer' }}
         >
           <div className="payment-stat-icon icon-green">
             <CheckCircle2 />
@@ -841,9 +875,9 @@ function PaymentMonitoring() {
         <div 
           className={`payment-stat-card card-yellow clickable ${statusFilter === 'Pending' ? 'active-filter' : ''}`}
           onClick={() => { setStatusFilter(prev => prev === 'Pending' ? '' : 'Pending'); setCurrentPage(1); }}
-          style={{ cursor: 'pointer', color: '#f59e0b' }}
+          style={{ cursor: 'pointer' }}
         >
-          <div className="payment-stat-icon icon-yellow" style={{ backgroundColor: 'transparent' }}>
+          <div className="payment-stat-icon icon-yellow">
             <Clock />
           </div>
           <div className="payment-stat-value">{totalPendingCount}</div>
@@ -856,7 +890,7 @@ function PaymentMonitoring() {
         <div 
           className={`payment-stat-card card-pink clickable ${statusFilter === 'Refund' || statusFilter === 'Failed' ? 'active-filter' : ''}`}
           onClick={() => { setStatusFilter(prev => (prev === 'Refund' || prev === 'Failed') ? '' : 'Refund'); setCurrentPage(1); }}
-          style={{ cursor: 'pointer', color: '#f43f5e' }}
+          style={{ cursor: 'pointer' }}
         >
           <div className="payment-stat-icon icon-pink">
             <AlertTriangle />
@@ -938,7 +972,7 @@ function PaymentMonitoring() {
                 <tr>
                   <td colSpan="8" style={{ textAlign: 'center', padding: '40px', color: '#607d8b' }}>
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '10px' }}>
-                      <Loader2 className="btn-spinner" size={20} color="#2e7d32" />
+                      <Loader2 className="btn-spinner" size={20} color="var(--primary-color, #8b5cf6)" />
                       <span style={{ fontWeight: 500 }}>Loading payments...</span>
                     </div>
                   </td>
@@ -954,14 +988,14 @@ function PaymentMonitoring() {
                       <button
                         onClick={() => fetchPayments(true)}
                         style={{
-                          padding: '6px 14px',
-                          backgroundColor: '#2e7d32',
+                          padding: '8px 16px',
+                          backgroundColor: 'var(--primary-color, #8b5cf6)',
                           color: '#fff',
                           border: 'none',
-                          borderRadius: '6px',
+                          borderRadius: '8px',
                           cursor: 'pointer',
                           fontSize: '13px',
-                          fontWeight: 500,
+                          fontWeight: 600,
                           marginTop: '4px',
                         }}
                       >
@@ -991,7 +1025,7 @@ function PaymentMonitoring() {
                           onClick={() => handleViewPayment(p)}
                           aria-label="View Payment Details"
                         >
-                          <Eye style={{ width: '16px', height: '16px', color: '#2196f3' }} />
+                          <Eye style={{ width: '16px', height: '16px', color: 'var(--primary-color, #8b5cf6)' }} />
                         </button>
                       </div>
                     </td>
