@@ -247,7 +247,7 @@ export default function BusinessPlansManagement({ onNavigate }) {
     if (!quickEditPlan) return
     setQuickSubmitting(true)
 
-    const id = quickEditPlan._id || quickEditPlan.id
+    const id = quickEditPlan._id || quickEditPlan.idik
     const quickEditIndex = plans.findIndex(p => p === quickEditPlan)
     const payload = {
       price: Number(quickPrice),
