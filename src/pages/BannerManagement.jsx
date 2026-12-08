@@ -177,7 +177,18 @@ export default function BannerManagement() {
       category: b.category || (b.categoryId ? (categoryNameMap.get(String(b.categoryId)) || '') : '')
     }))
   ), [banners, categoryNameMap])
-  const listed = useMemo(() => resolvedBanners.filter(b => b.type === section), [resolvedBanners, section])
+  const listed = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    return resolvedBanners.filter((b) => {
+      if (b.type !== section) return false
+      if (!q) return true
+      const titleText = (b.title || b.category || (b.type === 'CATEGORY' ? 'Category Banner' : 'Home Banner')).toLowerCase()
+      const categoryText = (b.category || '').toLowerCase()
+      const urlText = (b.url || '').toLowerCase()
+      const statusText = (b.status || '').toLowerCase()
+      return titleText.includes(q) || categoryText.includes(q) || urlText.includes(q) || statusText.includes(q)
+    })
+  }, [resolvedBanners, section, query])
   const active = summary?.active ?? summary?.activeBanners ?? resolvedBanners.filter(b => b.status === 'ACTIVE').length
   const total = summary?.total ?? summary?.totalBanners ?? resolvedBanners.length
   const inactive = summary?.inactive ?? summary?.inactiveBanners ?? Math.max(0, total - active)
@@ -193,7 +204,106 @@ export default function BannerManagement() {
     <section className="banner-panel">
       <div className="banner-tabs" role="tablist"><button role="tab" aria-selected={section === 'HOME'} className={section === 'HOME' ? 'selected' : ''} onClick={() => setSection('HOME')}><Image size={17}/> Home Banners <span>{section === 'HOME' ? listed.length : ' '}</span></button><button role="tab" aria-selected={section === 'CATEGORY'} className={section === 'CATEGORY' ? 'selected' : ''} onClick={() => setSection('CATEGORY')}><Layers size={17}/> Category Banners <span>{section === 'CATEGORY' ? listed.length : ' '}</span></button></div>
       <div className="banner-toolbar"><div><h2>{section === 'HOME' ? 'Home Banner List' : 'Category Banner List'}</h2><p>{section === 'HOME' ? 'These banners appear in the homepage carousel.' : 'Banners are shown on their assigned category pages.'}</p></div><label className="banner-search"><Search size={16}/><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search banners"/></label></div>
-      <div className="banner-grid">{loading ? <div className="banner-empty">Loading banners…</div> : listed.map(b => <article className="banner-item" key={b.id}><button className="banner-image-button" onClick={() => setPreview(b)} aria-label={`Preview ${displayTitle(b)}`}><img src={b.image} alt={displayTitle(b)}/><span className="banner-preview-label">Preview <ExternalLink size={13}/></span></button><div className="banner-item-body"><div className="banner-item-title"><div><h3>{displayTitle(b)}</h3><p>{b.type === 'CATEGORY' ? b.category || 'Category banner' : 'Homepage carousel'}</p></div><button disabled={busyId === b.id} className={`banner-status ${b.status.toLowerCase()}`} onClick={() => toggle(b)}>{b.status === 'ACTIVE' ? 'Active' : 'Inactive'}</button></div><div className="banner-meta"><span>Order <b>{b.order}</b></span><span><CalendarDays size={14}/>{b.startDate || 'No start'} – {b.endDate || 'No end'}</span></div><div className="banner-item-actions"><span className="banner-link-text">{b.url || '—'}</span><div><button title="Edit banner" onClick={() => openForm(b)}><Pencil size={16}/></button><button disabled={busyId === b.id} title="Delete banner" onClick={() => remove(b.id)}><Trash2 size={16}/></button></div></div></div></article>)}{!loading && !listed.length && <div className="banner-empty">No {section.toLowerCase()} banners found. Add a banner to get started.</div>}</div>
+      <div className="banner-table-section">
+        <div className="admins-table-wrapper">
+          <table className="admins-table banner-table">
+            <thead>
+              <tr>
+                <th style={{ width: '70px', textAlign: 'center' }}>Sr.No.</th>
+                <th style={{ width: '130px' }}>Banner</th>
+                <th>Banner Info</th>
+                <th style={{ width: '90px', textAlign: 'center' }}>Order</th>
+                <th>Schedule</th>
+                <th>Redirect URL</th>
+                <th style={{ width: '120px', textAlign: 'center' }}>Status</th>
+                <th style={{ width: '130px', textAlign: 'center' }}>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {loading ? (
+                <tr>
+                  <td colSpan="8" className="banner-table-empty">
+                    Loading banners…
+                  </td>
+                </tr>
+              ) : listed.length > 0 ? (
+                listed.map((b, idx) => (
+                  <tr key={b.id}>
+                    <td style={{ textAlign: 'center', fontWeight: 500 }}>{idx + 1}</td>
+                    <td>
+                      <button
+                        type="button"
+                        className="banner-thumb-btn"
+                        onClick={() => setPreview(b)}
+                        aria-label={`Preview ${displayTitle(b)}`}
+                        title="Click to preview banner"
+                      >
+                        <img src={b.image} alt={displayTitle(b)} />
+                        <span className="banner-thumb-overlay">
+                          <ExternalLink size={12} />
+                        </span>
+                      </button>
+                    </td>
+                    <td>
+                      <div className="banner-table-info">
+                        <strong>{displayTitle(b)}</strong>
+                        <span>{b.type === 'CATEGORY' ? b.category || 'Category banner' : 'Homepage carousel'}</span>
+                      </div>
+                    </td>
+                    <td style={{ textAlign: 'center', fontWeight: 600 }}>{b.order}</td>
+                    <td>
+                      <span className="banner-table-dates">
+                        <CalendarDays size={14} />
+                        {b.startDate || 'No start'} – {b.endDate || 'No end'}
+                      </span>
+                    </td>
+                    <td>
+                      <span className="banner-link-text" title={b.url || ''}>
+                        {b.url || '—'}
+                      </span>
+                    </td>
+                    <td style={{ textAlign: 'center' }}>
+                      <button
+                        type="button"
+                        disabled={busyId === b.id}
+                        className={`banner-status ${b.status.toLowerCase()}`}
+                        onClick={() => toggle(b)}
+                      >
+                        {b.status === 'ACTIVE' ? 'Active' : 'Inactive'}
+                      </button>
+                    </td>
+                    <td>
+                      <div className="banner-table-actions">
+                        <button type="button" title="Preview banner" onClick={() => setPreview(b)}>
+                          <ExternalLink size={15} />
+                        </button>
+                        <button type="button" title="Edit banner" onClick={() => openForm(b)}>
+                          <Pencil size={15} />
+                        </button>
+                        <button
+                          type="button"
+                          className="danger"
+                          disabled={busyId === b.id}
+                          title="Delete banner"
+                          onClick={() => remove(b.id)}
+                        >
+                          <Trash2 size={15} />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))
+              ) : (
+                <tr>
+                  <td colSpan="8" className="banner-table-empty">
+                    No {section.toLowerCase()} banners found. Add a banner to get started.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
     </section>
     {modal && <div className="banner-overlay" onMouseDown={e => e.target === e.currentTarget && !saving && setModal(false)}><section className="banner-modal" role="dialog" aria-modal="true" aria-labelledby="banner-form-title"><header><div><h2 id="banner-form-title">{editing ? 'Edit Banner' : 'Add Banner'}</h2><p>Set up the image and where it should appear.</p></div><button className="banner-close" onClick={() => setModal(false)} aria-label="Close"><X size={19}/></button></header><form onSubmit={save}><label className="banner-upload"><input type="file" accept="image/jpeg,image/png,image/webp" onChange={upload}/>{draft.image ? <img src={draft.image} alt="Banner preview"/> : <><Upload size={22}/><b>Upload banner image</b><span>Choose a JPG, PNG, or WebP image</span></>}</label><div className="banner-form-grid"><label>Display order<input type="number" min="0" value={draft.order} onChange={e => setDraft({...draft,order:Number(e.target.value)})}/></label><label>Banner section<select value={draft.type} onChange={e => setDraft({...draft,type:e.target.value,categoryId:''})}><option value="HOME">Home</option><option value="CATEGORY">Category</option></select></label>{draft.type === 'CATEGORY' && <label>Category<select value={draft.categoryId} onChange={e => setDraft({...draft,categoryId:e.target.value})} required><option value="">Select category</option>{categories.map(c => <option key={c._id || c.id} value={c._id || c.id}>{c.name || c.categoryName || c.title}</option>)}</select></label>}<label>Start date<input type="date" value={draft.startDate} onChange={e => setDraft({...draft,startDate:e.target.value})}/></label><label>End date<input type="date" value={draft.endDate} onChange={e => setDraft({...draft,endDate:e.target.value})}/></label><label>Status<select value={draft.status} onChange={e => setDraft({...draft,status:e.target.value})}><option value="ACTIVE">Active</option><option value="INACTIVE">Inactive</option></select></label></div>{error && <div className="banner-error" role="alert">{error}</div>}<footer><button type="button" className="banner-secondary" onClick={() => setModal(false)} disabled={saving}>Cancel</button><button className="banner-primary" type="submit" disabled={saving}>{saving ? 'Saving…' : editing ? 'Save Changes' : 'Add Banner'}</button></footer></form></section></div>}
     {preview && <div className="banner-overlay" onMouseDown={e => e.target === e.currentTarget && setPreview(null)}><section className="banner-preview-modal" role="dialog" aria-modal="true"><header><div><h2>Banner Preview</h2><p>{displayTitle(preview)}</p></div><button className="banner-close" onClick={() => setPreview(null)} aria-label="Close"><X size={19}/></button></header><img src={preview.image} alt={displayTitle(preview)}/><div className="banner-preview-details"><strong>{displayTitle(preview)}</strong><span>{preview.type === 'CATEGORY' ? preview.category : 'Homepage carousel'} · Order {preview.order}</span></div></section></div>}

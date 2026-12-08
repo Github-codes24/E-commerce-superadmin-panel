@@ -2,6 +2,7 @@
 .payment-monitoring-view {
   animation: fadeIn 0.3s ease-in-out;
   padding: 8px 0;
+  font-family: var(--admin-font, 'Outfit', 'Plus Jakarta Sans', sans-serif);
 }
 
 .payment-title-header {
@@ -10,8 +11,9 @@
 
 .payment-title-header h1 {
   font-size: 26px;
-  font-weight: 800;
-  color: var(--text-dark);
+  font-weight: 700;
+  color: var(--text-dark, #0f172a);
+  letter-spacing: -0.02em;
 }
 
 .payment-title-header p {
@@ -153,11 +155,37 @@
   border-bottom: 1px solid var(--border-light);
 }
 
-/* Table Style adjustments */
+.payment-filters-bar .export-btn {
+  background-color: var(--primary-soft, #ede9fe);
+  color: var(--primary-dark, #6d28d9);
+  border: 1px solid var(--primary-light, #d8c2ff);
+  padding: 9px 15px;
+  border-radius: 10px;
+  font-family: var(--admin-font, 'Outfit', 'Plus Jakarta Sans', sans-serif);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.payment-filters-bar .export-btn:hover:not(:disabled) {
+  background-color: #e2d9fe;
+  border-color: var(--primary-color, #8b5cf6);
+  color: var(--primary-hover, #7c3aed);
+}
+
+.payment-filters-bar .export-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+/* Table Style adjustments: inherit shared .admins-table theme */
 .payment-table thead th {
-  background-color: #f1f8e9 !important; /* Soft green-yellow layout background matching the mockup */
-  color: #33691e;
-  font-weight: 700;
+  background-color: var(--active-tab-bg);
+  color: var(--active-tab-text);
+  font-weight: 600;
+  font-size: 13px;
+  border-bottom: 1px solid var(--border-light);
 }
 
 .payment-table tbody tr {
@@ -165,7 +193,7 @@
 }
 
 .payment-table tbody tr:hover {
-  background-color: #f9fbe7;
+  background-color: var(--bg-hover);
 }
 
 /* Badges */
@@ -210,13 +238,14 @@
 }
 
 .payment-action-btn:hover {
-  background-color: #f1f8e9;
+  background-color: var(--primary-soft, #ede9fe);
 }
 
 /* Detail Screen Layout */
 .view-payment-detail-container {
   animation: fadeIn 0.3s ease-in-out;
   padding: 8px 0;
+  font-family: var(--admin-font, 'Outfit', 'Plus Jakarta Sans', sans-serif);
 }
 
 .view-payment-header {
@@ -228,8 +257,8 @@
 
 .view-payment-header h2 {
   font-size: 20px;
-  font-weight: 800;
-  color: var(--text-dark);
+  font-weight: 700;
+  color: var(--text-dark, #0f172a);
 }
 
 .payment-detail-main-layout {
@@ -315,8 +344,8 @@
 }
 
 .payment-detail-row.highlight .info-value {
-  color: var(--text-dark);
-  font-weight: 850;
+  color: var(--primary-dark, #6d28d9);
+  font-weight: 800;
 }
 
 .info-label {
@@ -330,5 +359,7 @@
 }
 
 .payment-stat-card.active-filter {
-  border-top: 4px solid currentColor !important;
+  border: 1.5px solid var(--primary-color, #8b5cf6) !important;
+  background-color: #faf5ff !important;
+  box-shadow: 0 6px 16px rgba(139, 92, 246, 0.16) !important;
 }

@@ -178,7 +178,7 @@ const CustomerAvatar = ({ customer, size = 32, style = {} }) => {
           height: `${size}px`,
           borderRadius: '50%',
           objectFit: 'cover',
-          border: size > 40 ? '1.5px solid #000000' : '1px solid #e2e8f0',
+          border: size > 40 ? '2px solid var(--primary-light, #d8c2ff)' : '1px solid var(--border-light, #e2e8f0)',
           ...style
         }}
       />
@@ -192,15 +192,15 @@ const CustomerAvatar = ({ customer, size = 32, style = {} }) => {
         width: `${size}px`,
         height: `${size}px`,
         borderRadius: '50%',
-        backgroundColor: '#e0f2fe',
-        color: '#0369a1',
+        backgroundColor: 'var(--primary-soft, #ede9fe)',
+        color: 'var(--primary-dark, #6d28d9)',
         fontWeight: '700',
         fontSize: size > 40 ? '28px' : '13px',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
         textTransform: 'uppercase',
-        border: size > 40 ? '1.5px solid #bae6fd' : '1px solid #bae6fd',
+        border: size > 40 ? '2px solid var(--primary-light, #d8c2ff)' : '1px solid var(--primary-light, #d8c2ff)',
         flexShrink: 0,
         userSelect: 'none',
         ...style
@@ -1129,9 +1129,9 @@ function CustomersManagement({ initialFilter = 'all' }) {
   // Render Customer profile view
   if (viewedCustomer) {
     const profileStats = [
-      { id: 'orders', label: 'Total Orders', value: viewedCustomer.orders !== undefined ? viewedCustomer.orders : 0, icon: Box, background: '#ffe082', color: '#ef6c00' },
-      { id: 'spent', label: 'Total Spent', value: viewedCustomer.spent || '₹0', icon: DollarSign, background: '#b3e5fc', color: '#1565c0' },
-      { id: 'returns', label: 'Returned Orders', value: viewedCustomer.returns !== undefined ? viewedCustomer.returns : 0, icon: Gift, background: '#f8bbd0', color: '#c2185b' }
+      { id: 'orders', label: 'Total Orders', value: viewedCustomer.orders !== undefined ? viewedCustomer.orders : 0, icon: Box },
+      { id: 'spent', label: 'Total Spent', value: viewedCustomer.spent || '₹0', icon: DollarSign },
+      { id: 'returns', label: 'Returned Orders', value: viewedCustomer.returns !== undefined ? viewedCustomer.returns : 0, icon: Gift }
     ]
 
     return (
@@ -1150,10 +1150,10 @@ function CustomersManagement({ initialFilter = 'all' }) {
             >
               <ArrowLeft style={{ width: '18px', height: '18px' }} />
             </button>
-            <h2>Customer Profile</h2>
+            <h2 style={{ fontSize: '24px', fontWeight: '700', color: 'var(--text-dark, #0f172a)', margin: 0 }}>Customer Profile</h2>
           </div>
           {customerDetailsLoading && (
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '13px', color: '#1976d2', fontWeight: '600' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '13px', color: 'var(--primary-color, #8b5cf6)', fontWeight: '600' }}>
               <RotateCw style={{ width: '15px', height: '15px', animation: 'spin 1s linear infinite' }} />
               <span>Fetching live customer details...</span>
             </div>
@@ -1170,23 +1170,23 @@ function CustomersManagement({ initialFilter = 'all' }) {
         <div className={`admin-profile-card ${viewedCustomer.status === 'active' ? 'customer-profile-card-green' : (viewedCustomer.status === 'inactive' ? 'customer-profile-card-amber' : 'customer-profile-card-red')}`}>
           <div className="admin-profile-row" style={{ borderBottom: 'none', paddingBottom: 0, marginBottom: 0 }}>
             <div className="admin-profile-left">
-              <CustomerAvatar customer={viewedCustomer} size={80} style={{ border: '2px solid #000000' }} />
+              <CustomerAvatar customer={viewedCustomer} size={80} />
               <div className="admin-profile-info" style={{ gap: '6px', marginLeft: '12px' }}>
-                <h3 style={{ fontSize: '20px', fontWeight: '700', textTransform: 'none', color: '#000000', fontFamily: 'var(--admin-font)' }}>{viewedCustomer.name}</h3>
-                <span style={{ fontSize: '14px', color: '#333333', fontWeight: '500', fontFamily: 'var(--admin-font)' }}>{viewedCustomer.email}</span>
-                <span style={{ fontSize: '14px', color: '#333333', fontWeight: '500', fontFamily: 'var(--admin-font)' }}>{viewedCustomer.phone}</span>
+                <h3 style={{ fontSize: '20px', fontWeight: '700', textTransform: 'none', color: 'var(--text-dark, #0f172a)', fontFamily: 'var(--admin-font)' }}>{viewedCustomer.name}</h3>
+                <span style={{ fontSize: '14px', color: 'var(--text-muted, #64748b)', fontWeight: '500', fontFamily: 'var(--admin-font)' }}>{viewedCustomer.email}</span>
+                <span style={{ fontSize: '14px', color: 'var(--text-muted, #64748b)', fontWeight: '500', fontFamily: 'var(--admin-font)' }}>{viewedCustomer.phone}</span>
                 {viewedCustomer.joinedOn && (
-                  <span style={{ fontSize: '12px', color: '#607d8b', fontFamily: 'var(--admin-font)' }}>Joined: {viewedCustomer.joinedOn}</span>
+                  <span style={{ fontSize: '12px', color: 'var(--text-subtle, #94a3b8)', fontFamily: 'var(--admin-font)' }}>Joined: {viewedCustomer.joinedOn}</span>
                 )}
               </div>
             </div>
             
-            <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
               <button 
                 type="button" 
                 className="btn-profile-edit"
                 onClick={() => handleOpenEdit(viewedCustomer)}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '8px 16px', backgroundColor: '#ffffff', border: '1px solid #cfd8dc', borderRadius: '8px', cursor: 'pointer', fontWeight: '600', fontSize: '13px' }}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
               >
                 <Edit style={{ width: '14px', height: '14px' }} />
                 <span>Edit Profile</span>
@@ -1217,10 +1217,10 @@ function CustomersManagement({ initialFilter = 'all' }) {
               </div>
               <button
                 type="button"
-                className="btn-profile-edit"
+                className={viewedCustomer.isBlocked ? 'btn-profile-edit' : 'btn-profile-block'}
                 onClick={() => handleToggleBan(viewedCustomer)}
                 disabled={statusUpdatingId === (viewedCustomer._id || viewedCustomer.id)}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '8px 12px' }}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '8px 14px' }}
               >
                 <ShieldAlert style={{ width: '14px', height: '14px' }} />
                 {viewedCustomer.isBlocked ? 'Unblock' : 'Block'}
@@ -1230,25 +1230,16 @@ function CustomersManagement({ initialFilter = 'all' }) {
         </div>
 
         {/* Mini Stats Card list */}
-        <div className="stats-grid" style={{ gridTemplateColumns: 'repeat(3, 1fr)', gap: '16px' }}>
+        <div className="stats-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '18px' }}>
           {profileStats.map((stat) => {
             const Icon = stat.icon
             return (
-              <div 
-                key={stat.id} 
-                className="stat-card" 
-                style={{ backgroundColor: stat.background, padding: '16px 20px', flexDirection: 'row', alignItems: 'center', gap: '16px' }}
-              >
-                <div 
-                  className="stat-icon-wrapper" 
-                  style={{ backgroundColor: 'rgba(255,255,255,0.75)', color: stat.color, width: '40px', height: '40px' }}
-                >
-                  <Icon style={{ width: '20px', height: '20px' }} />
+              <div key={stat.id} className="stat-card">
+                <div className="stat-icon-wrapper">
+                  <Icon />
                 </div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
-                  <div className="stat-label" style={{ color: '#555555', fontSize: '12px', fontWeight: '500' }}>{stat.label}</div>
-                  <div className="stat-value" style={{ fontSize: '20px', fontWeight: '800', color: '#000000' }}>{stat.value}</div>
-                </div>
+                <div className="stat-label">{stat.label}</div>
+                <div className="stat-value">{stat.value}</div>
               </div>
             )
           })}
@@ -1257,19 +1248,19 @@ function CustomersManagement({ initialFilter = 'all' }) {
         {/* Saved Addresses Panel (if available) */}
         {viewedCustomer.addresses && viewedCustomer.addresses.length > 0 && (
           <div className="dashboard-card-panel">
-            <div className="panel-header-row" style={{ borderBottom: '1px solid #f1f3f4', paddingBottom: '12px', marginBottom: '16px' }}>
+            <div className="panel-header-row" style={{ borderBottom: '1px solid var(--border-light, #e2e8f0)', paddingBottom: '12px', marginBottom: '16px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <MapPin style={{ width: '18px', height: '18px', color: '#1976d2' }} />
+                <MapPin style={{ width: '18px', height: '18px', color: 'var(--primary-color, #8b5cf6)' }} />
                 <h2 className="panel-title" style={{ fontSize: '16px' }}>Saved Addresses ({viewedCustomer.addresses.length})</h2>
               </div>
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '12px' }}>
               {viewedCustomer.addresses.map((addr, aIdx) => (
-                <div key={addr._id || aIdx} style={{ padding: '14px', borderRadius: '8px', border: '1px solid #e0e0e0', backgroundColor: '#fafafa' }}>
-                  <div style={{ fontWeight: '700', fontSize: '13px', color: '#333', marginBottom: '4px' }}>
+                <div key={addr._id || aIdx} style={{ padding: '14px', borderRadius: '10px', border: '1px solid var(--border-light, #e2e8f0)', backgroundColor: 'var(--bg-stripe, #fafbfc)' }}>
+                  <div style={{ fontWeight: '700', fontSize: '13px', color: 'var(--text-dark, #0f172a)', marginBottom: '4px' }}>
                     {addr.addressType || addr.type || `Address #${aIdx + 1}`}
                   </div>
-                  <div style={{ fontSize: '12px', color: '#555', lineHeight: '1.5' }}>
+                  <div style={{ fontSize: '12px', color: 'var(--text-muted, #64748b)', lineHeight: '1.5' }}>
                     {addr.street || addr.addressLine1 || addr.address || ''}<br />
                     {addr.city ? `${addr.city}, ` : ''}{addr.state ? `${addr.state} ` : ''}{addr.pincode || addr.zipCode || ''}
                   </div>
@@ -1281,7 +1272,7 @@ function CustomersManagement({ initialFilter = 'all' }) {
 
         {/* Order History Panel */}
         <div className="dashboard-card-panel">
-          <div className="panel-header-row" style={{ borderBottom: '1px solid #f1f3f4', paddingBottom: '12px', marginBottom: '16px' }}>
+          <div className="panel-header-row" style={{ borderBottom: '1px solid var(--border-light, #e2e8f0)', paddingBottom: '12px', marginBottom: '16px' }}>
             <h2 className="panel-title" style={{ fontSize: '16px' }}>
               Order History {viewedCustomer.ordersList && viewedCustomer.ordersList.length > 0 ? `(${viewedCustomer.ordersList.length})` : ''}
             </h2>

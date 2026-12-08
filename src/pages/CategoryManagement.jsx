@@ -2244,12 +2244,12 @@ function CategoryManagement() {
             </div>
             <div className="category-banner-info">
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px', flexWrap: 'wrap' }}>
-                <div style={{ fontSize: '12px', textTransform: 'uppercase', letterSpacing: '1px', color: '#607d8b' }}>Parent Category Details</div>
-                <span style={{ fontSize: '11px', background: 'rgba(0,0,0,0.06)', padding: '2px 8px', borderRadius: '6px', color: '#546e7a', fontWeight: '600' }}>
+                <div style={{ fontSize: '12px', textTransform: 'uppercase', letterSpacing: '1px', color: 'var(--text-muted, #64748b)', fontWeight: '600' }}>Parent Category Details</div>
+                <span style={{ fontSize: '11px', background: 'var(--primary-soft, #ede9fe)', padding: '2px 8px', borderRadius: '6px', color: 'var(--primary-dark, #6d28d9)', fontWeight: '600', border: '1px solid var(--primary-light, #d8c2ff)' }}>
                   Main Category: {toSafeString(viewedCategory.name)}
                 </span>
                 {parentSubcatLoading && (
-                  <Loader2 className="spinning-loader" style={{ width: '14px', height: '14px', color: '#00897b' }} />
+                  <Loader2 className="spinning-loader" style={{ width: '14px', height: '14px', color: 'var(--primary-color, #8b5cf6)' }} />
                 )}
               </div>
               <span className="category-banner-name" style={{ fontSize: '22px', fontWeight: '800' }}>{toSafeString(viewedParentCategory.name)}</span>
@@ -2571,14 +2571,14 @@ function CategoryManagement() {
             </div>
             <div className="category-banner-info">
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px', flexWrap: 'wrap' }}>
-                <div style={{ fontSize: '12px', textTransform: 'uppercase', letterSpacing: '1px', color: '#607d8b' }}>Category Details</div>
+                <div style={{ fontSize: '12px', textTransform: 'uppercase', letterSpacing: '1px', color: 'var(--text-muted, #64748b)', fontWeight: '600' }}>Category Details</div>
                 {Boolean(toSafeString(viewedCategory.slug)) && (
-                  <span style={{ fontSize: '11px', background: 'rgba(0,0,0,0.06)', padding: '2px 8px', borderRadius: '6px', color: '#546e7a', fontWeight: '600' }}>
+                  <span style={{ fontSize: '11px', background: 'var(--primary-soft, #ede9fe)', padding: '2px 8px', borderRadius: '6px', color: 'var(--primary-dark, #6d28d9)', fontWeight: '600', border: '1px solid var(--primary-light, #d8c2ff)' }}>
                     slug: {toSafeString(viewedCategory.slug)}
                   </span>
                 )}
                 {categoryDetailsLoading && (
-                  <Loader2 className="spinning-loader" style={{ width: '14px', height: '14px', color: '#00897b' }} />
+                  <Loader2 className="spinning-loader" style={{ width: '14px', height: '14px', color: 'var(--primary-color, #8b5cf6)' }} />
                 )}
                 <button
                   type="button"
@@ -2590,16 +2590,16 @@ function CategoryManagement() {
                     fontSize: '11px',
                     fontWeight: '600',
                     background: '#ffffff',
-                    border: '1px solid #cbd5e1',
+                    border: '1px solid var(--primary-light, #d8c2ff)',
                     borderRadius: '6px',
                     padding: '3px 10px',
-                    color: '#1e293b',
+                    color: 'var(--primary-dark, #6d28d9)',
                     cursor: 'pointer',
                     boxShadow: '0 1px 2px rgba(0,0,0,0.05)',
                   }}
                   title="View category image full screen"
                 >
-                  <Maximize2 style={{ width: '12px', height: '12px', color: '#00897b' }} />
+                  <Maximize2 style={{ width: '12px', height: '12px', color: 'var(--primary-color, #8b5cf6)' }} />
                   <span>Full Screen Image</span>
                 </button>
               </div>
@@ -2890,10 +2890,10 @@ function CategoryManagement() {
                                 </div>
 
                                 {/* Products inside sub-category nested table */}
-                                <div className="admins-table-wrapper" style={{ border: '1px solid #e2e8f0', borderRadius: '8px' }}>
+                                <div className="admins-table-wrapper" style={{ border: '1px solid var(--border-light, #e2e8f0)', borderRadius: '10px' }}>
                                   <table className="admins-table" style={{ background: '#ffffff' }}>
                                     <thead>
-                                      <tr style={{ background: '#f1f5f9' }}>
+                                      <tr>
                                         <th>Product Name</th>
                                         <th>Price</th>
                                         <th>Stock</th>
@@ -3049,7 +3049,7 @@ function CategoryManagement() {
               </p>
             </div>
             <div style={{ display: 'flex', gap: '12px', alignItems: 'center' }}>
-              <span style={{ fontSize: '12px', fontWeight: '700', background: '#e0f2fe', color: '#0369a1', padding: '4px 12px', borderRadius: '12px' }}>
+              <span style={{ fontSize: '12px', fontWeight: '700', background: 'var(--primary-soft, #ede9fe)', color: 'var(--primary-dark, #6d28d9)', border: '1px solid var(--primary-light, #d8c2ff)', padding: '4px 12px', borderRadius: '12px' }}>
                 {totalAssocItems} Products
               </span>
             </div>

@@ -1805,10 +1805,10 @@ html, body {
 }
 
 .admin-profile-card.customer-profile-card-green {
-  background-color: rgba(214, 243, 162, 0.4) !important;
-  border: 1px solid rgba(168, 204, 106, 0.8) !important;
-  padding: 16px 20px !important;
-  border-radius: 12px !important;
+  background-color: #faf8ff !important;
+  border: 1px solid var(--primary-light, #d8c2ff) !important;
+  padding: 20px 24px !important;
+  border-radius: 16px !important;
 }
 
 .admin-profile-card.customer-profile-card-red {
@@ -2071,6 +2071,90 @@ textarea {
 
 [data-theme="dark"] ::-webkit-scrollbar-thumb:hover {
   background: rgba(255, 255, 255, 0.35);
+}
+
+/* Reports Date Filter Controls */
+.reports-date-input {
+  border: 1px solid var(--border-light, #e2e8f0);
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-family: var(--admin-font, 'Outfit', 'Plus Jakarta Sans', sans-serif);
+  font-size: 12px;
+  color: var(--text-dark, #0f172a);
+  background-color: var(--bg-card, #ffffff);
+  outline: none;
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+
+.reports-date-input:focus {
+  border-color: var(--primary-color, #8b5cf6);
+  box-shadow: 0 0 0 3px rgba(139, 92, 246, 0.12);
+}
+
+.reports-filter-btn {
+  background-color: var(--primary-color, #8b5cf6);
+  color: #ffffff;
+  border: none;
+  border-radius: 8px;
+  padding: 7px 14px;
+  font-family: var(--admin-font, 'Outfit', 'Plus Jakarta Sans', sans-serif);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(139, 92, 246, 0.25);
+  transition: background-color 0.2s, box-shadow 0.2s, transform 0.15s;
+}
+
+.reports-filter-btn:hover:not(:disabled) {
+  background-color: var(--primary-hover, #7c3aed);
+  box-shadow: 0 4px 12px rgba(124, 58, 237, 0.3);
+  transform: translateY(-1px);
+}
+
+.reports-filter-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.reports-reset-btn {
+  background-color: var(--primary-soft, #ede9fe);
+  color: var(--primary-dark, #6d28d9);
+  border: 1px solid var(--primary-light, #d8c2ff);
+  border-radius: 8px;
+  padding: 6px 12px;
+  font-family: var(--admin-font, 'Outfit', 'Plus Jakarta Sans', sans-serif);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.reports-reset-btn:hover {
+  background-color: #e2d9fe;
+  border-color: var(--primary-color, #8b5cf6);
+}
+
+.reports-refresh-btn {
+  background-color: transparent;
+  border: none;
+  border-radius: 8px;
+  cursor: pointer;
+  padding: 6px;
+  color: var(--primary-color, #8b5cf6);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 0.2s, color 0.2s;
+}
+
+.reports-refresh-btn:hover:not(:disabled) {
+  background-color: var(--primary-soft, #ede9fe);
+  color: var(--primary-hover, #7c3aed);
+}
+
+.reports-refresh-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 
 

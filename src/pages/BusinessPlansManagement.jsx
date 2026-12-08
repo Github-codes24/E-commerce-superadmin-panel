@@ -500,7 +500,7 @@ export default function BusinessPlansManagement({ onNavigate }) {
       {/* Stats Cards */}
       <div className="plans-stats-grid" style={{ display: loading ? 'none' : undefined }}>
         <div className="plans-stat-card">
-          <div className="stat-icon-box" style={{ backgroundColor: '#e8f5e9', color: '#2e7d32' }}>
+          <div className="stat-icon-box">
             <Briefcase size={22} />
           </div>
           <div className="stat-info-box">
@@ -510,7 +510,7 @@ export default function BusinessPlansManagement({ onNavigate }) {
         </div>
 
         <div className="plans-stat-card">
-          <div className="stat-icon-box" style={{ backgroundColor: '#e0f2fe', color: '#0284c7' }}>
+          <div className="stat-icon-box">
             <ShieldCheck size={22} />
           </div>
           <div className="stat-info-box">
@@ -520,7 +520,7 @@ export default function BusinessPlansManagement({ onNavigate }) {
         </div>
 
         <div className="plans-stat-card">
-          <div className="stat-icon-box" style={{ backgroundColor: '#fef3c7', color: '#d97706' }}>
+          <div className="stat-icon-box">
             <Percent size={22} />
           </div>
           <div className="stat-info-box">
@@ -530,7 +530,7 @@ export default function BusinessPlansManagement({ onNavigate }) {
         </div>
 
         <div className="plans-stat-card">
-          <div className="stat-icon-box" style={{ backgroundColor: '#f3e8ff', color: '#9333ea' }}>
+          <div className="stat-icon-box">
             <Award size={22} />
           </div>
           <div className="stat-info-box">
@@ -734,7 +734,7 @@ export default function BusinessPlansManagement({ onNavigate }) {
                     onClick={() => handleToggleStatus(plan)}
                     title={plan.isActive ? 'Deactivate Plan' : 'Activate Plan'}
                   >
-                    <CheckCircle2 size={16} color={plan.isActive ? '#2e7d32' : '#94a3b8'} />
+                    <CheckCircle2 size={16} color={plan.isActive ? 'var(--primary-color, #8b5cf6)' : '#94a3b8'} />
                   </button>
                   <button
                     className="card-action-btn delete"
@@ -781,7 +781,7 @@ export default function BusinessPlansManagement({ onNavigate }) {
                     <span style={{ fontWeight: '700' }}>₹{Number(plan.price || 0).toLocaleString('en-IN')}</span>
                   </td>
                   <td>
-                    <span style={{ fontWeight: '700', color: '#2e7d32' }}>{plan.commissionPercent}%</span>
+                    <span style={{ fontWeight: '700', color: 'var(--primary-dark, #6d28d9)' }}>{plan.commissionPercent}%</span>
                   </td>
                   <td>{plan.payoutCycleDays} Days</td>
                   <td>{plan.deliveryDiscountPercent}%</td>
@@ -1226,7 +1226,7 @@ export default function BusinessPlansManagement({ onNavigate }) {
                 {Array.isArray(viewingPlan.features) &&
                   viewingPlan.features.map((feat, idx) => (
                     <span key={idx} className="feature-tag-chip" style={{ fontSize: '13px' }}>
-                      <Check size={14} style={{ color: '#2e7d32', marginRight: '4px' }} />
+                      <Check size={14} style={{ color: 'var(--primary-color, #8b5cf6)', marginRight: '4px' }} />
                       {feat}
                     </span>
                   ))}

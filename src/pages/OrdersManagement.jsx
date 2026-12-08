@@ -667,7 +667,7 @@ function OrderDetailView({
       qty: 0,
       rating: null,
       discount: discountPercent,
-      price: order.product?.price || fallback.product.price || order.amount || '—',
+      price: order.product?.price || order.amount || '—',
     },
     pricing: order.pricing || {
       product: order.amount || '—',
@@ -676,12 +676,12 @@ function OrderDetailView({
       saved: discountPercent ? `₹ ${(originalVal - rawAmount).toLocaleString('en-IN')}` : '—'
     },
     vendor: { 
-      name: order.vendorDetails?.name || (typeof order.vendor === 'object' ? (order.vendor.name || order.vendor.storeName) : order.vendor) || '—',
+      name: order.vendorDetails?.name || (order.vendor && typeof order.vendor === 'object' ? (order.vendor.name || order.vendor.storeName) : order.vendor) || '—',
       address: order.vendorDetails?.address || '—',
       gst: order.vendorDetails?.gst || '—'
     },
     customer: { 
-      name: order.customerDetails?.name || (typeof order.customer === 'object' ? (order.customer.fullName || order.customer.name) : order.customer) || '—',
+      name: order.customerDetails?.name || (order.customer && typeof order.customer === 'object' ? (order.customer.fullName || order.customer.name) : order.customer) || '—',
       email: order.customerDetails?.email || '—'
     },
     shipping: order.shipping || '—',
@@ -700,7 +700,7 @@ function OrderDetailView({
       qty: order.product?.qty ?? fallback.product.qty,
       rating: order.product?.rating ?? fallback.product.rating,
       discount: discountPercent,
-      price: order.product?.price || fallback.product.price || order.amount || '—',
+      price: order.product?.price || order.amount || '—',
     },
     pricing: {
       product: order.pricing?.product || fallback.pricing.product,
@@ -709,12 +709,12 @@ function OrderDetailView({
       saved: order.pricing?.saved || fallback.pricing.saved,
     },
     vendor: {
-      name: order.vendorDetails?.name || (typeof order.vendor === 'object' ? order.vendor.name : order.vendor) || fallback.vendor.name,
+      name: order.vendorDetails?.name || (order.vendor && typeof order.vendor === 'object' ? (order.vendor.name || order.vendor.storeName) : order.vendor) || fallback.vendor.name,
       address: order.vendorDetails?.address || fallback.vendor.address,
       gst: order.vendorDetails?.gst || fallback.vendor.gst,
     },
     customer: {
-      name: order.customerDetails?.name || (typeof order.customer === 'object' ? order.customer.fullName : order.customer) || fallback.customer.name,
+      name: order.customerDetails?.name || (order.customer && typeof order.customer === 'object' ? (order.customer.fullName || order.customer.name) : order.customer) || fallback.customer.name,
       email: order.customerDetails?.email || fallback.customer.email,
     },
     shipping: order.shipping || fallback.shipping,
@@ -1214,7 +1214,7 @@ function OrderDetailView({
           </button>
           <h2>View Order Details</h2>
           {loading && (
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: '#3b82f6', fontWeight: '500' }}>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: 'var(--primary-color, #8b5cf6)', fontWeight: '500' }}>
               <RotateCw className="spin-animation" style={{ width: '14px', height: '14px' }} />
               Updating details...
             </span>
@@ -1290,7 +1290,7 @@ function OrderDetailView({
                 <option value="Cancelled">Cancelled</option>
               </select>
               {statusUpdating && (
-                <RotateCw className="spin-animation" style={{ width: '15px', height: '15px', color: '#3b82f6' }} />
+                <RotateCw className="spin-animation" style={{ width: '15px', height: '15px', color: 'var(--primary-color, #8b5cf6)' }} />
               )}
             </div>
           </div>
@@ -1397,9 +1397,9 @@ function OrderDetailView({
               gap: '6px',
               fontSize: '12px',
               fontWeight: '600',
-              color: '#2563eb',
-              backgroundColor: '#eff6ff',
-              borderColor: '#bfdbfe'
+              color: 'var(--primary-dark, #6d28d9)',
+              backgroundColor: 'var(--primary-soft, #ede9fe)',
+              borderColor: 'var(--primary-light, #d8c2ff)'
             }}
           >
             <HelpCircle style={{ width: '13px', height: '13px' }} />
@@ -1421,17 +1421,17 @@ function OrderDetailView({
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: '6px',
-                padding: '6px 12px',
+                padding: '7px 13px',
                 fontSize: '12px',
                 fontWeight: '600',
-                backgroundColor: '#f1f5f9',
-                border: '1px solid #cbd5e1',
-                borderRadius: '6px',
+                backgroundColor: 'var(--primary-soft, #ede9fe)',
+                border: '1px solid var(--primary-light, #d8c2ff)',
+                borderRadius: '8px',
                 cursor: 'pointer',
-                color: '#1e293b'
+                color: 'var(--primary-dark, #6d28d9)'
               }}
             >
-              <PlusCircle style={{ width: '13px', height: '13px', color: '#2563eb' }} />
+              <PlusCircle style={{ width: '13px', height: '13px', color: 'var(--primary-color, #8b5cf6)' }} />
               Raise Complaint / Enquiry
             </button>
           </div>
@@ -1680,23 +1680,14 @@ function OrderDetailView({
                   onClick={handleDownloadInvoice}
                   title="Download Tax Invoice in PDF"
                   style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
                     justifyContent: 'center',
                     gap: '8px',
                     width: '100%',
                     marginTop: '10px',
-                    padding: '8px 14px',
-                    backgroundColor: '#f8fafc',
-                    border: '1px solid #cbd5e1',
-                    borderRadius: '8px',
-                    color: '#0f172a',
-                    fontWeight: '600',
-                    fontSize: '12.5px',
-                    cursor: 'pointer'
+                    padding: '9px 14px',
                   }}
                 >
-                  <FileText style={{ width: '14px', height: '14px', color: '#0284c7' }} />
+                  <FileText style={{ width: '14px', height: '14px' }} />
                   <span>Download Invoice (PDF)</span>
                 </button>
               </div>
@@ -1770,9 +1761,9 @@ function OrderDetailView({
                     setShowNeedHelpModal(true)
                   }}
                   style={{
-                    backgroundColor: '#eff6ff',
-                    color: '#1d4ed8',
-                    borderColor: '#bfdbfe',
+                    backgroundColor: 'var(--primary-soft, #ede9fe)',
+                    color: 'var(--primary-dark, #6d28d9)',
+                    borderColor: 'var(--primary-light, #d8c2ff)',
                     display: 'inline-flex',
                     alignItems: 'center',
                     gap: '5px',
@@ -1790,15 +1781,15 @@ function OrderDetailView({
           <div className="orders-side-card need-help-side-card">
             <div className="orders-side-card-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <HelpCircle style={{ width: '16px', height: '16px', color: '#2563eb' }} />
+                <HelpCircle style={{ width: '16px', height: '16px', color: 'var(--primary-color, #8b5cf6)' }} />
                 <span>Need Help?</span>
               </div>
               <span style={{ 
                 fontSize: '11px', 
                 padding: '2px 8px', 
                 borderRadius: '12px', 
-                backgroundColor: complaintsList.some(c => c.status === 'Open' || c.status === 'Pending') ? '#fef3c7' : '#ecfdf5',
-                color: complaintsList.some(c => c.status === 'Open' || c.status === 'Pending') ? '#92400e' : '#065f46',
+                backgroundColor: complaintsList.some(c => c.status === 'Open' || c.status === 'Pending') ? '#fef3c7' : 'var(--primary-soft, #ede9fe)',
+                color: complaintsList.some(c => c.status === 'Open' || c.status === 'Pending') ? '#92400e' : 'var(--primary-dark, #6d28d9)',
                 fontWeight: '600' 
               }}>
                 {complaintsList.filter(c => c.status !== 'Resolved').length} Active
@@ -1823,14 +1814,14 @@ function OrderDetailView({
                     justifyContent: 'center',
                     gap: '8px',
                     padding: '9px 14px',
-                    borderRadius: '8px',
+                    borderRadius: '10px',
                     border: 'none',
-                    backgroundColor: '#2563eb',
+                    backgroundColor: 'var(--primary-color, #8b5cf6)',
                     color: '#ffffff',
                     fontWeight: '600',
                     fontSize: '12.5px',
                     cursor: 'pointer',
-                    boxShadow: '0 2px 4px rgba(37, 99, 235, 0.2)',
+                    boxShadow: '0 4px 12px rgba(139, 92, 246, 0.25)',
                     transition: 'all 0.15s ease'
                   }}
                 >
@@ -2061,7 +2052,7 @@ function OrderDetailView({
                   {/* Product Specification Card */}
                   <div className="orders-product-spec-card">
                     <div className="orders-product-spec-title">
-                      <Package style={{ width: '15px', height: '15px', color: '#3b82f6' }} />
+                      <Package style={{ width: '15px', height: '15px', color: 'var(--primary-color, #8b5cf6)' }} />
                       Product Specifications
                     </div>
                     <div className="orders-product-spec-list">
@@ -2109,9 +2100,9 @@ function OrderDetailView({
                       </div>
                       <div className="orders-product-spec-row">
                         <span className="orders-product-spec-key">
-                          <Truck style={{ width: '14px', height: '14px', color: '#16a34a' }} /> Expected Delivery
+                          <Truck style={{ width: '14px', height: '14px', color: 'var(--primary-color, #8b5cf6)' }} /> Expected Delivery
                         </span>
-                        <span className="orders-product-spec-val" style={{ color: '#15803d', fontWeight: '700' }}>
+                        <span className="orders-product-spec-val" style={{ color: 'var(--primary-dark, #6d28d9)', fontWeight: '700' }}>
                           {selectedProductModal.deliveryTime || 'Delivery within 3–5 business days'}
                         </span>
                       </div>
@@ -2146,18 +2137,18 @@ function OrderDetailView({
                       alignItems: 'center',
                       gap: '12px',
                       padding: '10px 14px',
-                      borderRadius: '8px',
-                      backgroundColor: '#f0fdf4',
-                      border: '1px solid #bbf7d0',
+                      borderRadius: '10px',
+                      backgroundColor: 'var(--primary-soft, #ede9fe)',
+                      border: '1px solid var(--primary-light, #d8c2ff)',
                       marginBottom: '16px'
                     }}
                   >
-                    <Truck style={{ width: '20px', height: '20px', color: '#16a34a', flexShrink: 0 }} />
+                    <Truck style={{ width: '20px', height: '20px', color: 'var(--primary-color, #8b5cf6)', flexShrink: 0 }} />
                     <div style={{ display: 'flex', flexDirection: 'column' }}>
-                      <span style={{ fontSize: '13px', fontWeight: '800', color: '#15803d' }}>
+                      <span style={{ fontSize: '13px', fontWeight: '800', color: 'var(--primary-dark, #6d28d9)' }}>
                         {selectedProductModal.deliveryTime || 'Delivery within 3–5 business days'}
                       </span>
-                      <span style={{ fontSize: '11px', color: '#4b5563' }}>
+                      <span style={{ fontSize: '11px', color: 'var(--text-muted, #64748b)' }}>
                         Standard doorstep delivery with live tracking & courier updates
                       </span>
                     </div>
@@ -2212,7 +2203,7 @@ function OrderDetailView({
                   <div className="orders-product-vendor-info-box">
                     <div className="orders-product-vendor-header">
                       <div className="orders-product-vendor-title">
-                        <Store style={{ width: '15px', height: '15px', color: '#3b82f6' }} />
+                        <Store style={{ width: '15px', height: '15px', color: 'var(--primary-color, #8b5cf6)' }} />
                         Vendor & Manufacturer Details
                       </div>
                       <span className="orders-product-spec-val" style={{ fontSize: '11px', color: '#64748b' }}>
@@ -2385,7 +2376,7 @@ function OrderDetailView({
             <div className="need-help-modal-header">
               <div>
                 <h3>
-                  <HelpCircle style={{ width: '20px', height: '20px', color: '#2563eb' }} />
+                  <HelpCircle style={{ width: '20px', height: '20px', color: 'var(--primary-color, #8b5cf6)' }} />
                   Need Help? Customer Support & Complaints Portal
                 </h3>
                 <p>Order {order.id || order._id} • Customer: {d.customer.name} ({d.customer.email})</p>
@@ -2454,10 +2445,10 @@ function OrderDetailView({
                             padding: '6px 12px',
                             fontSize: '12px',
                             fontWeight: '600',
-                            backgroundColor: '#eff6ff',
-                            color: '#1d4ed8',
-                            border: '1px solid #bfdbfe',
-                            borderRadius: '6px',
+                            backgroundColor: 'var(--primary-soft, #ede9fe)',
+                            color: 'var(--primary-dark, #6d28d9)',
+                            border: '1px solid var(--primary-light, #d8c2ff)',
+                            borderRadius: '8px',
                             cursor: 'pointer'
                           }}
                         >
@@ -2480,7 +2471,7 @@ function OrderDetailView({
                             </div>
                           </div>
 
-                          <div style={{ fontSize: '12px', color: '#2563eb', fontWeight: '600', marginBottom: '4px' }}>
+                          <div style={{ fontSize: '12px', color: 'var(--primary-dark, #6d28d9)', fontWeight: '600', marginBottom: '4px' }}>
                             Category: {ticket.category}
                           </div>
                           <h4 className="help-ticket-subject">{ticket.subject}</h4>
@@ -2490,9 +2481,9 @@ function OrderDetailView({
                           <div className="help-ticket-timeline-row">
                             {ticket.timeline && ticket.timeline.map((step, sIdx) => (
                               <div key={sIdx} className="help-timeline-node">
-                                <span className="help-node-title" style={{ color: step.done ? '#166534' : '#64748b' }}>
+                                <span className="help-node-title" style={{ color: step.done ? 'var(--primary-dark, #6d28d9)' : '#64748b' }}>
                                   {step.done ? (
-                                    <CheckCircle2 style={{ width: '13px', height: '13px', color: '#16a34a' }} />
+                                    <CheckCircle2 style={{ width: '13px', height: '13px', color: 'var(--primary-color, #8b5cf6)' }} />
                                   ) : (
                                     <span style={{ width: '13px', height: '13px', borderRadius: '50%', border: '2px solid #cbd5e1', display: 'inline-block' }} />
                                   )}
@@ -2538,10 +2529,10 @@ function OrderDetailView({
                                 alignItems: 'center',
                                 gap: '6px',
                                 padding: '8px 14px',
-                                backgroundColor: '#2563eb',
+                                backgroundColor: 'var(--primary-color, #8b5cf6)',
                                 color: '#ffffff',
                                 border: 'none',
-                                borderRadius: '6px',
+                                borderRadius: '8px',
                                 fontSize: '12px',
                                 fontWeight: '600',
                                 cursor: 'pointer'
@@ -2645,7 +2636,7 @@ function OrderDetailView({
                         display: 'inline-flex',
                         alignItems: 'center',
                         gap: '6px',
-                        backgroundColor: '#2563eb'
+                        backgroundColor: 'var(--primary-color, #8b5cf6)'
                       }}
                     >
                       {submittingComplaint ? (
