@@ -46,6 +46,17 @@ import ShopnowShoppingGuide from './ShopnowShoppingGuide'
 import logoImg from '../assets/Updated logo.png'
 import logoIcon from '../assets/Updated logo icon.png'
 import { ADMIN_ROUTES, UTILITY_ADMIN_PATHS, resolveAdminPath } from '../routes/routeConfig'
+import { getSuperAdminProfile } from '../services/superAdminService'
+
+const normalizeProfilePayload = (raw = {}, fallback = {}) => ({
+  ...fallback,
+  ...raw,
+  name: raw.name || raw.fullName || fallback.name || 'Super Admin',
+  role: raw.role || fallback.role || 'Super Admin',
+  phone: raw.phone || raw.mobile || fallback.phone || '',
+  email: raw.email || fallback.email || '',
+  avatar: raw.avatar || raw.profileImage || fallback.avatar || ''
+})
 
 function AdminLayout({ onLogout }) {
   const location = useLocation()
@@ -58,35 +69,50 @@ function AdminLayout({ onLogout }) {
 
   const [profileData, setProfileData] = useState(() => {
     try {
-      const saved = localStorage.getItem('profileData')
-      return saved ? JSON.parse(saved) : {
-        name: 'Michael Dell',
+      const savedProfile = localStorage.getItem('profileData')
+      const savedUser = localStorage.getItem('adminUser')
+      const parsed = savedProfile ? JSON.parse(savedProfile) : (savedUser ? JSON.parse(savedUser) : {})
+      return normalizeProfilePayload(parsed, {
+        name: 'Super Admin',
         role: 'Super Admin',
-        phone: '9876543210',
-        email: 'example@123@gmail.com',
-        password: '*************',
-        avatar: 'https://images.unsplash.com/photo-1539571696357-5a69c17a67c6?auto=format&fit=crop&q=80&w=256&h=256'
-      }
+        phone: '',
+        email: '',
+        avatar: ''
+      })
     } catch {
       return {
-        name: 'Michael Dell',
+        name: 'Super Admin',
         role: 'Super Admin',
-        phone: '9876543210',
-        email: 'example@123@gmail.com',
-        password: '*************',
-        avatar: 'https://images.unsplash.com/photo-1539571696357-5a69c17a67c6?auto=format&fit=crop&q=80&w=256&h=256'
+        phone: '',
+        email: '',
+        avatar: ''
       }
     }
   })
 
-  // Sync profile data when updated locally or via events
+  // Fetch live profile from API on mount and sync across storage events
   useEffect(() => {
+    let mounted = true
+    const loadServerProfile = async () => {
+      try {
+        const res = await getSuperAdminProfile()
+        const raw = res?.data?.admin || res?.data?.profile || res?.data?.user || res?.data || res?.admin || res?.profile || res
+        if (mounted && raw && typeof raw === 'object' && (raw.name || raw.fullName || raw.email)) {
+          setProfileData(prev => normalizeProfilePayload(raw, prev))
+        }
+      } catch (err) {
+        console.warn('Could not fetch live admin profile:', err?.message || err)
+      }
+    }
+    loadServerProfile()
+
     const handleProfileSync = () => {
       try {
-        const saved = localStorage.getItem('profileData') || localStorage.getItem('adminUser')
-        if (saved) {
-          const parsed = JSON.parse(saved)
-          setProfileData(prev => ({ ...prev, ...parsed }))
+        const savedProfile = localStorage.getItem('profileData')
+        const savedUser = localStorage.getItem('adminUser')
+        const raw = savedProfile ? JSON.parse(savedProfile) : (savedUser ? JSON.parse(savedUser) : null)
+        if (raw && typeof raw === 'object') {
+          setProfileData(prev => normalizeProfilePayload(raw, prev))
         }
       } catch (err) {
         console.warn('Could not sync admin profile from storage:', err)
@@ -95,6 +121,7 @@ function AdminLayout({ onLogout }) {
     window.addEventListener('profile:updated', handleProfileSync)
     window.addEventListener('storage', handleProfileSync)
     return () => {
+      mounted = false
       window.removeEventListener('profile:updated', handleProfileSync)
       window.removeEventListener('storage', handleProfileSync)
     }
@@ -214,7 +241,7 @@ function AdminLayout({ onLogout }) {
             >
               <Menu size={22} />
             </button>
-            <h2>Welcome Super Admin</h2>
+            <h2>Welcome {profileData.name || profileData.role || 'Super Admin'}</h2>
           </div>
 
           <div className="header-search-section">

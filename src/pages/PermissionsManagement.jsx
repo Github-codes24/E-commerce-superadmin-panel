@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useRef } from 'react'
 import {
   Shield,
   User,
@@ -206,6 +206,7 @@ function PermissionsManagement() {
   const [toastMessage, setToastMessage] = useState('')
   const [toastType, setToastType] = useState('success') // 'success' | 'error'
   const [isRefreshing, setIsRefreshing] = useState(false)
+  const adminPermSeqRef = useRef(0)
 
   const showToast = (msg, type = 'success') => {
     setToastMessage(msg)
@@ -224,42 +225,57 @@ function PermissionsManagement() {
       setLoadingPermissions(true)
       setFetchPermissionsError(null)
       const res = await getAllPermissions()
-      
-      const rawData = res?.data || res?.permissions || res
 
-      if (rawData) {
-        if (Array.isArray(rawData)) {
-          setPermissions(prev => {
-            const updated = JSON.parse(JSON.stringify(prev))
-            rawData.forEach(item => {
-              const role = item.role || 'Admin'
-              const modCode = item.module || item.moduleName || item.name
-              const uiModule = Object.keys(MODULE_CODE_MAP).find(
-                k => MODULE_CODE_MAP[k] === modCode || k.toUpperCase() === String(modCode).toUpperCase()
-              ) || modCode
+      const rawData =
+        (Array.isArray(res?.data?.permissions) && res.data.permissions) ||
+        (Array.isArray(res?.permissions) && res.permissions) ||
+        res?.data ||
+        res?.permissions ||
+        res
 
-              if (!updated[role]) updated[role] = {}
-              if (!updated[role][uiModule]) updated[role][uiModule] = {}
+      const permItems = Array.isArray(rawData)
+        ? rawData
+        : (Array.isArray(rawData?.permissions) ? rawData.permissions : null)
 
-              const actions = Array.isArray(item.actions)
-                ? item.actions
-                : Array.isArray(item.permissions)
-                ? item.permissions
-                : []
+      if (permItems) {
+        setPermissions(prev => {
+          const updated = JSON.parse(JSON.stringify(prev))
+          const applyModuleEntry = (role, entry) => {
+            if (!entry || typeof entry !== 'object') return
+            const modCode = entry.module || entry.moduleName || entry.name
+            if (!modCode) return
+            const uiModule = Object.keys(MODULE_CODE_MAP).find(
+              k => MODULE_CODE_MAP[k] === modCode || k.toUpperCase() === String(modCode).toUpperCase()
+            ) || modCode
 
-              actions.forEach(act => {
-                const actKey = typeof act === 'string' ? act.toLowerCase() : act
-                updated[role][uiModule][actKey] = true
-              })
+            if (!updated[role]) updated[role] = {}
+            if (!updated[role][uiModule]) updated[role][uiModule] = {}
+
+            const actions = Array.isArray(entry.actions)
+              ? entry.actions
+              : (Array.isArray(entry.permissions) ? entry.permissions : [])
+
+            actions.forEach(act => {
+              const actKey = typeof act === 'string' ? act.toLowerCase() : act
+              if (actKey) updated[role][uiModule][actKey] = true
             })
-            return updated
+          }
+
+          permItems.forEach(item => {
+            const role = item.role || 'Admin'
+            if (Array.isArray(item.permissions) && item.permissions.some(p => p && typeof p === 'object' && (p.module || p.moduleName || p.name))) {
+              item.permissions.forEach(sub => applyModuleEntry(role, sub))
+            } else {
+              applyModuleEntry(role, item)
+            }
           })
-        } else if (typeof rawData === 'object' && (rawData.Admin || rawData.Vendor || rawData.Customer)) {
-          setPermissions(prev => ({
-            ...prev,
-            ...rawData
-          }))
-        }
+          return updated
+        })
+      } else if (rawData && typeof rawData === 'object' && (rawData.Admin || rawData.Vendor || rawData.Customer)) {
+        setPermissions(prev => ({
+          ...prev,
+          ...rawData
+        }))
       }
     } catch (err) {
       console.error('Failed to fetch all permissions:', err)
@@ -273,53 +289,66 @@ function PermissionsManagement() {
   // Fetch Permissions for a Specific Admin (GET /api/superadmin/permissions/get-by-admin/:adminId)
   const fetchAdminPermissions = async (adminId) => {
     if (!adminId) return
+    const seq = ++adminPermSeqRef.current
+    const resetAdminMatrix = (prev) => {
+      const updated = JSON.parse(JSON.stringify(prev))
+      updated.Admin = {}
+      displayModules.forEach(mod => {
+        updated.Admin[mod] = {}
+      })
+      return updated
+    }
+
     try {
       setLoadingPermissions(true)
+      setFetchPermissionsError(null)
       const res = await getPermissionsByAdminId(adminId)
-      const rawData = res?.data || res?.permissions || res?.admin?.permissions || res
+      if (seq !== adminPermSeqRef.current) return
 
-      if (rawData) {
-        const permList = Array.isArray(rawData)
-          ? rawData
-          : Array.isArray(rawData?.permissions)
-          ? rawData.permissions
-          : []
+      const rawData = res?.data?.permissions || res?.permissions || res?.data || res?.admin?.permissions || res
+      const permList = Array.isArray(rawData)
+        ? rawData
+        : Array.isArray(rawData?.permissions)
+        ? rawData.permissions
+        : []
 
-        if (permList.length > 0) {
-          setPermissions(prev => {
-            const updated = JSON.parse(JSON.stringify(prev))
-            if (!updated.Admin) updated.Admin = {}
-            displayModules.forEach(mod => {
-              updated.Admin[mod] = {}
-            })
+      setPermissions(prev => {
+        const updated = resetAdminMatrix(prev)
+        permList.forEach(item => {
+          const modCode = item.module || item.moduleName || item.name
+          if (!modCode) return
+          const uiModule = Object.keys(MODULE_CODE_MAP).find(
+            k => MODULE_CODE_MAP[k] === modCode || k.toUpperCase() === String(modCode).toUpperCase()
+          ) || modCode
 
-            permList.forEach(item => {
-              const modCode = item.module || item.moduleName || item.name
-              const uiModule = Object.keys(MODULE_CODE_MAP).find(
-                k => MODULE_CODE_MAP[k] === modCode || k.toUpperCase() === String(modCode).toUpperCase()
-              ) || modCode
+          if (!updated.Admin[uiModule]) updated.Admin[uiModule] = {}
 
-              if (!updated.Admin[uiModule]) updated.Admin[uiModule] = {}
+          const actions = Array.isArray(item.actions)
+            ? item.actions
+            : Array.isArray(item.permissions)
+            ? item.permissions
+            : []
 
-              const actions = Array.isArray(item.actions)
-                ? item.actions
-                : Array.isArray(item.permissions)
-                ? item.permissions
-                : []
-
-              actions.forEach(act => {
-                const actKey = typeof act === 'string' ? act.toLowerCase() : act
-                updated.Admin[uiModule][actKey] = true
-              })
-            })
-            return updated
+          actions.forEach(act => {
+            const actKey = typeof act === 'string' ? act.toLowerCase() : act
+            if (actKey) updated.Admin[uiModule][actKey] = true
           })
-        }
-      }
+        })
+        return updated
+      })
     } catch (err) {
-      console.log('Admin specific permissions not found or failed, keeping default view:', err)
+      if (seq !== adminPermSeqRef.current) return
+      if (err?.response?.status === 404) {
+        // Admin has no custom permissions assigned yet: clear Admin column instead of showing stale defaults
+        setPermissions(resetAdminMatrix)
+      } else {
+        console.error('Failed to fetch admin specific permissions:', err)
+        setFetchPermissionsError(err?.response?.data?.message || err?.message || 'Failed to fetch admin permissions.')
+      }
     } finally {
-      setLoadingPermissions(false)
+      if (seq === adminPermSeqRef.current) {
+        setLoadingPermissions(false)
+      }
     }
   }
 
@@ -327,15 +356,17 @@ function PermissionsManagement() {
   const fetchAdmins = async (preserveSelectedId = null) => {
     try {
       setLoadingAdmins(true)
-      const res = await getAllAdmins()
+      const res = await getAllAdmins({ page: 1, limit: 100 })
       const admins = Array.isArray(res?.data)
         ? res.data
+        : Array.isArray(res?.data?.admins)
+        ? res.data.admins
         : Array.isArray(res?.admins)
         ? res.admins
         : Array.isArray(res)
         ? res
         : []
-      
+
       const formatted = admins.map(a => ({
         id: a.id || a._id || a.userId?._id || a.userId?.id,
         name: a.name || a.fullName || a.userId?.fullName || a.userId?.name || 'Admin',
@@ -358,10 +389,19 @@ function PermissionsManagement() {
     }
   }
 
-  // Fetch all admins on mount
+  // Load role overview first, then admins + selected admin's specific permissions (avoids mount race)
   useEffect(() => {
-    fetchAdmins()
-    fetchPermissionsData()
+    let mounted = true
+    const init = async () => {
+      await fetchPermissionsData()
+      if (mounted) {
+        await fetchAdmins()
+      }
+    }
+    init()
+    return () => {
+      mounted = false
+    }
   }, [])
 
   // Comprehensive Refresh function
@@ -370,18 +410,9 @@ function PermissionsManagement() {
       setIsRefreshing(true)
       setFetchPermissionsError(null)
 
-      // 1. Refresh admins list and preserve currently selected admin
+      await fetchPermissionsData()
       await fetchAdmins(selectedAdminId)
 
-      // 2. Fetch all permissions data
-      await fetchPermissionsData()
-
-      // 3. If target admin is selected, ensure their specific permissions are refreshed
-      if (selectedAdminId) {
-        await fetchAdminPermissions(selectedAdminId)
-      }
-
-      // 4. Show visible confirmation message indicating refresh completed successfully
       showToast('Permissions refreshed successfully.', 'success')
     } catch (err) {
       console.error('Failed to refresh permissions:', err)
@@ -459,12 +490,9 @@ function PermissionsManagement() {
 
   // Save changes & Assign Permissions to selected Admin via API
   const handleSaveAndAssign = async () => {
-    // 1. Always save local preferences
-    localStorage.setItem('zyvora_permissions', JSON.stringify(permissions))
-    localStorage.setItem('zyvora_valid_actions_map', JSON.stringify(validActionsMap))
-
-    // 2. If an Admin is selected, dispatch POST /api/superadmin/permissions/assign
     if (!selectedAdminId) {
+      localStorage.setItem('zyvora_permissions', JSON.stringify(permissions))
+      localStorage.setItem('zyvora_valid_actions_map', JSON.stringify(validActionsMap))
       showToast('Permissions saved locally. Select an admin to assign to backend.', 'success')
       return
     }
@@ -473,13 +501,9 @@ function PermissionsManagement() {
     setAssignError('')
 
     try {
-      // Build permissions list formatted as:
-      // [{ module: "VENDOR_MANAGEMENT", actions: ["VIEW", "ADD", "EDIT"] }]
-      // Filter strictly to modules and actions supported by the backend schema validator
       const formattedPermissions = displayModules
         .map(mod => {
           const modKey = MODULE_CODE_MAP[mod] || mod.toUpperCase().replace(/\s+/g, '_').replace(/&/g, '')
-          // Only send modules that backend supports in its validation schema
           if (!ALLOWED_BACKEND_MODULES.includes(modKey)) {
             return null
           }
@@ -497,24 +521,27 @@ function PermissionsManagement() {
         })
         .filter(p => p !== null && p.actions.length > 0)
 
-      if (formattedPermissions.length === 0) {
-        showToast('Please select at least one valid module permission (Vendor, Customer, Order, Product) before assigning.', 'error')
-        setIsAssigning(false)
-        return
-      }
-
       let res
-      try {
-        // Primary endpoint: POST /api/superadmin/permissions/assign
-        res = await assignPermissions({ adminId: selectedAdminId, permissions: formattedPermissions })
-      } catch (postErr) {
-        // If backend responds that record already exists or requires PUT update
-        if (postErr.response?.status === 409 || postErr.response?.status === 400 && (postErr.response?.data?.message?.toLowerCase().includes('exist') || postErr.response?.data?.message?.toLowerCase().includes('update'))) {
-          res = await updatePermissions(selectedAdminId, { permissions: formattedPermissions })
-        } else {
-          throw postErr
+      if (formattedPermissions.length === 0) {
+        try {
+          res = await updatePermissions(selectedAdminId, { permissions: [] })
+        } catch {
+          res = await deletePermissions(selectedAdminId)
+        }
+      } else {
+        try {
+          res = await assignPermissions({ adminId: selectedAdminId, permissions: formattedPermissions })
+        } catch (postErr) {
+          if (postErr.response?.status === 409 || (postErr.response?.status === 400 && (postErr.response?.data?.message?.toLowerCase().includes('exist') || postErr.response?.data?.message?.toLowerCase().includes('update')))) {
+            res = await updatePermissions(selectedAdminId, { permissions: formattedPermissions })
+          } else {
+            throw postErr
+          }
         }
       }
+
+      localStorage.setItem('zyvora_permissions', JSON.stringify(permissions))
+      localStorage.setItem('zyvora_valid_actions_map', JSON.stringify(validActionsMap))
 
       const targetAdmin = adminsList.find(a => a.id === selectedAdminId)
       const adminName = targetAdmin ? targetAdmin.name : 'Admin'
@@ -556,13 +583,16 @@ function PermissionsManagement() {
     setIsDeleting(true)
     try {
       const res = await deletePermissions(selectedAdminId)
-      // Reset Admin permissions locally
+      // Reset Admin permissions locally & update storage
       setPermissions(prev => {
         const updated = JSON.parse(JSON.stringify(prev))
         if (!updated.Admin) updated.Admin = {}
         displayModules.forEach(mod => {
           updated.Admin[mod] = {}
         })
+        try {
+          localStorage.setItem('zyvora_permissions', JSON.stringify(updated))
+        } catch {}
         return updated
       })
       const successMsg = res?.message || `Permissions deleted successfully for ${adminName}.`

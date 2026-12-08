@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useRef } from 'react'
 import { 
   ShoppingCart, 
   CheckCircle2, 
@@ -25,9 +25,75 @@ import {
   RotateCw,
   PackageX
 } from 'lucide-react'
-import { getDashboardStats, getAllAdmins, getAllCustomers, getAllProducts, getAllVendors, getAllOrders } from '../services/superAdminService'
+import {
+  getDashboardStats,
+  getAllAdmins,
+  getAllCustomers,
+  getAllProducts,
+  getAllCategories,
+  getAllVendors,
+  getAllOffersCoupons,
+  getAllOrders,
+  getPaymentStats,
+  getPaymentRevenue,
+  updateOrderStatus
+} from '../services/superAdminService'
 import { resolveCustomerStatus } from './CustomersManagement'
 import './Dashboard.css'
+
+const extractArray = (res, keys = []) => {
+  for (const key of keys) {
+    if (Array.isArray(res?.data?.[key])) return res.data[key]
+    if (Array.isArray(res?.message?.[key])) return res.message[key]
+    if (Array.isArray(res?.[key])) return res[key]
+  }
+  if (Array.isArray(res?.data)) return res.data
+  if (Array.isArray(res?.message)) return res.message
+  if (Array.isArray(res)) return res
+  return []
+}
+
+const extractObject = (res) => {
+  if (res?.data && typeof res.data === 'object' && !Array.isArray(res.data)) {
+    if (res.data.data && typeof res.data.data === 'object' && !Array.isArray(res.data.data)) {
+      return res.data.data
+    }
+    return res.data
+  }
+  if (res?.message && typeof res.message === 'object' && !Array.isArray(res.message)) {
+    return res.message
+  }
+  if (res && typeof res === 'object' && !Array.isArray(res)) return res
+  return null
+}
+
+const formatRelativeTime = (dateValue) => {
+  if (!dateValue) return '—'
+  const date = new Date(dateValue)
+  if (Number.isNaN(date.getTime())) return String(dateValue)
+  const diffMs = Date.now() - date.getTime()
+  const mins = Math.floor(diffMs / 60000)
+  if (mins < 1) return 'Just now'
+  if (mins < 60) return `${mins}m ago`
+  const hrs = Math.floor(mins / 60)
+  if (hrs < 24) return `${hrs}h ago`
+  const days = Math.floor(hrs / 24)
+  if (days < 7) return `${days}d ago`
+  return date.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
+}
+
+const formatTimestamp = (dateValue) => {
+  if (!dateValue) return '—'
+  const date = new Date(dateValue)
+  if (Number.isNaN(date.getTime())) return String(dateValue)
+  return date.toLocaleString('en-US', {
+    month: 'short',
+    day: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit'
+  })
+}
 
 const STAT_TARGET_PAGES = {
   'total-orders': 'Order Management',
@@ -43,9 +109,9 @@ const STAT_TARGET_PAGES = {
   'low-stock': 'Product Management',
   'out-of-stock-inv': 'Product Management',
   'total-categories': 'Category Management',
-  'total-customers': 'Customers Management',
-  'active-customers': 'Customers Management',
-  'blocked-customers': 'Customers Management',
+  'total-customers': 'Customer Management',
+  'active-customers': 'Customer Management',
+  'blocked-customers': 'Customer Management',
   'total-vendors': 'Vendor Management',
   'active-vendors': 'Vendor Management',
   'inactive-vendors': 'Vendor Management',
@@ -64,186 +130,141 @@ const STAT_TARGET_PAGES = {
 
 function Dashboard({ onViewAllOrders, onNavigate }) {
   const [selectedOrder, setSelectedOrder] = useState(null)
+  const [acceptingOrder, setAcceptingOrder] = useState(false)
   const [statsData, setStatsData] = useState(null)
-  const [productCounts, setProductCounts] = useState(() => {
-    try {
-      const stored = localStorage.getItem('product_counts_summary')
-      return stored ? JSON.parse(stored) : null
-    } catch {
-      return null
-    }
-  })
-  const [adminCounts, setAdminCounts] = useState(() => {
-    try {
-      const stored = localStorage.getItem('admin_counts_summary')
-      return stored ? JSON.parse(stored) : null
-    } catch {
-      return null
-    }
-  })
-  const [customerCounts, setCustomerCounts] = useState(() => {
-    try {
-      const stored = localStorage.getItem('customer_counts_summary')
-      return stored ? JSON.parse(stored) : null
-    } catch {
-      return null
-    }
-  })
+  const [productCounts, setProductCounts] = useState(null)
+  const [adminCounts, setAdminCounts] = useState(null)
+  const [customerCounts, setCustomerCounts] = useState(null)
+  const [categoryCounts, setCategoryCounts] = useState(null)
   const [vendorCounts, setVendorCounts] = useState(null)
-  const [orderCounts, setOrderCounts] = useState(null)
+  const [offerCouponCounts, setOfferCouponCounts] = useState(null)
+  const [orderSummaryCounts, setOrderSummaryCounts] = useState(null)
+  const [paymentSummary, setPaymentSummary] = useState(null)
+  const [recentOrders, setRecentOrders] = useState([])
+  const [recentActivities, setRecentActivities] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
+  const fetchSeqRef = useRef(0)
 
   const fetchStats = async () => {
+    const seq = ++fetchSeqRef.current
     try {
       setLoading(true)
       setError(null)
-      try {
-        const res = await getDashboardStats()
-        if (res && res.success && res.data) {
-          setStatsData(res.data)
-        } else if (res && res.data) {
-          setStatsData(res.data)
-        }
-      } catch (statsErr) {
-        // A dashboard summary outage should not prevent independent product counts from loading.
-        console.warn('Failed to load summary stats; continuing with live counts:', statsErr)
+
+      const results = await Promise.allSettled([
+        getDashboardStats(),
+        getAllAdmins({ page: 1, limit: 1000 }),
+        getAllCustomers({ page: 1, limit: 1000 }),
+        getAllProducts({ page: 1, limit: 1000 }),
+        getAllCategories({ page: 1, limit: 1000 }),
+        getAllVendors({ page: 1, limit: 1000 }),
+        getAllOffersCoupons({ limit: 1000 }),
+        getAllOrders({ page: 1, limit: 100 }),
+        getPaymentStats(),
+        getPaymentRevenue()
+      ])
+
+      if (seq !== fetchSeqRef.current) return
+
+      const [
+        statsRes,
+        adminsRes,
+        custRes,
+        prodRes,
+        catRes,
+        vendorRes,
+        offerCouponRes,
+        orderRes,
+        payStatsRes,
+        payRevRes
+      ] = results
+
+      const allFailed = results.every((r) => r.status === 'rejected')
+      if (allFailed) {
+        const firstErr = statsRes.reason
+        setError(firstErr?.response?.data?.message || firstErr?.message || 'Failed to load dashboard data from server.')
+        return
       }
 
-      // Use the same order summary as Order Management so both screens display matching counts.
-      try {
-        const ordersRes = await getAllOrders({ page: 1, limit: 10 })
-        if (ordersRes?.summary && typeof ordersRes.summary === 'object') {
-          setOrderCounts(ordersRes.summary)
-        }
-      } catch (ordersErr) {
-        console.warn('Failed to load order stats for dashboard:', ordersErr)
+      if (statsRes.status === 'fulfilled') {
+        const parsed = extractObject(statsRes.value)
+        if (parsed) setStatsData(parsed)
       }
 
-      // Use the same vendor summary as Vendor Management so both screens display matching counts.
-      try {
-        const vendorsRes = await getAllVendors({ page: 1, limit: 10, search: '', accountStatus: '' })
-        const summary = vendorsRes?.data?.summary
-        if (summary) {
-          setVendorCounts({
-            total: summary.totalVendors,
-            active: summary.activeVendors,
-            inactive: summary.inactiveVendors
-          })
-        }
-      } catch (vendorErr) {
-        console.warn('Failed to load vendor stats for dashboard:', vendorErr)
-      }
+      const activityFeed = []
 
-      // Also fetch live admin counts and respect persistent overrides
-      try {
-        const adminsRes = await getAllAdmins()
-        const admins = Array.isArray(adminsRes?.data) ? adminsRes.data : (Array.isArray(adminsRes) ? adminsRes : [])
-        if (admins.length > 0) {
-          let overrides = {}
-          try {
-            overrides = JSON.parse(localStorage.getItem('admin_status_overrides') || '{}')
-          } catch {}
-
-          const total = admins.length
-          let active = 0
-          let inactive = 0
-
-          admins.forEach((admin, idx) => {
-            const rawId = admin.id || admin._id || admin.userId?._id || admin.userId?.id || `admin-${idx}`
-            const userId = admin.userId?._id || admin.userId?.id
-
-            let status = 'active'
-            if (rawId && overrides[rawId]) {
-              status = overrides[rawId]
-            } else if (userId && overrides[userId]) {
-              status = overrides[userId]
-            } else if (admin.userId?.isActive !== undefined && admin.userId?.isActive !== null) {
-              status = admin.userId.isActive ? 'active' : 'inactive'
-            } else if (admin.isActive !== undefined && admin.isActive !== null) {
-              status = admin.isActive ? 'active' : 'inactive'
-            } else if (admin.userId?.userStatus) {
-              status = admin.userId.userStatus.toString().toLowerCase() === 'inactive' ? 'inactive' : 'active'
-            } else if (admin.status && admin.status.toString().toLowerCase() !== 'pending') {
-              status = admin.status.toString().toLowerCase() === 'inactive' ? 'inactive' : 'active'
-            }
-
-            if (status === 'active') active++
-            else inactive++
-          })
-
-          const counts = { total, active, inactive }
-          setAdminCounts(counts)
-          localStorage.setItem('admin_counts_summary', JSON.stringify(counts))
-        }
-      } catch (adminErr) {
-        console.warn('Failed to load admin stats for dashboard:', adminErr)
-      }
-
-      // Also fetch live customer counts and respect persistent overrides
-      try {
-        const custRes = await getAllCustomers({ page: 1, limit: 100 })
-        const customers = Array.isArray(custRes?.data) ? custRes.data : (Array.isArray(custRes?.customers) ? custRes.customers : (Array.isArray(custRes) ? custRes : []))
-        if (customers.length > 0) {
-          let overrides = {}
-          try {
-            overrides = JSON.parse(localStorage.getItem('zyvora_customer_status_overrides') || '{}')
-          } catch {}
-
-          let active = 0
-          let blocked = 0
-
-          customers.forEach((c) => {
-            const status = resolveCustomerStatus(c, overrides)
-            if (status === 'active') active++
-            else blocked++
-          })
-
-          const counts = { total: customers.length, active, blocked }
-          setCustomerCounts(counts)
-          localStorage.setItem('customer_counts_summary', JSON.stringify(counts))
-        }
-      } catch (custErr) {
-        console.warn('Failed to load customer stats for dashboard:', custErr)
-      }
-
-      // Fetch every page so dashboard counts are not limited to the API's default page size.
-      try {
-        const pageSize = 1000
-        const extractProductList = (response) => {
-          const candidates = [response?.data?.products, response?.products, response?.data, response]
-          return candidates.find(Array.isArray) || []
-        }
-        const firstResponse = await getAllProducts({ page: 1, limit: pageSize })
-        const productsData = extractProductList(firstResponse)
-        const totalPages = Number(firstResponse?.pagination?.totalPages || firstResponse?.data?.pagination?.totalPages || 1)
-
-        for (let page = 2; page <= Math.min(totalPages, 100); page += 1) {
-          const pageResponse = await getAllProducts({ page, limit: pageSize })
-          productsData.push(...extractProductList(pageResponse))
-        }
-
-        let custom = []
-        try {
-          custom = JSON.parse(localStorage.getItem('zyvora_custom_products') || '[]')
-        } catch {}
-
-        const mergedMap = new Map()
-        custom.forEach((product, index) => {
-          const key = String(product._id || product.id || product.sku || product.SKU || product.name || `custom-${index}`)
-          mergedMap.set(key, product)
+      if (adminsRes.status === 'fulfilled') {
+        const admins = extractArray(adminsRes.value, ['admins', 'users'])
+        const total = Number(adminsRes.value?.pagination?.total ?? adminsRes.value?.data?.pagination?.total ?? admins.length)
+        let active = 0
+        let inactive = 0
+        admins.forEach((admin) => {
+          let status = 'active'
+          if (admin.userId?.isActive !== undefined && admin.userId?.isActive !== null) {
+            status = admin.userId.isActive ? 'active' : 'inactive'
+          } else if (admin.isActive !== undefined && admin.isActive !== null) {
+            status = admin.isActive ? 'active' : 'inactive'
+          } else if (admin.userId?.userStatus) {
+            status = String(admin.userId.userStatus).toLowerCase() === 'inactive' ? 'inactive' : 'active'
+          } else if (admin.status && String(admin.status).toLowerCase() !== 'pending') {
+            status = String(admin.status).toLowerCase() === 'inactive' ? 'inactive' : 'active'
+          }
+          if (status === 'active') active++
+          else inactive++
         })
-        productsData.forEach((product, index) => {
-          const key = String(product._id || product.id || product.sku || product.SKU || product.name || `product-${index}`)
-          if (!mergedMap.has(key)) mergedMap.set(key, product)
-        })
+        setAdminCounts({ total, active, inactive })
 
-        const list = Array.from(mergedMap.values())
+        admins.slice(0, 2).forEach((admin, idx) => {
+          const name = admin.fullName || admin.name || admin.userId?.name || admin.email || 'Admin'
+          const approval = String(admin.approvalStatus || admin.status || '').toUpperCase()
+          activityFeed.push({
+            id: `admin-${admin._id || admin.id || idx}`,
+            title: approval === 'PENDING' ? `Admin Approval Pending: ${name}` : `Admin Registered: ${name}`,
+            rawDate: admin.updatedAt || admin.createdAt || admin.joinedOn,
+            timestamp: formatTimestamp(admin.updatedAt || admin.createdAt || admin.joinedOn)
+          })
+        })
+      }
+
+      if (custRes.status === 'fulfilled') {
+        const customers = extractArray(custRes.value, ['customers', 'users'])
+        const total = Number(custRes.value?.pagination?.total ?? custRes.value?.data?.pagination?.total ?? customers.length)
+        let active = 0
+        let blocked = 0
+        customers.forEach((c) => {
+          const status = resolveCustomerStatus(c, {})
+          if (status === 'active') active++
+          else blocked++
+        })
+        setCustomerCounts({ total, active, blocked })
+
+        if (customers[0]) {
+          const c = customers[0]
+          activityFeed.push({
+            id: `cust-${c._id || c.id || 0}`,
+            title: `Customer Account: ${c.fullName || c.name || c.email || 'Customer'}`,
+            rawDate: c.updatedAt || c.createdAt,
+            timestamp: formatTimestamp(c.updatedAt || c.createdAt)
+          })
+        }
+      }
+
+      if (prodRes.status === 'fulfilled') {
+        const productsData = [...extractArray(prodRes.value, ['products'])]
+        const totalPages = Number(prodRes.value?.pagination?.totalPages || prodRes.value?.data?.pagination?.totalPages || 1)
+        for (let page = 2; page <= Math.min(totalPages, 25); page += 1) {
+          const pageResponse = await getAllProducts({ page, limit: 1000 })
+          if (seq !== fetchSeqRef.current) return
+          productsData.push(...extractArray(pageResponse, ['products']))
+        }
+
         let active = 0
         let inactive = 0
         let outOfStock = 0
+        let lowStock = 0
 
-        list.forEach(product => {
+        productsData.forEach((product) => {
           const status = String(product.status || '').toLowerCase()
           const stockValue = product.stockQuantity ?? product.stock ?? product.quantity ?? product.inventory?.quantity
           const stock = stockValue === undefined || stockValue === null ? Number.NaN : Number(stockValue)
@@ -253,26 +274,206 @@ function Dashboard({ onViewAllOrders, onNavigate }) {
             inactive++
           } else {
             active++
+            if (!Number.isNaN(stock) && stock > 0 && stock <= 10) {
+              lowStock++
+            }
           }
         })
 
-        const counts = { total: list.length, active, inactive, outOfStock }
-        setProductCounts(counts)
-        localStorage.setItem('product_counts_summary', JSON.stringify(counts))
-      } catch (prodErr) {
-        console.warn('Failed to load product stats for dashboard:', prodErr)
+        setProductCounts({
+          total: productsData.length,
+          active,
+          inactive,
+          outOfStock,
+          lowStock
+        })
       }
+
+      if (catRes.status === 'fulfilled') {
+        const cats = extractArray(catRes.value, ['categories'])
+        const total = Number(
+          catRes.value?.summary?.totalCategories ??
+          catRes.value?.data?.summary?.totalCategories ??
+          catRes.value?.pagination?.total ??
+          catRes.value?.data?.pagination?.total ??
+          cats.length
+        )
+        setCategoryCounts({ total })
+      }
+
+      if (vendorRes.status === 'fulfilled') {
+        const vendors = extractArray(vendorRes.value, ['vendors'])
+        const summary = vendorRes.value?.summary || vendorRes.value?.data?.summary
+        const total = Number(summary?.totalVendors ?? vendorRes.value?.pagination?.total ?? vendors.length)
+        let active = 0
+        let inactive = 0
+        if (summary?.activeVendors !== undefined && summary?.inactiveVendors !== undefined) {
+          active = Number(summary.activeVendors)
+          inactive = Number(summary.inactiveVendors)
+        } else {
+          vendors.forEach((v) => {
+            const st = String(v.accountStatus || v.status || v.userId?.userStatus || '').toUpperCase()
+            const isActive = v.isActive ?? v.userId?.isActive
+            if (isActive === false || st === 'INACTIVE' || st === 'SUSPENDED' || st === 'BLOCKED') inactive++
+            else active++
+          })
+        }
+        setVendorCounts({ total, active, inactive })
+
+        if (vendors[0]) {
+          const v = vendors[0]
+          const approval = String(v.approvalStatus || v.status || '').toUpperCase()
+          activityFeed.push({
+            id: `vendor-${v._id || v.id || 0}`,
+            title: approval === 'PENDING'
+              ? `Vendor Verification Pending: ${v.storeName || v.businessName || v.name || 'Vendor'}`
+              : `Vendor Updated: ${v.storeName || v.businessName || v.name || 'Vendor'}`,
+            rawDate: v.updatedAt || v.createdAt || v.joinedOn,
+            timestamp: formatTimestamp(v.updatedAt || v.createdAt || v.joinedOn)
+          })
+        }
+      }
+
+      if (offerCouponRes.status === 'fulfilled') {
+        const items = extractArray(offerCouponRes.value, ['offersCoupons', 'items', 'offers'])
+        const offers = items.filter((item) => String(item.type || '').toUpperCase() === 'OFFER')
+        const coupons = items.filter((item) => String(item.type || '').toUpperCase() === 'COUPON')
+        const isItemActive = (item) => {
+          const st = String(item.status || '').toUpperCase()
+          return st ? st === 'ACTIVE' : Boolean(item.isActive)
+        }
+        setOfferCouponCounts({
+          totalOffers: offers.length,
+          activeOffers: offers.filter(isItemActive).length,
+          totalCoupons: coupons.length,
+          activeCoupons: coupons.filter(isItemActive).length
+        })
+      }
+
+      if (orderRes.status === 'fulfilled') {
+        const orders = extractArray(orderRes.value, ['orders'])
+        const summary = orderRes.value?.summary || orderRes.value?.data?.summary
+        let pending = 0
+        let processing = 0
+        let delivered = 0
+        let cancelled = 0
+
+        orders.forEach((o) => {
+          const st = String(o.orderStatus || o.status || '').toLowerCase()
+          if (st.includes('cancel') || st.includes('reject')) cancelled++
+          else if (st.includes('deliver') || st.includes('complet')) delivered++
+          else if (st.includes('process') || st.includes('pack') || st.includes('ship') || st.includes('transit') || st.includes('confirm')) processing++
+          else pending++
+        })
+
+        setOrderSummaryCounts({
+          total: Number(summary?.totalOrders ?? orderRes.value?.pagination?.total ?? orderRes.value?.data?.pagination?.total ?? orders.length),
+          pending: Number(summary?.pendingOrders ?? pending),
+          processing: Number(summary?.processingOrders ?? processing),
+          delivered: Number(summary?.deliveredOrders ?? delivered),
+          cancelled: Number(summary?.cancelledOrders ?? cancelled)
+        })
+
+        const mappedRecent = orders.slice(0, 5).map((o, idx) => {
+          const rawId = o._id || o.id
+          const displayId = o.orderNumber || o.orderId || (rawId ? `#${String(rawId).slice(-6).toUpperCase()}` : `#ORD_${idx + 1}`)
+          const custObj = o.customerId || o.userId || o.customer
+          const customerName =
+            (custObj && typeof custObj === 'object' ? (custObj.fullName || custObj.name || custObj.email) : null) ||
+            o.customerName ||
+            o.shippingAddress?.fullName ||
+            'Customer'
+          const rawStatus = String(o.orderStatus || o.status || 'Pending')
+          const statusNorm = rawStatus.toLowerCase().replace(/\s+/g, '-')
+          const amountVal = Number(o.totalAmount ?? o.grandTotal ?? o.finalAmount ?? o.amount ?? 0)
+          const itemsArr = Array.isArray(o.items) ? o.items : (Array.isArray(o.products) ? o.products : [])
+          const itemsSummary = itemsArr.length > 0
+            ? itemsArr.map((it) => `${it.productName || it.name || it.productId?.title || it.productId?.name || 'Item'} x ${it.quantity ?? it.qty ?? 1}`).join(', ')
+            : '—'
+          const addr = o.shippingAddress && typeof o.shippingAddress === 'object'
+            ? [o.shippingAddress.addressLine1 || o.shippingAddress.street, o.shippingAddress.city, o.shippingAddress.state, o.shippingAddress.pincode].filter(Boolean).join(', ')
+            : (typeof o.shippingAddress === 'string' ? o.shippingAddress : '—')
+
+          return {
+            rawId,
+            id: displayId,
+            customer: customerName,
+            time: formatRelativeTime(o.createdAt || o.orderDate),
+            amount: `₹ ${amountVal.toLocaleString('en-IN')}`,
+            status: statusNorm,
+            statusLabel: rawStatus,
+            items: itemsSummary,
+            payment: o.paymentMethod || o.paymentMode || '—',
+            address: addr || '—'
+          }
+        })
+        setRecentOrders(mappedRecent)
+
+        orders.slice(0, 2).forEach((o, idx) => {
+          activityFeed.push({
+            id: `order-${o._id || o.id || idx}`,
+            title: `Order ${o.orderNumber || o.orderId || ''} - ${o.orderStatus || o.status || 'Updated'}`.trim(),
+            rawDate: o.updatedAt || o.createdAt || o.orderDate,
+            timestamp: formatTimestamp(o.updatedAt || o.createdAt || o.orderDate)
+          })
+        })
+      }
+
+      const payStatsObj = payStatsRes.status === 'fulfilled' ? extractObject(payStatsRes.value) : null
+      const payRevObj = payRevRes.status === 'fulfilled' ? extractObject(payRevRes.value) : null
+      if (payStatsObj || payRevObj) {
+        const rev = payRevObj?.totalRevenue ?? payRevObj?.revenue ?? payStatsObj?.totalRevenue ?? payStatsObj?.paidAmount ?? payStatsObj?.totalAmount ?? 0
+        const sales = payRevObj?.netRevenue ?? payRevObj?.totalSales ?? payStatsObj?.totalSales ?? rev
+        const totalPay = payStatsObj?.totalPayments ?? payStatsObj?.total ?? 0
+        const successPay = payStatsObj?.paidCount ?? payStatsObj?.successPayments ?? payStatsObj?.completed ?? payStatsObj?.paid ?? 0
+        const refundedPay = payStatsObj?.refundedCount ?? payStatsObj?.refundedPayments ?? payStatsObj?.refunded ?? 0
+        setPaymentSummary({
+          totalRevenue: Number(rev || 0),
+          totalSales: Number(sales || 0),
+          totalPayments: Number(totalPay || 0),
+          successPayments: Number(successPay || 0),
+          refundedPayments: Number(refundedPay || 0)
+        })
+      }
+
+      activityFeed.sort((a, b) => {
+        const ta = a.rawDate ? new Date(a.rawDate).getTime() : 0
+        const tb = b.rawDate ? new Date(b.rawDate).getTime() : 0
+        return (Number.isNaN(tb) ? 0 : tb) - (Number.isNaN(ta) ? 0 : ta)
+      })
+      setRecentActivities(activityFeed.slice(0, 5))
     } catch (err) {
+      if (seq !== fetchSeqRef.current) return
       console.error('Failed to fetch dashboard stats:', err)
       setError(err?.response?.data?.message || 'Failed to fetch live stats')
     } finally {
-      setLoading(false)
+      if (seq === fetchSeqRef.current) {
+        setLoading(false)
+      }
     }
   }
 
   useEffect(() => {
     fetchStats()
   }, [])
+
+  const formatMetric = (primary, fallback = undefined) => {
+    const val = primary !== undefined && primary !== null
+      ? primary
+      : (fallback !== undefined && fallback !== null ? fallback : null)
+    if (val === null) return loading ? '...' : '0'
+    const num = Number(val)
+    return Number.isNaN(num) ? '0' : num.toLocaleString('en-IN')
+  }
+
+  const formatCurrencyMetric = (primary, fallback = undefined) => {
+    const val = primary !== undefined && primary !== null
+      ? primary
+      : (fallback !== undefined && fallback !== null ? fallback : null)
+    if (val === null) return loading ? '...' : '₹ 0'
+    const num = Number(val)
+    return Number.isNaN(num) ? '₹ 0' : `₹ ${num.toLocaleString('en-IN')}`
+  }
 
   const statSections = [
     {
@@ -281,35 +482,35 @@ function Dashboard({ onViewAllOrders, onNavigate }) {
         { 
           id: 'total-orders', 
           label: 'Total Orders', 
-          value: orderCounts?.totalOrders !== undefined ? Number(orderCounts.totalOrders).toLocaleString() : '—',
+          value: formatMetric(orderSummaryCounts?.total, statsData?.totalOrders), 
           icon: ShoppingBag, 
           colorClass: 'plum' 
         },
         { 
           id: 'pending-orders', 
           label: 'Pending Orders', 
-          value: orderCounts?.pendingOrders !== undefined ? Number(orderCounts.pendingOrders).toLocaleString() : '—',
+          value: formatMetric(orderSummaryCounts?.pending, statsData?.pendingOrders), 
           icon: Clock, 
           colorClass: 'plum' 
         },
         { 
           id: 'processing-orders', 
           label: 'Processing Orders', 
-          value: orderCounts?.processingOrders !== undefined ? Number(orderCounts.processingOrders).toLocaleString() : '—',
+          value: formatMetric(orderSummaryCounts?.processing, statsData?.processingOrders), 
           icon: Package, 
           colorClass: 'plum' 
         },
         { 
           id: 'delivered-orders', 
           label: 'Delivered Orders', 
-          value: orderCounts?.deliveredOrders !== undefined ? Number(orderCounts.deliveredOrders).toLocaleString() : '—',
+          value: formatMetric(orderSummaryCounts?.delivered, statsData?.deliveredOrders), 
           icon: CheckCircle2, 
           colorClass: 'plum' 
         },
         { 
           id: 'cancelled-orders', 
           label: 'Cancelled Orders', 
-          value: orderCounts?.cancelledOrders !== undefined ? Number(orderCounts.cancelledOrders).toLocaleString() : '—',
+          value: formatMetric(orderSummaryCounts?.cancelled, statsData?.cancelledOrders), 
           icon: XCircle, 
           colorClass: 'plum' 
         }
@@ -321,7 +522,7 @@ function Dashboard({ onViewAllOrders, onNavigate }) {
         { 
           id: 'total-products', 
           label: 'Total Products', 
-          value: productCounts?.total !== undefined ? Number(productCounts.total).toLocaleString() : (statsData?.totalProducts !== undefined ? Number(statsData.totalProducts).toLocaleString() : '500'), 
+          value: formatMetric(productCounts?.total, statsData?.totalProducts), 
           icon: Package, 
           colorClass: 'plum',
           filterVal: 'all',
@@ -331,7 +532,7 @@ function Dashboard({ onViewAllOrders, onNavigate }) {
         { 
           id: 'active-products', 
           label: 'Active Products', 
-          value: productCounts?.active !== undefined ? Number(productCounts.active).toLocaleString() : (statsData?.activeProducts !== undefined ? Number(statsData.activeProducts).toLocaleString() : '448'), 
+          value: formatMetric(productCounts?.active, statsData?.activeProducts), 
           icon: CheckCircle2, 
           colorClass: 'plum',
           filterVal: 'active',
@@ -341,7 +542,7 @@ function Dashboard({ onViewAllOrders, onNavigate }) {
         { 
           id: 'inactive-products', 
           label: 'Inactive Products', 
-          value: productCounts?.inactive !== undefined ? Number(productCounts.inactive).toLocaleString() : (statsData?.inactiveProducts !== undefined ? Number(statsData.inactiveProducts).toLocaleString() : '3'), 
+          value: formatMetric(productCounts?.inactive, statsData?.inactiveProducts), 
           icon: Clock, 
           colorClass: 'plum',
           filterVal: 'inactive',
@@ -351,7 +552,7 @@ function Dashboard({ onViewAllOrders, onNavigate }) {
         { 
           id: 'outofstock-products', 
           label: 'Out Of Stock', 
-          value: productCounts?.outOfStock !== undefined ? Number(productCounts.outOfStock).toLocaleString() : (statsData?.outOfStockProducts !== undefined ? Number(statsData.outOfStockProducts).toLocaleString() : '49'), 
+          value: formatMetric(productCounts?.outOfStock, statsData?.outOfStockProducts), 
           icon: XCircle, 
           colorClass: 'plum',
           filterVal: 'out-of-stock',
@@ -366,28 +567,28 @@ function Dashboard({ onViewAllOrders, onNavigate }) {
         { 
           id: 'total-skus', 
           label: 'Total SKUs', 
-          value: productCounts?.total !== undefined ? Number(productCounts.total).toLocaleString() : (statsData?.totalProducts !== undefined ? Number(statsData.totalProducts).toLocaleString() : '500'), 
+          value: formatMetric(productCounts?.total, statsData?.totalProducts), 
           icon: Package, 
           colorClass: 'plum' 
         },
         { 
           id: 'low-stock', 
           label: 'Low Stock', 
-          value: '18', 
+          value: formatMetric(productCounts?.lowStock, statsData?.lowStockProducts), 
           icon: Clock, 
           colorClass: 'plum' 
         },
         { 
           id: 'out-of-stock-inv', 
           label: 'Out of Stock', 
-          value: productCounts?.outOfStock !== undefined ? Number(productCounts.outOfStock).toLocaleString() : (statsData?.outOfStockProducts !== undefined ? Number(statsData.outOfStockProducts).toLocaleString() : '49'), 
+          value: formatMetric(productCounts?.outOfStock, statsData?.outOfStockProducts), 
           icon: XCircle, 
           colorClass: 'plum' 
         },
         { 
           id: 'total-categories', 
           label: 'Total Categories', 
-          value: '19', 
+          value: formatMetric(categoryCounts?.total, statsData?.totalCategories), 
           icon: Layers, 
           colorClass: 'plum' 
         }
@@ -399,7 +600,7 @@ function Dashboard({ onViewAllOrders, onNavigate }) {
         { 
           id: 'total-customers', 
           label: 'Total Customers', 
-          value: customerCounts?.total !== undefined ? Number(customerCounts.total).toLocaleString() : (statsData?.totalCustomers !== undefined ? Number(statsData.totalCustomers).toLocaleString() : '30'), 
+          value: formatMetric(customerCounts?.total, statsData?.totalCustomers), 
           icon: Users, 
           colorClass: 'plum',
           filterVal: 'all',
@@ -408,7 +609,7 @@ function Dashboard({ onViewAllOrders, onNavigate }) {
         { 
           id: 'active-customers', 
           label: 'Active Customers', 
-          value: customerCounts?.active !== undefined ? Number(customerCounts.active).toLocaleString() : '16', 
+          value: formatMetric(customerCounts?.active, statsData?.activeCustomers), 
           icon: UserCheck, 
           colorClass: 'plum',
           filterVal: 'active',
@@ -417,7 +618,7 @@ function Dashboard({ onViewAllOrders, onNavigate }) {
         { 
           id: 'blocked-customers', 
           label: 'Blocked Customers', 
-          value: customerCounts?.blocked !== undefined ? Number(customerCounts.blocked).toLocaleString() : '14', 
+          value: formatMetric(customerCounts?.blocked, statsData?.blockedCustomers), 
           icon: ShieldAlert, 
           colorClass: 'plum',
           filterVal: 'blocked',
@@ -426,23 +627,35 @@ function Dashboard({ onViewAllOrders, onNavigate }) {
         { 
           id: 'total-vendors', 
           label: 'Total Vendors', 
-          value: vendorCounts?.total !== undefined ? Number(vendorCounts.total).toLocaleString() : '—',
+          value: formatMetric(vendorCounts?.total, statsData?.totalVendors), 
           icon: Store, 
           colorClass: 'plum' 
         },
-        { id: 'active-vendors', label: 'Active Vendors', value: vendorCounts?.active !== undefined ? Number(vendorCounts.active).toLocaleString() : '—', icon: UserCheck, colorClass: 'plum' },
-        { id: 'inactive-vendors', label: 'Inactive Vendors', value: vendorCounts?.inactive !== undefined ? Number(vendorCounts.inactive).toLocaleString() : '—', icon: UserMinus, colorClass: 'plum' },
+        { 
+          id: 'active-vendors', 
+          label: 'Active Vendors', 
+          value: formatMetric(vendorCounts?.active, statsData?.activeVendors), 
+          icon: UserCheck, 
+          colorClass: 'plum' 
+        },
+        { 
+          id: 'inactive-vendors', 
+          label: 'Inactive Vendors', 
+          value: formatMetric(vendorCounts?.inactive, statsData?.inactiveVendors), 
+          icon: UserMinus, 
+          colorClass: 'plum' 
+        },
         { 
           id: 'total-admins', 
           label: 'Total Admins', 
-          value: adminCounts?.total !== undefined ? Number(adminCounts.total).toLocaleString() : (statsData?.totalAdmins !== undefined ? Number(statsData.totalAdmins).toLocaleString() : '32'), 
+          value: formatMetric(adminCounts?.total, statsData?.totalAdmins), 
           icon: Users, 
           colorClass: 'plum' 
         },
         { 
           id: 'active-admins', 
           label: 'Active Admins', 
-          value: adminCounts?.active !== undefined ? Number(adminCounts.active).toLocaleString() : '25', 
+          value: formatMetric(adminCounts?.active, statsData?.activeAdmins), 
           icon: UserCheck, 
           colorClass: 'plum' 
         }
@@ -451,82 +664,40 @@ function Dashboard({ onViewAllOrders, onNavigate }) {
     {
       title: "Offers & Coupons",
       items: [
-        { id: 'total-offers', label: 'Total Offers', value: '8', icon: Tag, colorClass: 'plum' },
-        { id: 'active-offers', label: 'Active Offers', value: '3', icon: CheckCircle2, colorClass: 'plum' },
-        { id: 'total-coupons', label: 'Total Coupons', value: '8', icon: Ticket, colorClass: 'plum' },
-        { id: 'active-coupons', label: 'Active Coupons', value: '3', icon: Clock, colorClass: 'plum' }
+        { id: 'total-offers', label: 'Total Offers', value: formatMetric(offerCouponCounts?.totalOffers, statsData?.totalOffers), icon: Tag, colorClass: 'plum' },
+        { id: 'active-offers', label: 'Active Offers', value: formatMetric(offerCouponCounts?.activeOffers, statsData?.activeOffers), icon: CheckCircle2, colorClass: 'plum' },
+        { id: 'total-coupons', label: 'Total Coupons', value: formatMetric(offerCouponCounts?.totalCoupons, statsData?.totalCoupons), icon: Ticket, colorClass: 'plum' },
+        { id: 'active-coupons', label: 'Active Coupons', value: formatMetric(offerCouponCounts?.activeCoupons, statsData?.activeCoupons), icon: Clock, colorClass: 'plum' }
       ]
     },
     {
       title: "Reports & Payments",
       items: [
-        { id: 'total-revenue', label: 'Total Revenue', value: '₹ 5,56,879', icon: TrendingUp, colorClass: 'plum' },
-        { id: 'total-sales', label: 'Total Sales', value: '₹ 1,88,879', icon: FileText, colorClass: 'plum' },
-        { id: 'total-payments', label: 'Total Payments', value: '120', icon: DollarSign, colorClass: 'plum' },
-        { id: 'success-payments', label: 'Success Payments', value: '110', icon: CheckCircle2, colorClass: 'plum' },
-        { id: 'refunded-payments', label: 'Refunded Payments', value: '10', icon: AlertTriangle, colorClass: 'plum' }
+        { id: 'total-revenue', label: 'Total Revenue', value: formatCurrencyMetric(paymentSummary?.totalRevenue, statsData?.totalRevenue), icon: TrendingUp, colorClass: 'plum' },
+        { id: 'total-sales', label: 'Total Sales', value: formatCurrencyMetric(paymentSummary?.totalSales, statsData?.totalSales), icon: FileText, colorClass: 'plum' },
+        { id: 'total-payments', label: 'Total Payments', value: formatMetric(paymentSummary?.totalPayments, statsData?.totalPayments), icon: DollarSign, colorClass: 'plum' },
+        { id: 'success-payments', label: 'Success Payments', value: formatMetric(paymentSummary?.successPayments, statsData?.successPayments), icon: CheckCircle2, colorClass: 'plum' },
+        { id: 'refunded-payments', label: 'Refunded Payments', value: formatMetric(paymentSummary?.refundedPayments, statsData?.refundedPayments), icon: AlertTriangle, colorClass: 'plum' }
       ]
     }
   ]
 
-  const recentOrders = [
-    {
-      id: '#ORD_001',
-      customer: 'John Doe',
-      time: '2h ago',
-      amount: '₹ 12,000',
-      status: 'delivered',
-      statusLabel: 'Delivered',
-      items: 'Winter Wool Jacket x 1, Casual Jeans x 1',
-      payment: 'UPI / NetBanking',
-      address: '74, Park Street, Kolkata, WB'
-    },
-    {
-      id: '#ORD_002',
-      customer: 'Jane Smith',
-      time: '4h ago',
-      amount: '₹ 45,000',
-      status: 'out-of-delivery',
-      statusLabel: 'Out Of Delivery',
-      items: 'Vellore Silk Saree x 2, Gold Plated Bangles x 1',
-      payment: 'Credit Card',
-      address: 'Flat 402, Lotus Residency, Pune, MH'
-    },
-    {
-      id: '#ORD_003',
-      customer: 'Sumeer Raj',
-      time: '6h ago',
-      amount: '₹ 8,000',
-      status: 'pending',
-      statusLabel: 'Pending',
-      items: 'Leather Belt x 1, Sports Shoes x 1',
-      payment: 'Cash on Delivery',
-      address: 'H.No 12-B, Sector 15, Noida, UP'
-    },
-  ]
-
-  const recentActivities = [
-    {
-      id: 1,
-      title: 'New Vendor Verification Pending',
-      timestamp: 'Jan 15, 2026 11:23 PM',
-    },
-    {
-      id: 2,
-      title: 'Admin Logged In',
-      timestamp: 'Feb 15, 2026 12:40 AM',
-    },
-    {
-      id: 3,
-      title: 'Order Delivered',
-      timestamp: 'Mar 26, 2026 03:15 PM',
-    },
-    {
-      id: 4,
-      title: 'New Customer Logged in',
-      timestamp: 'Apr 02, 2026 09:12 AM',
+  const handleAcceptOrder = async () => {
+    if (!selectedOrder?.rawId) {
+      setSelectedOrder(null)
+      return
     }
-  ]
+    try {
+      setAcceptingOrder(true)
+      await updateOrderStatus(selectedOrder.rawId, 'Confirmed')
+      setSelectedOrder(null)
+      await fetchStats()
+    } catch (err) {
+      setError(err?.response?.data?.message || err?.message || 'Failed to update order status.')
+    } finally {
+      setAcceptingOrder(false)
+    }
+  }
 
   return (
     <div className="dashboard-view">
@@ -545,6 +716,42 @@ function Dashboard({ onViewAllOrders, onNavigate }) {
           <span>{loading ? 'Fetching...' : 'Refresh Stats'}</span>
         </button>
       </div>
+
+      {error && (
+        <div
+          style={{
+            marginBottom: '18px',
+            padding: '12px 16px',
+            borderRadius: '10px',
+            backgroundColor: '#fef2f2',
+            border: '1px solid #fecaca',
+            color: '#991b1b',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: '12px',
+            fontSize: '13px'
+          }}
+        >
+          <span>{error}</span>
+          <button
+            type="button"
+            onClick={fetchStats}
+            style={{
+              background: '#fff',
+              border: '1px solid #fca5a5',
+              color: '#991b1b',
+              borderRadius: '6px',
+              padding: '4px 10px',
+              cursor: 'pointer',
+              fontSize: '12px',
+              fontWeight: 600
+            }}
+          >
+            Retry
+          </button>
+        </div>
+      )}
 
       {/* Render all metrics grouped by section */}
       {statSections.map((section, idx) => (
@@ -605,26 +812,32 @@ function Dashboard({ onViewAllOrders, onNavigate }) {
           </div>
 
           <div className="orders-list">
-            {recentOrders.map((order) => (
-              <div 
-                key={order.id} 
-                className="order-row-item interactive-order" 
-                onClick={() => setSelectedOrder(order)}
-                style={{ cursor: 'pointer' }}
-              >
-                <div className="order-meta-info">
-                  <div className="order-number">{order.id}</div>
-                  <div className="order-customer">{order.customer}</div>
-                  <div className="order-time">{order.time}</div>
-                </div>
-                <div className="order-finance-status">
-                  <div className="order-amount">{order.amount}</div>
-                  <span className={`order-badge ${order.status}`}>
-                    {order.statusLabel}
-                  </span>
-                </div>
+            {recentOrders.length === 0 ? (
+              <div style={{ padding: '20px 0', color: '#78909c', fontSize: '13px', textAlign: 'center' }}>
+                {loading ? 'Loading recent orders...' : 'No recent orders found.'}
               </div>
-            ))}
+            ) : (
+              recentOrders.map((order) => (
+                <div 
+                  key={order.rawId || order.id} 
+                  className="order-row-item interactive-order" 
+                  onClick={() => setSelectedOrder(order)}
+                  style={{ cursor: 'pointer' }}
+                >
+                  <div className="order-meta-info">
+                    <div className="order-number">{order.id}</div>
+                    <div className="order-customer">{order.customer}</div>
+                    <div className="order-time">{order.time}</div>
+                  </div>
+                  <div className="order-finance-status">
+                    <div className="order-amount">{order.amount}</div>
+                    <span className={`order-badge ${order.status}`}>
+                      {order.statusLabel}
+                    </span>
+                  </div>
+                </div>
+              ))
+            )}
           </div>
         </div>
 
@@ -638,12 +851,18 @@ function Dashboard({ onViewAllOrders, onNavigate }) {
           </p>
 
           <div className="activities-list">
-            {recentActivities.map((act) => (
-              <div key={act.id} className="activity-item">
-                <div className="activity-title">{act.title}</div>
-                <div className="activity-timestamp">{act.timestamp}</div>
+            {recentActivities.length === 0 ? (
+              <div style={{ padding: '20px 0', color: '#78909c', fontSize: '13px', textAlign: 'center' }}>
+                {loading ? 'Loading recent activities...' : 'No recent activity recorded.'}
               </div>
-            ))}
+            ) : (
+              recentActivities.map((act) => (
+                <div key={act.id} className="activity-item">
+                  <div className="activity-title">{act.title}</div>
+                  <div className="activity-timestamp">{act.timestamp}</div>
+                </div>
+              ))
+            )}
           </div>
         </div>
       </div>
@@ -697,12 +916,10 @@ function Dashboard({ onViewAllOrders, onNavigate }) {
               <button 
                 type="button" 
                 className="modal-btn submit-btn" 
-                onClick={() => {
-                  alert(`Processing order ${selectedOrder.id}...`)
-                  setSelectedOrder(null)
-                }}
+                disabled={acceptingOrder}
+                onClick={handleAcceptOrder}
               >
-                Accept Order
+                {acceptingOrder ? 'Updating...' : 'Accept Order'}
               </button>
             </div>
           </div>

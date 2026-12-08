@@ -125,23 +125,27 @@ export default function BusinessPlansManagement({ onNavigate }) {
         status: statusFilter === 'ALL' ? '' : statusFilter
       })
 
-      if (
-        !Array.isArray(response?.data) ||
-        !response.summary ||
-        typeof response.summary !== 'object' ||
-        !response.pagination ||
-        typeof response.pagination !== 'object'
-      ) {
+      const plansList = Array.isArray(response?.data)
+        ? response.data
+        : (Array.isArray(response?.data?.plans)
+            ? response.data.plans
+            : (Array.isArray(response?.plans) ? response.plans : null))
+      const summaryObj = (response?.summary && typeof response.summary === 'object')
+        ? response.summary
+        : (response?.data?.summary && typeof response.data.summary === 'object' ? response.data.summary : null)
+      const paginationObj = (response?.pagination && typeof response.pagination === 'object')
+        ? response.pagination
+        : (response?.data?.pagination && typeof response.data.pagination === 'object' ? response.data.pagination : null)
+
+      if (!Array.isArray(plansList)) {
         throw new Error('The Vendor Business Plans API returned an unexpected response.')
-      }
-      if (!searchQuery && cycleFilter === 'ALL' && statusFilter === 'ALL') {
-        setSummary(response.summary)
       }
 
       if (requestId !== fetchRequestRef.current) return
 
-      setPlans(response.data)
-      setPagination(response.pagination)
+      setSummary(summaryObj)
+      setPlans(plansList)
+      setPagination(paginationObj || { page: requestedPage, limit: itemsPerPage, total: plansList.length, totalPages: 1 })
       if (isManualRefresh) showAlert('Business plans reloaded from live server.', 'success')
     } catch (err) {
       if (requestId !== fetchRequestRef.current) return
@@ -208,23 +212,23 @@ export default function BusinessPlansManagement({ onNavigate }) {
   const handleOpenEditModal = (plan) => {
     setEditingPlan(plan)
     setFormData({
-      planKey: plan.planKey || 'PREMIUM',
+      planKey: plan.planKey || 'STARTER',
       name: plan.name || '',
-      billingCycle: plan.billingCycle || 'YEARLY',
-      price: plan.price !== undefined ? plan.price : 3999,
+      billingCycle: plan.billingCycle || 'MONTHLY',
+      price: plan.price ?? '',
       currency: plan.currency || 'INR',
-      durationDays: plan.durationDays !== undefined ? plan.durationDays : 365,
-      registrationCharges: plan.registrationCharges !== undefined ? plan.registrationCharges : 35,
-      commissionPercent: plan.commissionPercent !== undefined ? plan.commissionPercent : 5,
-      payoutCycleDays: plan.payoutCycleDays !== undefined ? plan.payoutCycleDays : 5,
-      deliveryDiscountPercent: plan.deliveryDiscountPercent !== undefined ? plan.deliveryDiscountPercent : 45,
-      adsCredit: plan.adsCredit !== undefined ? plan.adsCredit : 0,
+      durationDays: plan.durationDays ?? '',
+      registrationCharges: plan.registrationCharges ?? '',
+      commissionPercent: plan.commissionPercent ?? '',
+      payoutCycleDays: plan.payoutCycleDays ?? '',
+      deliveryDiscountPercent: plan.deliveryDiscountPercent ?? '',
+      adsCredit: plan.adsCredit ?? 0,
       premiumBadge: Boolean(plan.premiumBadge),
       analyticsDashboard: Boolean(plan.analyticsDashboard),
       unlimitedListings: Boolean(plan.unlimitedListings),
       priorityPlacement: Boolean(plan.priorityPlacement),
       dedicatedAccountManager: Boolean(plan.dedicatedAccountManager),
-      vendorSupport: plan.vendorSupport || '24x7 vendor support',
+      vendorSupport: plan.vendorSupport ?? '',
       description: plan.description || '',
       features: Array.isArray(plan.features) ? [...plan.features] : [],
       isActive: plan.isActive !== undefined ? Boolean(plan.isActive) : true
@@ -237,8 +241,8 @@ export default function BusinessPlansManagement({ onNavigate }) {
   // Open Quick Price Update Modal (PUT /api/super-admin/vendor-business-plans/:id)
   const handleOpenQuickPriceModal = (plan) => {
     setQuickEditPlan(plan)
-    setQuickPrice(plan.price !== undefined ? plan.price : 599)
-    setQuickRegCharges(plan.registrationCharges !== undefined ? plan.registrationCharges : 50)
+    setQuickPrice(plan.price ?? '')
+    setQuickRegCharges(plan.registrationCharges ?? '')
   }
 
   // Handle Quick Price & Registration Charges PUT update
@@ -247,38 +251,19 @@ export default function BusinessPlansManagement({ onNavigate }) {
     if (!quickEditPlan) return
     setQuickSubmitting(true)
 
-    const id = quickEditPlan._id || quickEditPlan.idik
-    const quickEditIndex = plans.findIndex(p => p === quickEditPlan)
+    const id = quickEditPlan._id || quickEditPlan.id
     const payload = {
       price: Number(quickPrice),
       registrationCharges: Number(quickRegCharges)
     }
-    const optimisticPlan = { ...quickEditPlan, ...payload, updatedAt: new Date().toISOString() }
-    setPlans(prev => prev.map((p, index) => (index === quickEditIndex ? optimisticPlan : p)))
 
     try {
-      let updatedRecord = null
-      try {
-        const res = await updateVendorBusinessPlan(id, payload)
-        if (res?.data && typeof res.data === 'object') {
-          updatedRecord = Array.isArray(res.data) ? res.data[0] : res.data
-        }
-      } catch (apiErr) {
-        console.warn('API update failed; proceeding with local update:', apiErr.message)
-      }
-
-      const finalPlan = {
-        ...quickEditPlan,
-        ...payload,
-        ...(updatedRecord || {}),
-        updatedAt: updatedRecord?.updatedAt || new Date().toISOString()
-      }
-
-      setPlans(prev => prev.map((p, index) => (index === quickEditIndex ? finalPlan : p)))
+      await updateVendorBusinessPlan(id, payload)
       showAlert('Vendor business plan updated successfully.', 'success')
       setQuickEditPlan(null)
+      await fetchPlans()
     } catch (err) {
-      showAlert('Failed to update plan: ' + err.message, 'error')
+      showAlert('Failed to update plan: ' + (err?.response?.data?.message || err?.message), 'error')
     } finally {
       setQuickSubmitting(false)
     }
@@ -351,8 +336,8 @@ export default function BusinessPlansManagement({ onNavigate }) {
       currency: formData.currency || 'INR',
       durationDays: Number(formData.durationDays) || (validBillingCycle === 'YEARLY' ? 365 : 30),
       registrationCharges: Number(formData.registrationCharges) || 0,
-      commissionPercent: Number(formData.commissionPercent) !== undefined && !isNaN(Number(formData.commissionPercent)) ? Number(formData.commissionPercent) : 5,
-      payoutCycleDays: Number(formData.payoutCycleDays) !== undefined && !isNaN(Number(formData.payoutCycleDays)) ? Number(formData.payoutCycleDays) : 5,
+      commissionPercent: formData.commissionPercent !== '' && formData.commissionPercent !== null && formData.commissionPercent !== undefined && !isNaN(Number(formData.commissionPercent)) ? Number(formData.commissionPercent) : 5,
+      payoutCycleDays: formData.payoutCycleDays !== '' && formData.payoutCycleDays !== null && formData.payoutCycleDays !== undefined && !isNaN(Number(formData.payoutCycleDays)) ? Number(formData.payoutCycleDays) : 5,
       deliveryDiscountPercent: Number(formData.deliveryDiscountPercent) || 0,
       adsCredit: Number(formData.adsCredit) || 0,
       premiumBadge: Boolean(formData.premiumBadge),
@@ -407,6 +392,7 @@ export default function BusinessPlansManagement({ onNavigate }) {
       }
 
       setIsCreateModalOpen(false)
+      await fetchPlans()
     } catch (err) {
       if (optimisticPlanId) {
         setPlans(prev => prev.filter(p => (p._id || p.id) !== optimisticPlanId))
@@ -424,55 +410,33 @@ export default function BusinessPlansManagement({ onNavigate }) {
 
   // Toggle Active/Inactive (PATCH /api/super-admin/vendor-business-plans/:id/status)
   const handleToggleStatus = async (plan) => {
-    const planIndex = plans.findIndex(p => p === plan)
     const newStatus = !plan.isActive
-    const id = plan._id
+    const id = plan._id || plan.id
+    if (!id) return
     try {
       await updateVendorBusinessPlanStatus(id, newStatus)
       await fetchPlans()
-      let apiMessage = null
-      let updatedData = null
-      try {
-        const res = await updateVendorBusinessPlanStatus(id, newStatus)
-        if (res?.message) apiMessage = res.message
-        if (res?.data) updatedData = Array.isArray(res.data) ? res.data[0] : res.data
-      } catch (e) {
-        console.warn('Status toggle API warning:', e.message)
-      }
-
-      setPlans(prev =>
-        prev.map((p, index) => {
-          if (index === planIndex) {
-            return {
-              ...p,
-              ...(updatedData || {}),
-              isActive: newStatus,
-              updatedAt: updatedData?.updatedAt || new Date().toISOString()
-            }
-          }
-          return p
-        })
-      )
       showAlert(
         newStatus ? 'Vendor business plan activated successfully.' : 'Vendor business plan deactivated successfully.',
         'success'
       )
     } catch (err) {
-      showAlert('Could not update status: ' + err.message, 'error')
+      showAlert('Could not update status: ' + (err?.response?.data?.message || err?.message), 'error')
     }
   }
 
   // Delete Plan
   const handleDeletePlanConfirm = async () => {
     if (!deletingPlan) return
-    const idToDelete = deletingPlan._id
+    const idToDelete = deletingPlan._id || deletingPlan.id
+    if (!idToDelete) return
     try {
       await deleteVendorBusinessPlan(idToDelete)
       await fetchPlans()
       showAlert(`Business Plan "${deletingPlan.name}" deleted.`, 'success')
       setDeletingPlan(null)
     } catch (err) {
-      showAlert('Could not delete plan: ' + err.message, 'error')
+      showAlert('Could not delete plan: ' + (err?.response?.data?.message || err?.message), 'error')
     }
   }
 
@@ -645,12 +609,6 @@ export default function BusinessPlansManagement({ onNavigate }) {
         <div className="plans-loading-state" role="status">
           <RotateCw size={20} className="plans-loading-icon" />
           <span>Loading vendor business plans...</span>
-        </div>
-      ) : plans.length === 0 ? (
-        <div className="plans-empty-state">
-          <Briefcase size={44} />
-          <h3>Loading business plans</h3>
-          <p>Fetching the latest plans…</p>
         </div>
       ) : filteredPlans.length === 0 ? (
         <div className="plans-empty-state">

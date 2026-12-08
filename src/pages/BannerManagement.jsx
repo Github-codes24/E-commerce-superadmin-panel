@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Image, Layers, Plus, Search, Pencil, Trash2, X, Upload, ExternalLink, CalendarDays } from 'lucide-react'
 import { createSuperAdminBanner, deleteSuperAdminBanner, getAllCategories, getSuperAdminBanners, updateSuperAdminBanner, updateSuperAdminBannerStatus } from '../services/superAdminService'
 import './BannerManagement.css'
@@ -8,24 +8,38 @@ const unwrap = value => value?.data?.data ?? value?.data ?? value
 const bannerListFrom = response => {
   const data = unwrap(response)
   if (Array.isArray(data)) return data
-  return data?.banners || data?.items || data?.results || []
+  return data?.banners || data?.items || data?.results || response?.banners || []
 }
 const dateInput = value => value ? String(value).slice(0, 10) : ''
-const mapBanner = banner => {
+const resolveBannerImageUrl = rawUrl => {
+  if (!rawUrl || typeof rawUrl !== 'string') return ''
+  const clean = rawUrl.trim()
+  if (!clean) return ''
+  if (clean.startsWith('http://') || clean.startsWith('https://') || clean.startsWith('data:') || clean.startsWith('blob:')) {
+    return clean
+  }
+  const apiBase = import.meta.env.VITE_API_BASE_URL || 'https://e-commerce-backend-1-we80.onrender.com/api'
+  const origin = apiBase.replace(/\/api\/?$/, '')
+  return `${origin}${clean.startsWith('/') ? clean : `/${clean}`}`
+}
+const mapBanner = (banner, categoryMap = new Map()) => {
   const category = banner.categoryId && typeof banner.categoryId === 'object' ? banner.categoryId : null
-  const status = String(banner.status || (banner.isActive ? 'ACTIVE' : 'INACTIVE')).toUpperCase()
+  const catId = String(category?._id || category?.id || (typeof banner.categoryId === 'string' ? banner.categoryId : '') || '')
+  const catFromMap = catId ? categoryMap.get(catId) : ''
+  const status = String(banner.status || (banner.isActive === false ? 'INACTIVE' : banner.isActive === true ? 'ACTIVE' : 'INACTIVE')).toUpperCase()
+  const rawImg = banner.imageUrl || (typeof banner.image === 'string' ? banner.image : banner.image?.url) || banner.bannerImage || ''
   return {
     ...banner,
     id: banner._id || banner.id,
     type: String(banner.bannerType || banner.type || 'HOME').toUpperCase(),
-    categoryId: category?._id || category?.id || (typeof banner.categoryId === 'string' ? banner.categoryId : ''),
-    category: category?.name || category?.categoryName || banner.categoryName || banner.category?.name || '',
+    categoryId: catId,
+    category: category?.name || category?.categoryName || banner.categoryName || banner.category?.name || (typeof banner.category === 'string' ? banner.category : '') || catFromMap || '',
     order: Number(banner.displayOrder ?? banner.order ?? 1),
     status,
     startDate: dateInput(banner.startDate),
     endDate: dateInput(banner.endDate),
     url: banner.redirectUrl || banner.url || '',
-    image: banner.imageUrl || (typeof banner.image === 'string' ? banner.image : banner.image?.url) || banner.bannerImage || ''
+    image: resolveBannerImageUrl(rawImg)
   }
 }
 const errorMessage = error => error?.response?.data?.message || error?.response?.data?.error || error?.message || 'The banner request failed.'
@@ -44,26 +58,51 @@ export default function BannerManagement() {
   const [saving, setSaving] = useState(false)
   const [busyId, setBusyId] = useState(null)
   const [error, setError] = useState('')
+  const loadSeqRef = useRef(0)
+
+  const categoryNameMap = useMemo(() => {
+    const map = new Map()
+    categories.forEach(c => {
+      const id = String(c._id || c.id || '')
+      const name = c.name || c.categoryName || c.title || ''
+      if (id && name) map.set(id, name)
+    })
+    return map
+  }, [categories])
 
   const loadBanners = useCallback(async () => {
+    const seq = ++loadSeqRef.current
     setLoading(true)
     setError('')
     try {
-      const response = await getSuperAdminBanners({ type: section, ...(query.trim() ? { search: query.trim() } : {}) })
+      const response = await getSuperAdminBanners({
+        type: section,
+        bannerType: section,
+        ...(query.trim() ? { search: query.trim() } : {})
+      })
+      if (seq !== loadSeqRef.current) return
       const data = unwrap(response)
-      setBanners(bannerListFrom(response).map(mapBanner))
-      setSummary(data?.summary || null)
+      setBanners(bannerListFrom(response).map(b => mapBanner(b, new Map())))
+      const resolvedSummary =
+        response?.data?.summary ??
+        response?.summary ??
+        (!Array.isArray(data) ? data?.summary : null) ??
+        null
+      setSummary(resolvedSummary)
     } catch (err) {
+      if (seq !== loadSeqRef.current) return
       setError(errorMessage(err))
       setBanners([])
     } finally {
-      setLoading(false)
+      if (seq === loadSeqRef.current) {
+        setLoading(false)
+      }
     }
   }, [section, query])
 
   useEffect(() => { loadBanners() }, [loadBanners])
   useEffect(() => {
-    getAllCategories().then(response => {
+    getAllCategories({ page: 1, limit: 1000 }).then(response => {
       const data = unwrap(response)
       setCategories(Array.isArray(data) ? data : data?.categories || data?.items || [])
     }).catch(() => setCategories([]))
@@ -132,10 +171,17 @@ export default function BannerManagement() {
     finally { setBusyId(null) }
   }
 
-  const listed = useMemo(() => banners.filter(b => b.type === section), [banners, section])
-  const active = summary?.active ?? summary?.activeBanners ?? banners.filter(b => b.status === 'ACTIVE').length
-  const total = summary?.total ?? summary?.totalBanners ?? banners.length
+  const resolvedBanners = useMemo(() => (
+    banners.map(b => ({
+      ...b,
+      category: b.category || (b.categoryId ? (categoryNameMap.get(String(b.categoryId)) || '') : '')
+    }))
+  ), [banners, categoryNameMap])
+  const listed = useMemo(() => resolvedBanners.filter(b => b.type === section), [resolvedBanners, section])
+  const active = summary?.active ?? summary?.activeBanners ?? resolvedBanners.filter(b => b.status === 'ACTIVE').length
+  const total = summary?.total ?? summary?.totalBanners ?? resolvedBanners.length
   const inactive = summary?.inactive ?? summary?.inactiveBanners ?? Math.max(0, total - active)
+  const displayTitle = b => b.title || (b.type === 'CATEGORY' ? (b.category || 'Category Banner') : 'Home Banner')
   return <main className="banner-page">
     <header className="banner-heading"><div><span className="banner-eyebrow">STORE CONTENT</span><h1>Banner Management</h1><p>Manage the banners shown across your customer storefront.</p></div><button className="banner-primary" onClick={() => openForm()}><Plus size={17}/> Add Banner</button></header>
     {error && <div className="banner-error" role="alert">{error}<button onClick={() => setError('')} aria-label="Dismiss"><X size={15}/></button></div>}
@@ -147,9 +193,9 @@ export default function BannerManagement() {
     <section className="banner-panel">
       <div className="banner-tabs" role="tablist"><button role="tab" aria-selected={section === 'HOME'} className={section === 'HOME' ? 'selected' : ''} onClick={() => setSection('HOME')}><Image size={17}/> Home Banners <span>{section === 'HOME' ? listed.length : ' '}</span></button><button role="tab" aria-selected={section === 'CATEGORY'} className={section === 'CATEGORY' ? 'selected' : ''} onClick={() => setSection('CATEGORY')}><Layers size={17}/> Category Banners <span>{section === 'CATEGORY' ? listed.length : ' '}</span></button></div>
       <div className="banner-toolbar"><div><h2>{section === 'HOME' ? 'Home Banner List' : 'Category Banner List'}</h2><p>{section === 'HOME' ? 'These banners appear in the homepage carousel.' : 'Banners are shown on their assigned category pages.'}</p></div><label className="banner-search"><Search size={16}/><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search banners"/></label></div>
-      <div className="banner-grid">{loading ? <div className="banner-empty">Loading banners…</div> : listed.map(b => <article className="banner-item" key={b.id}><button className="banner-image-button" onClick={() => setPreview(b)} aria-label={`Preview ${b.title}`}><img src={b.image} alt=""/><span className="banner-preview-label">Preview <ExternalLink size={13}/></span></button><div className="banner-item-body"><div className="banner-item-title"><div><h3>{b.title}</h3><p>{b.type === 'CATEGORY' ? b.category || 'Category banner' : 'Homepage carousel'}</p></div><button disabled={busyId === b.id} className={`banner-status ${b.status.toLowerCase()}`} onClick={() => toggle(b)}>{b.status === 'ACTIVE' ? 'Active' : 'Inactive'}</button></div><div className="banner-meta"><span>Order <b>{b.order}</b></span><span><CalendarDays size={14}/>{b.startDate || 'No start'} – {b.endDate || 'No end'}</span></div><div className="banner-item-actions"><span className="banner-link-text">{b.url || 'No redirect URL'}</span><div><button title="Edit banner" onClick={() => openForm(b)}><Pencil size={16}/></button><button disabled={busyId === b.id} title="Delete banner" onClick={() => remove(b.id)}><Trash2 size={16}/></button></div></div></div></article>)}{!loading && !listed.length && <div className="banner-empty">No {section.toLowerCase()} banners found. Add a banner to get started.</div>}</div>
+      <div className="banner-grid">{loading ? <div className="banner-empty">Loading banners…</div> : listed.map(b => <article className="banner-item" key={b.id}><button className="banner-image-button" onClick={() => setPreview(b)} aria-label={`Preview ${displayTitle(b)}`}><img src={b.image} alt={displayTitle(b)}/><span className="banner-preview-label">Preview <ExternalLink size={13}/></span></button><div className="banner-item-body"><div className="banner-item-title"><div><h3>{displayTitle(b)}</h3><p>{b.type === 'CATEGORY' ? b.category || 'Category banner' : 'Homepage carousel'}</p></div><button disabled={busyId === b.id} className={`banner-status ${b.status.toLowerCase()}`} onClick={() => toggle(b)}>{b.status === 'ACTIVE' ? 'Active' : 'Inactive'}</button></div><div className="banner-meta"><span>Order <b>{b.order}</b></span><span><CalendarDays size={14}/>{b.startDate || 'No start'} – {b.endDate || 'No end'}</span></div><div className="banner-item-actions"><span className="banner-link-text">{b.url || '—'}</span><div><button title="Edit banner" onClick={() => openForm(b)}><Pencil size={16}/></button><button disabled={busyId === b.id} title="Delete banner" onClick={() => remove(b.id)}><Trash2 size={16}/></button></div></div></div></article>)}{!loading && !listed.length && <div className="banner-empty">No {section.toLowerCase()} banners found. Add a banner to get started.</div>}</div>
     </section>
     {modal && <div className="banner-overlay" onMouseDown={e => e.target === e.currentTarget && !saving && setModal(false)}><section className="banner-modal" role="dialog" aria-modal="true" aria-labelledby="banner-form-title"><header><div><h2 id="banner-form-title">{editing ? 'Edit Banner' : 'Add Banner'}</h2><p>Set up the image and where it should appear.</p></div><button className="banner-close" onClick={() => setModal(false)} aria-label="Close"><X size={19}/></button></header><form onSubmit={save}><label className="banner-upload"><input type="file" accept="image/jpeg,image/png,image/webp" onChange={upload}/>{draft.image ? <img src={draft.image} alt="Banner preview"/> : <><Upload size={22}/><b>Upload banner image</b><span>Choose a JPG, PNG, or WebP image</span></>}</label><div className="banner-form-grid"><label>Display order<input type="number" min="0" value={draft.order} onChange={e => setDraft({...draft,order:Number(e.target.value)})}/></label><label>Banner section<select value={draft.type} onChange={e => setDraft({...draft,type:e.target.value,categoryId:''})}><option value="HOME">Home</option><option value="CATEGORY">Category</option></select></label>{draft.type === 'CATEGORY' && <label>Category<select value={draft.categoryId} onChange={e => setDraft({...draft,categoryId:e.target.value})} required><option value="">Select category</option>{categories.map(c => <option key={c._id || c.id} value={c._id || c.id}>{c.name || c.categoryName || c.title}</option>)}</select></label>}<label>Start date<input type="date" value={draft.startDate} onChange={e => setDraft({...draft,startDate:e.target.value})}/></label><label>End date<input type="date" value={draft.endDate} onChange={e => setDraft({...draft,endDate:e.target.value})}/></label><label>Status<select value={draft.status} onChange={e => setDraft({...draft,status:e.target.value})}><option value="ACTIVE">Active</option><option value="INACTIVE">Inactive</option></select></label></div>{error && <div className="banner-error" role="alert">{error}</div>}<footer><button type="button" className="banner-secondary" onClick={() => setModal(false)} disabled={saving}>Cancel</button><button className="banner-primary" type="submit" disabled={saving}>{saving ? 'Saving…' : editing ? 'Save Changes' : 'Add Banner'}</button></footer></form></section></div>}
-    {preview && <div className="banner-overlay" onMouseDown={e => e.target === e.currentTarget && setPreview(null)}><section className="banner-preview-modal" role="dialog" aria-modal="true"><header><div><h2>Banner Preview</h2><p>{preview.title}</p></div><button className="banner-close" onClick={() => setPreview(null)} aria-label="Close"><X size={19}/></button></header><img src={preview.image} alt={preview.title}/><div className="banner-preview-details"><strong>{preview.title}</strong><span>{preview.type === 'CATEGORY' ? preview.category : 'Homepage carousel'} · Order {preview.order}</span></div></section></div>}
+    {preview && <div className="banner-overlay" onMouseDown={e => e.target === e.currentTarget && setPreview(null)}><section className="banner-preview-modal" role="dialog" aria-modal="true"><header><div><h2>Banner Preview</h2><p>{displayTitle(preview)}</p></div><button className="banner-close" onClick={() => setPreview(null)} aria-label="Close"><X size={19}/></button></header><img src={preview.image} alt={displayTitle(preview)}/><div className="banner-preview-details"><strong>{displayTitle(preview)}</strong><span>{preview.type === 'CATEGORY' ? preview.category : 'Homepage carousel'} · Order {preview.order}</span></div></section></div>}
   </main>
 }

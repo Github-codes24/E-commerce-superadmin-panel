@@ -27,23 +27,13 @@ export const saveCustomerStatusOverride = (id, status) => {
 // Helper for resolving customer status accurately (Active, Inactive, Blocked)
 export const resolveCustomerStatus = (c, overrides = null) => {
   if (!c) return 'active'
-  const activeOverrides = overrides || getStoredCustomerStatusOverrides()
-  const rawId = c._id || c.id
 
-  // 1. Check local persistent overrides first (Super Admin explicit manual action)
-  if (rawId && activeOverrides[String(rawId)]) {
-    const ov = String(activeOverrides[String(rawId)]).toLowerCase()
-    if (ov === 'inactive' || ov === 'blocked' || ov === 'active') {
-      return ov
-    }
-  }
-
-  // 2. Check explicit blocked / banned flags
+  // 1. Check explicit blocked / banned flags from live API
   if (c.isBlocked === true || c.isBanned === true) {
     return 'blocked'
   }
 
-  // 3. Check explicit status string if provided by backend
+  // 2. Check explicit status string if provided by backend
   if (c.status) {
     const s = c.status.toString().toLowerCase()
     if (s === 'blocked' || s === 'banned') {
@@ -70,12 +60,24 @@ export const resolveCustomerStatus = (c, overrides = null) => {
     }
   }
 
-  // 4. Check isActive flag
+  // 3. Check isActive flag
   if (c.isActive === false) {
     return 'inactive'
   }
+  if (c.isActive === true) {
+    return 'active'
+  }
 
-  // 5. Default: newly registered customers or shoppers who signed up on the store website
+  // 4. Optional local overrides fallback only if backend omitted status fields
+  const activeOverrides = overrides || getStoredCustomerStatusOverrides()
+  const rawId = c._id || c.id
+  if (rawId && activeOverrides[String(rawId)]) {
+    const ov = String(activeOverrides[String(rawId)]).toLowerCase()
+    if (ov === 'inactive' || ov === 'blocked' || ov === 'active') {
+      return ov
+    }
+  }
+
   return 'active'
 }
 
@@ -306,6 +308,7 @@ function CustomersManagement({ initialFilter = 'all' }) {
     totalPages: 0
   })
   const fetchRequestRef = useRef(0)
+  const viewRequestRef = useRef(0)
   const [startDate, setStartDate] = useState('')
   const [endDate, setEndDate] = useState('')
   const [draftStartDate, setDraftStartDate] = useState('')
@@ -313,10 +316,11 @@ function CustomersManagement({ initialFilter = 'all' }) {
 
   // Fetch Single Customer By ID and Customer Orders (GET /api/superadmin/customers/:id and GET /api/superadmin/orders)
   const handleViewCustomer = async (customer) => {
+    const viewReqId = ++viewRequestRef.current
     setViewedCustomer(customer)
     setCustomerDetailsError(null)
 
-    const customerId = customer._id
+    const customerId = customer._id || customer.id
     if (!customerId) {
       setCustomerDetailsError('Customer ID is unavailable.')
       return
@@ -329,10 +333,11 @@ function CustomersManagement({ initialFilter = 'all' }) {
         getCustomerById(customerId),
         getOrdersByCustomer(customerId)
       ])
+      if (viewReqId !== viewRequestRef.current) return
 
       if (customerRes.status === 'rejected') throw customerRes.reason
       const customerData = customerRes.status === 'fulfilled' ? (customerRes.value?.data || customerRes.value?.customer || customerRes.value) : null
-      const cust = customerData?.customer || (customerData?._id ? customerData : null)
+      const cust = customerData?.customer || ((customerData?._id || customerData?.id) ? customerData : null)
       if (!cust) throw new Error('Customer details could not be loaded.')
       const customerOrdersData = ordersRes.status === 'fulfilled' 
         ? (ordersRes.value?.data?.orders || ordersRes.value?.orders || (Array.isArray(ordersRes.value?.data) ? ordersRes.value.data : [])) 
@@ -361,11 +366,12 @@ function CustomersManagement({ initialFilter = 'all' }) {
         })
       }
 
+      const resolvedCustId = cust._id || cust.id || customerId
       const rawName = cust.fullName || cust.name || customer.fullName || ''
       const rawEmail = cust.email ?? customer.email ?? ''
       const rawPhone = cust.mobile ?? cust.phone ?? customer.mobile ?? customer.phone ?? ''
       const rawAvatar = cust.avatar || cust.profileImage || cust.image || customer.avatar || ''
-      const rawStatus = String(cust.status || customer.status || '').toLowerCase()
+      const rawStatus = resolveCustomerStatus(cust, {})
       const rawJoinedOn = cust.joinedOn || customer.joinedOn || (cust.createdAt
         ? new Date(cust.createdAt).toLocaleDateString('en-US', { day: '2-digit', month: 'short', year: 'numeric' })
         : '')
@@ -382,12 +388,15 @@ function CustomersManagement({ initialFilter = 'all' }) {
 
       // Map live orders for display with real product details and images
       const mappedOrders = orders.map((ord, idx) => {
-        const firstProduct = ord.products?.[0] || ord.items?.[0] || {}
+        const orderItemsList = Array.isArray(ord.items) && ord.items.length > 0
+          ? ord.items
+          : (Array.isArray(ord.products) ? ord.products : [])
+        const firstProduct = orderItemsList[0] || {}
         const prodObj = firstProduct.productId || firstProduct.product || firstProduct
         let pName = typeof prodObj === 'object' ? (prodObj.name || prodObj.title || prodObj.productName) : (firstProduct.name || firstProduct.title || firstProduct.productName)
         if (!pName) pName = 'Product details unavailable'
-        if (ord.products && ord.products.length > 1) {
-          pName += ` (+ ${ord.products.length - 1} more items)`
+        if (orderItemsList.length > 1) {
+          pName += ` (+ ${orderItemsList.length - 1} more items)`
         }
 
         const rawImg = (typeof prodObj === 'object' ? (prodObj.images?.[0] || prodObj.image) : (firstProduct.image || firstProduct.img)) || ''
@@ -436,13 +445,13 @@ function CustomersManagement({ initialFilter = 'all' }) {
       setViewedCustomer(prev => ({
         ...(prev || customer),
         ...cust,
-        id: cust._id,
-        _id: cust._id,
+        id: resolvedCustId,
+        _id: resolvedCustId,
         name: rawName,
         email: rawEmail,
         phone: rawPhone,
         status: rawStatus,
-        isBlocked: cust.isBlocked === true,
+        isBlocked: Boolean(cust.isBlocked === true || cust.isBanned === true || rawStatus === 'blocked'),
         joinedOn: rawJoinedOn,
         orders: realOrdersCount,
         spent: realSpentStr,
@@ -453,10 +462,13 @@ function CustomersManagement({ initialFilter = 'all' }) {
         avatar: isDefaultAvatarUrl(rawAvatar) ? '' : rawAvatar
       }))
     } catch (err) {
+      if (viewReqId !== viewRequestRef.current) return
       console.error('Failed to fetch customer by ID / orders:', err)
       setCustomerDetailsError(err?.response?.data?.message || err?.message || 'Customer not found.')
     } finally {
-      setCustomerDetailsLoading(false)
+      if (viewReqId === viewRequestRef.current) {
+        setCustomerDetailsLoading(false)
+      }
     }
   }
 
@@ -671,9 +683,9 @@ function CustomersManagement({ initialFilter = 'all' }) {
       setSummary(response.summary)
       setCustomersList(response.data.map(formatCustomerItem))
       setPaginationData(response.pagination)
-      const responsePage = Number(response.pagination.page)
-      if (Number.isInteger(responsePage) && responsePage > 0 && responsePage !== currentPage) {
-        setCurrentPage(responsePage)
+      const totalPagesCount = Number(response.pagination.totalPages || 0)
+      if (totalPagesCount > 0 && currentPage > totalPagesCount) {
+        setCurrentPage(totalPagesCount)
       }
     } catch (err) {
       if (requestId !== fetchRequestRef.current) return
@@ -709,19 +721,23 @@ function CustomersManagement({ initialFilter = 'all' }) {
   }, [showCalendar])
 
   const handleUpdateCustomerStatus = async (customer, newStatus) => {
-    const customerId = customer._id
+    const customerId = customer._id || customer.id
     const validStatus = (newStatus || '').toLowerCase()
-    if (!customerId || !['active', 'inactive'].includes(validStatus)) return
+    if (!customerId || !['active', 'inactive', 'blocked'].includes(validStatus)) return
 
     try {
       requireSuperAdminSession()
       setStatusUpdatingId(customerId)
-      await updateCustomerStatus(customerId, { isActive: validStatus === 'active' })
-      if (viewedCustomer?._id === customerId) {
+      const statusPayload = validStatus === 'blocked'
+        ? { userStatus: 'BLOCKED' }
+        : { isActive: validStatus === 'active' }
+      await updateCustomerStatus(customerId, statusPayload)
+      if ((viewedCustomer?._id || viewedCustomer?.id) === customerId) {
         setViewedCustomer(prev => prev ? {
           ...prev,
           status: validStatus,
-          isActive: validStatus === 'active'
+          isActive: validStatus === 'active',
+          isBlocked: validStatus === 'blocked'
         } : null)
       }
       await fetchCustomers()
@@ -735,16 +751,18 @@ function CustomersManagement({ initialFilter = 'all' }) {
   }
 
   const handleToggleBan = async (customer) => {
-    const customerId = customer._id
+    const customerId = customer._id || customer.id
     if (!customerId) return
-    const isBlocking = !customer.isBlocked
+    const isBlocking = !(customer.isBlocked || customer.status === 'blocked')
     try {
       requireSuperAdminSession()
       setStatusUpdatingId(customerId)
       await updateCustomerStatus(customerId, { userStatus: isBlocking ? 'BLOCKED' : 'ACTIVE' })
-      if (viewedCustomer?._id === customerId) {
+      if ((viewedCustomer?._id || viewedCustomer?.id) === customerId) {
         setViewedCustomer(prev => prev ? {
           ...prev,
+          status: isBlocking ? 'blocked' : 'active',
+          isActive: !isBlocking,
           isBlocked: isBlocking
         } : null)
       }
@@ -1191,6 +1209,7 @@ function CustomersManagement({ initialFilter = 'all' }) {
                 >
                   <option value="active">Active</option>
                   <option value="inactive">Inactive</option>
+                  <option value="blocked">Blocked</option>
                 </select>
                 {statusUpdatingId === (viewedCustomer._id || viewedCustomer.id) && (
                   <RotateCw style={{ width: '13px', height: '13px', animation: 'spin 1s linear infinite' }} />
@@ -1200,7 +1219,7 @@ function CustomersManagement({ initialFilter = 'all' }) {
                 type="button"
                 className="btn-profile-edit"
                 onClick={() => handleToggleBan(viewedCustomer)}
-                disabled={statusUpdatingId === viewedCustomer._id}
+                disabled={statusUpdatingId === (viewedCustomer._id || viewedCustomer.id)}
                 style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '8px 12px' }}
               >
                 <ShieldAlert style={{ width: '14px', height: '14px' }} />
@@ -1708,14 +1727,14 @@ function CustomersManagement({ initialFilter = 'all' }) {
                             borderRadius: '20px',
                             fontSize: '11px',
                             fontWeight: 700,
-                            backgroundColor: customer.status === 'active' ? '#e8f5e9' : '#fff3e0',
-                            color: customer.status === 'active' ? '#2e7d32' : '#b45309',
-                            border: `1px solid ${customer.status === 'active' ? '#c8e6c9' : '#fde68a'}`
+                            backgroundColor: customer.status === 'active' ? '#e8f5e9' : customer.status === 'blocked' ? '#ffebee' : '#fff3e0',
+                            color: customer.status === 'active' ? '#2e7d32' : customer.status === 'blocked' ? '#c62828' : '#b45309',
+                            border: `1px solid ${customer.status === 'active' ? '#c8e6c9' : customer.status === 'blocked' ? '#ffcdd2' : '#fde68a'}`
                           }}
                         >
-                          {customer.status === 'active' ? 'Active' : customer.status === 'inactive' ? 'Inactive' : '—'}
+                          {customer.status === 'active' ? 'Active' : customer.status === 'inactive' ? 'Inactive' : customer.status === 'blocked' ? 'Blocked' : '—'}
                         </span>
-                        {customer.isBlocked && (
+                        {customer.isBlocked && customer.status !== 'blocked' && (
                           <span
                             className="admin-status-badge blocked"
                             style={{
@@ -1757,8 +1776,8 @@ function CustomersManagement({ initialFilter = 'all' }) {
                           title={customer.isBlocked ? 'Unblock Customer' : 'Block Customer'}
                           aria-label={customer.isBlocked ? 'Unblock Customer' : 'Block Customer'}
                           onClick={() => handleToggleBan(customer)}
-                          disabled={statusUpdatingId === customer._id}
-                          style={{ opacity: statusUpdatingId === customer._id ? 0.6 : 1 }}
+                          disabled={statusUpdatingId === (customer._id || customer.id)}
+                          style={{ opacity: statusUpdatingId === (customer._id || customer.id) ? 0.6 : 1 }}
                         >
                           <ShieldAlert style={{ width: '16px', height: '16px' }} />
                         </button>
