@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useRef } from 'react'
 import {
   ShoppingCart,
   CheckCircle2,
@@ -48,6 +48,114 @@ import './OrdersManagement.css'
 /* ─────────────────────────────────────────
    Helper: format backend order item
    ───────────────────────────────────────── */
+const isOrderLikeObject = (obj) => {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return false
+  return Boolean(
+    obj._id ||
+    obj.id ||
+    obj.orderNumber ||
+    obj.orderNo ||
+    Array.isArray(obj.products) ||
+    Array.isArray(obj.items) ||
+    Array.isArray(obj.orderItems) ||
+    obj.orderStatus ||
+    obj.status
+  )
+}
+
+const extractOrderPayload = (res) => {
+  if (!res || typeof res !== 'object') return null
+  if (res.success === false) return null
+  if (res.statusCode && Number(res.statusCode) >= 400) return null
+  const candidates = [
+    res?.data?.order,
+    res?.data?.data?.order,
+    res?.data?.data,
+    res?.order,
+    res?.message?.order,
+    res?.data,
+    res?.message,
+    res,
+  ]
+  for (const c of candidates) {
+    if (isOrderLikeObject(c)) return c
+  }
+  return null
+}
+
+const pickMeaningful = (nextVal, prevVal) => {
+  if (nextVal !== undefined && nextVal !== null) {
+    if (typeof nextVal === 'string') {
+      const trimmed = nextVal.trim()
+      if (trimmed !== '' && trimmed !== '—') return nextVal
+    } else {
+      return nextVal
+    }
+  }
+  return prevVal !== undefined ? prevVal : nextVal
+}
+
+const mergeFormattedOrder = (prev, formatted) => {
+  if (!prev) return null
+  if (!formatted) return prev
+  const nextProducts = Array.isArray(formatted.products) && formatted.products.length > 0
+    ? formatted.products
+    : (Array.isArray(prev.products) ? prev.products : [])
+  const nextProduct = (formatted.product && formatted.product.name && formatted.product.name !== '—')
+    ? formatted.product
+    : (prev.product || formatted.product || null)
+
+  return {
+    ...prev,
+    ...formatted,
+    id: pickMeaningful(formatted.id, prev.id) || prev.id,
+    _id: formatted._id || prev._id,
+    serialNumber: prev.serialNumber ?? formatted.serialNumber,
+    orderNo: pickMeaningful(formatted.orderNo, prev.orderNo) || prev.orderNo || prev.id,
+    customer: pickMeaningful(formatted.customer, prev.customer),
+    vendor: pickMeaningful(formatted.vendor, prev.vendor),
+    date: pickMeaningful(formatted.date, prev.date),
+    amount: (formatted.raw?.amount !== undefined || formatted.raw?.totalAmount !== undefined || formatted.raw?.grandTotal !== undefined || formatted.raw?.total !== undefined)
+      ? pickMeaningful(formatted.amount, prev.amount)
+      : (prev.amount && prev.amount !== '—' ? prev.amount : pickMeaningful(formatted.amount, prev.amount)),
+    payment: (formatted.raw?.paymentLabel || formatted.raw?.paymentStatus || formatted.raw?.payment || formatted.refundStatus)
+      ? pickMeaningful(formatted.payment, prev.payment)
+      : (prev.payment || formatted.payment),
+    status: pickMeaningful(formatted.status, prev.status),
+    paymentMethod: pickMeaningful(formatted.paymentMethod, prev.paymentMethod),
+    transactionId: pickMeaningful(formatted.transactionId, prev.transactionId),
+    amountRefunded: (formatted.amountRefunded !== undefined && formatted.amountRefunded !== null && formatted.amountRefunded !== 0)
+      ? formatted.amountRefunded
+      : (prev.amountRefunded ?? formatted.amountRefunded),
+    refundStatus: formatted.refundStatus || prev.refundStatus || null,
+    refunds: (Array.isArray(formatted.refunds) && formatted.refunds.length > 0) ? formatted.refunds : (prev.refunds || []),
+    refundDetails: (formatted.refundDetails && Object.keys(formatted.refundDetails).length > 0) ? formatted.refundDetails : (prev.refundDetails || {}),
+    paymentId: formatted.paymentId || prev.paymentId || null,
+    complaint: formatted.complaint || prev.complaint || null,
+    products: nextProducts,
+    product: nextProduct,
+    pricing: {
+      product: pickMeaningful(formatted.pricing?.product, prev.pricing?.product),
+      delivery: pickMeaningful(formatted.pricing?.delivery, prev.pricing?.delivery),
+      total: pickMeaningful(formatted.pricing?.total, prev.pricing?.total),
+      saved: pickMeaningful(formatted.pricing?.saved, prev.pricing?.saved),
+    },
+    vendorDetails: {
+      name: pickMeaningful(formatted.vendorDetails?.name, prev.vendorDetails?.name),
+      address: pickMeaningful(formatted.vendorDetails?.address, prev.vendorDetails?.address),
+      gst: pickMeaningful(formatted.vendorDetails?.gst, prev.vendorDetails?.gst),
+    },
+    customerDetails: {
+      name: pickMeaningful(formatted.customerDetails?.name, prev.customerDetails?.name),
+      email: pickMeaningful(formatted.customerDetails?.email, prev.customerDetails?.email),
+      phone: pickMeaningful(formatted.customerDetails?.phone, prev.customerDetails?.phone),
+    },
+    shipping: pickMeaningful(formatted.shipping, prev.shipping),
+    createdAt: formatted.createdAt || prev.createdAt || null,
+    raw: { ...(prev.raw || {}), ...(formatted.raw || {}) },
+  }
+}
+
 const formatOrderItem = (item, index = 0, currentPage = 1, pageLimit = 10) => {
   if (!item) return null
   const rawOrderNumber = item.orderNumber || ''
@@ -57,8 +165,8 @@ const formatOrderItem = (item, index = 0, currentPage = 1, pageLimit = 10) => {
   let customerName = '—'
   let customerEmail = ''
   let customerPhone = ''
-  const custObj = item.customerId || item.customer || item.user || {}
-  if (typeof custObj === 'object' && custObj !== null) {
+  const custObj = [item.customerId, item.customer, item.user].find(v => v && typeof v === 'object') || {}
+  if (Object.keys(custObj).length > 0) {
     customerName = custObj.fullName || custObj.name || custObj.username || item.customerName || '—'
     customerEmail = custObj.email || ''
     customerPhone = custObj.mobile || custObj.phone || custObj.phoneNumber || ''
@@ -72,8 +180,8 @@ const formatOrderItem = (item, index = 0, currentPage = 1, pageLimit = 10) => {
   let vendorName = '—'
   let vendorAddress = ''
   let vendorGst = ''
-  const vendObj = item.vendorId || item.vendor || item.seller || item.store || {}
-  if (typeof vendObj === 'object' && vendObj !== null) {
+  const vendObj = [item.vendorId, item.vendor, item.seller, item.store].find(v => v && typeof v === 'object') || {}
+  if (Object.keys(vendObj).length > 0) {
     vendorName = vendObj.storeName || vendObj.shopName || vendObj.name || vendObj.fullName || vendObj.businessName || item.vendorName || '—'
     if (typeof vendObj.businessAddress === 'string' && vendObj.businessAddress.trim()) {
       vendorAddress = vendObj.businessAddress
@@ -92,11 +200,15 @@ const formatOrderItem = (item, index = 0, currentPage = 1, pageLimit = 10) => {
   // Products array extraction
   const rawProducts = Array.isArray(item.products) && item.products.length > 0
     ? item.products
-    : (Array.isArray(item.items) && item.items.length > 0 ? item.items : (item.product ? [item.product] : []))
+    : (Array.isArray(item.items) && item.items.length > 0
+      ? item.items
+      : (Array.isArray(item.orderItems) && item.orderItems.length > 0
+        ? item.orderItems
+        : (item.product ? [item.product] : [])))
 
   const formattedProducts = rawProducts.map((p, pIdx) => {
-    const pProd = p.productId || p.product || {}
-    const prodIdStr = typeof pProd === 'object' && pProd !== null ? (pProd._id || pProd.id) : p.productId
+    const pProd = [p.productId, p.product, p.productDetails].find(v => v && typeof v === 'object') || {}
+    const prodIdStr = typeof p.productId === 'string' ? p.productId : (pProd._id || pProd.id || p.productId)
     const pName = p.productName || p.name || p.title || (typeof pProd === 'object' ? pProd.name || pProd.productName || pProd.title : null) || '—'
     const pImg = p.image || p.imageUrl || p.productImage || (typeof pProd === 'object' ? (pProd.image || pProd.imageUrl || (Array.isArray(pProd.images) ? pProd.images[0] : '')) : null) || ''
     const pSize = p.size || p.variant?.size || '—'
@@ -2676,6 +2788,7 @@ function OrdersManagement({ initialSearchQuery }) {
   const [viewedOrder, setViewedOrder] = useState(null)
   const [orderDetailLoading, setOrderDetailLoading] = useState(false)
   const [orderDetailError, setOrderDetailError] = useState(null)
+  const viewOrderSeqRef = useRef(0)
 
   // API State
   const [loading, setLoading] = useState(true)
@@ -2806,6 +2919,7 @@ function OrdersManagement({ initialSearchQuery }) {
 
   // Fetch Single Order By ID (GET /api/super-admin/orders/:id)
   const handleViewOrder = async (order) => {
+    const reqSeq = ++viewOrderSeqRef.current
     setViewedOrder(order)
     setOrderDetailLoading(false)
     setOrderDetailError(null)
@@ -2822,18 +2936,15 @@ function OrdersManagement({ initialSearchQuery }) {
     try {
       setOrderDetailLoading(true)
       const res = await getOrderById(orderId)
-      const data = res?.data?.order || res?.order || res?.data || res
+      if (reqSeq !== viewOrderSeqRef.current) return
+      const data = extractOrderPayload(res)
 
       if (data) {
         const formatted = formatOrderItem(data)
-        setViewedOrder(prev => ({
-          ...(prev || order),
-          ...formatted,
-          id: prev?.id || formatted.id,
-          orderNo: formatted.orderNo || prev?.orderNo || formatted.id,
-        }))
+        setViewedOrder(prev => mergeFormattedOrder(prev, formatted))
       }
     } catch (err) {
+      if (reqSeq !== viewOrderSeqRef.current) return
       console.warn('Failed to fetch order details by ID from backend:', err?.message || err)
       // Do not throw intrusive toast if order details are already locally present
       if (err?.response?.status !== 404) {
@@ -2841,7 +2952,9 @@ function OrdersManagement({ initialSearchQuery }) {
         setOrderDetailError(errorMsg)
       }
     } finally {
-      setOrderDetailLoading(false)
+      if (reqSeq === viewOrderSeqRef.current) {
+        setOrderDetailLoading(false)
+      }
     }
   }
 
@@ -2850,6 +2963,7 @@ function OrdersManagement({ initialSearchQuery }) {
     const targetOrder = order || viewedOrder
     if (!targetOrder) return
 
+    const reqSeq = ++viewOrderSeqRef.current
     setOrderDetailLoading(true)
     const orderId = targetOrder._id || targetOrder.id || targetOrder.orderId
     const isValidMongoId = typeof orderId === 'string' && /^[0-9a-fA-F]{24}$/.test(orderId)
@@ -2857,25 +2971,25 @@ function OrdersManagement({ initialSearchQuery }) {
     if (isValidMongoId) {
       try {
         const res = await getOrderById(orderId)
-        const data = res?.data?.order || res?.order || res?.data || res
+        if (reqSeq !== viewOrderSeqRef.current) return
+        const data = extractOrderPayload(res)
         if (data) {
           const formatted = formatOrderItem(data)
-          setViewedOrder(prev => ({
-            ...(prev || targetOrder),
-            ...formatted,
-            id: prev?.id || formatted.id,
-            orderNo: formatted.orderNo || prev?.orderNo || formatted.id,
-          }))
+          setViewedOrder(prev => mergeFormattedOrder(prev || targetOrder, formatted))
         }
       } catch (err) {
         console.warn('Failed to refresh order from backend:', err?.message || err)
       } finally {
-        setOrderDetailLoading(false)
+        if (reqSeq === viewOrderSeqRef.current) {
+          setOrderDetailLoading(false)
+        }
       }
     } else {
       // Local/mock order: provide smooth refresh feedback animation
       setTimeout(() => {
-        setOrderDetailLoading(false)
+        if (reqSeq === viewOrderSeqRef.current) {
+          setOrderDetailLoading(false)
+        }
       }, 400)
     }
   }
@@ -2909,9 +3023,10 @@ function OrdersManagement({ initialSearchQuery }) {
         if (cleanQuery.length > 5) {
           getOrderById(cleanQuery)
             .then(res => {
-              if (res?.data) {
-                const formatted = formatOrderItem(res.data)
-                setViewedOrder(formatted)
+              const data = extractOrderPayload(res)
+              if (data) {
+                const formatted = formatOrderItem(data)
+                if (formatted) setViewedOrder(formatted)
               }
             })
             .catch(() => {
@@ -3139,7 +3254,11 @@ function OrdersManagement({ initialSearchQuery }) {
         statusUpdating={statusUpdating}
         cancellingOrder={cancellingOrder}
         onRefresh={() => handleRefreshOrderDetails(viewedOrder)}
-        onBack={() => setViewedOrder(null)} 
+        onBack={() => {
+          viewOrderSeqRef.current += 1
+          setOrderDetailLoading(false)
+          setViewedOrder(null)
+        }} 
         onUpdateStatus={handleUpdateOrderStatus}
         onCancelOrder={handleCancelOrder}
         onProcessRefund={handleProcessRefund}

@@ -1780,7 +1780,7 @@ function OffersCoupons() {
                         </div>
                       ) : (
                         <>
-                          <Upload style={{ width: '22px', height: '22px', color: '#78909c' }} />
+                          <Upload style={{ width: '22px', height: '22px', color: 'var(--primary-color, #8b5cf6)' }} />
                           <span>Upload Offer Image</span>
                         </>
                       )}
