@@ -1254,6 +1254,353 @@
   pointer-events: none;
 }
 
+.product-table-filters-right {
+  flex-wrap: wrap;
+}
+
+.product-filter-select-wrapper .sort-select-input {
+  width: 148px;
+  max-width: 148px;
+  min-width: 130px;
+}
+
+/* Product Date Range Filter Button & Popover */
+.product-date-range-wrapper {
+  position: relative;
+}
+
+.product-date-range-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border-light, #e2e8f0);
+  background-color: var(--bg-card, #ffffff);
+  color: var(--text-dark, #1e293b);
+  font-family: var(--admin-font);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+}
+
+.product-date-range-btn:hover {
+  border-color: var(--primary-color, #8b5cf6);
+  background-color: #faf8ff;
+}
+
+.product-date-range-btn.active {
+  background-color: var(--primary-soft, #ede9fe);
+  border-color: var(--primary-light, #d8c2ff);
+  color: var(--primary-dark, #6d28d9);
+  font-weight: 600;
+}
+
+.product-date-clear-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--primary-dark, #6d28d9);
+  margin-left: 2px;
+}
+
+.product-date-popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 60;
+  width: 300px;
+  background-color: var(--bg-card, #ffffff);
+  border: 1px solid var(--border-light, #e2e8f0);
+  border-radius: 12px;
+  padding: 14px;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.14);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.product-date-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.product-date-chip {
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border-light, #e2e8f0);
+  background-color: var(--bg-stripe, #fafbfc);
+  color: var(--text-muted, #64748b);
+  font-family: var(--admin-font);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.product-date-chip:hover {
+  border-color: var(--primary-light, #d8c2ff);
+  color: var(--primary-dark, #6d28d9);
+}
+
+.product-date-chip.active {
+  background-color: var(--primary-soft, #ede9fe);
+  border-color: var(--primary-color, #8b5cf6);
+  color: var(--primary-dark, #6d28d9);
+}
+
+.product-date-inputs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.product-date-inputs label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted, #64748b);
+}
+
+.product-date-inputs input {
+  width: 100%;
+  padding: 7px 8px;
+  border: 1px solid var(--border-light, #e2e8f0);
+  border-radius: 8px;
+  font-family: var(--admin-font);
+  font-size: 12px;
+  color: var(--text-dark, #0f172a);
+  outline: none;
+  box-sizing: border-box;
+}
+
+.product-date-inputs input:focus {
+  border-color: var(--primary-color, #8b5cf6);
+}
+
+.product-date-popover-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  border-top: 1px solid var(--border-light, #e2e8f0);
+  padding-top: 10px;
+}
+
+.product-date-reset-btn {
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border-light, #e2e8f0);
+  background: var(--bg-card, #ffffff);
+  color: var(--text-muted, #64748b);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.product-date-apply-btn {
+  padding: 6px 14px;
+  border-radius: 8px;
+  border: none;
+  background-color: var(--primary-color, #8b5cf6);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.product-date-apply-btn:hover {
+  background-color: var(--primary-hover, #7c3aed);
+}
+
+/* Pricing & Discount Pill in Product Table */
+.product-discount-pct-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background-color: var(--primary-soft, #ede9fe);
+  color: var(--primary-dark, #6d28d9);
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.product-discount-pct-badge.none {
+  background-color: #f1f5f9;
+  color: #64748b;
+}
+
+/* Share Action Button */
+.product-share-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-light, #e2e8f0);
+  background-color: var(--bg-card, #ffffff);
+  color: var(--text-dark, #0f172a);
+  font-family: var(--admin-font);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s ease;
+}
+
+.product-share-btn:hover {
+  background-color: var(--primary-soft, #ede9fe);
+  border-color: var(--primary-light, #d8c2ff);
+  color: var(--primary-dark, #6d28d9);
+}
+
+/* Share Product Modal */
+.product-share-modal {
+  width: 100%;
+  max-width: 440px;
+  background: var(--bg-card, #ffffff);
+  border: 1px solid var(--border-light, #e2e8f0);
+  border-radius: 16px;
+  padding: 22px 24px;
+  box-shadow: 0 20px 50px rgba(15, 23, 42, 0.2);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.product-share-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--border-light, #e2e8f0);
+  padding-bottom: 12px;
+}
+
+.product-share-modal-header h3 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--text-dark, #0f172a);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.product-share-modal-header .btn-modal-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  border: 1px solid var(--border-light, #e2e8f0);
+  background: var(--bg-card, #ffffff);
+  color: var(--text-muted, #64748b);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.product-share-modal-header .btn-modal-close:hover {
+  background-color: #f8fafc;
+  color: var(--text-dark, #0f172a);
+  border-color: #cbd5e1;
+}
+
+.product-share-preview {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border-radius: 12px;
+  background-color: #faf8ff;
+  border: 1px solid var(--primary-light, #d8c2ff);
+}
+
+.product-share-preview img {
+  width: 52px;
+  height: 52px;
+  border-radius: 8px;
+  object-fit: cover;
+  border: 1px solid var(--border-light, #e2e8f0);
+  flex-shrink: 0;
+}
+
+.product-share-link-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid var(--border-light, #e2e8f0);
+  border-radius: 10px;
+  padding: 6px 8px 6px 12px;
+  background-color: var(--bg-stripe, #fafbfc);
+}
+
+.product-share-link-box input {
+  flex: 1;
+  border: none;
+  background: transparent;
+  outline: none;
+  font-size: 12px;
+  color: var(--text-muted, #64748b);
+  min-width: 0;
+}
+
+.product-share-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border: none;
+  border-radius: 8px;
+  background-color: var(--primary-color, #8b5cf6);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.product-share-copy-btn:hover {
+  background-color: var(--primary-hover, #7c3aed);
+}
+
+.product-share-channels {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.product-share-channel-btn {
+  flex: 1;
+  min-width: 110px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border-light, #e2e8f0);
+  background: var(--bg-card, #ffffff);
+  color: var(--text-dark, #0f172a);
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.product-share-channel-btn:hover {
+  background-color: var(--primary-soft, #ede9fe);
+  border-color: var(--primary-light, #d8c2ff);
+  color: var(--primary-dark, #6d28d9);
+}
+
 @media (max-width: 768px) {
   .product-management-view .table-filter-bar {
     flex-wrap: wrap;
@@ -1266,9 +1613,14 @@
     flex: 1;
   }
   .product-filter-select-wrapper .category-select-input,
-  .product-filter-select-wrapper .status-select-input {
+  .product-filter-select-wrapper .status-select-input,
+  .product-filter-select-wrapper .sort-select-input {
     width: 100%;
     max-width: 100%;
+  }
+  .product-date-popover {
+    left: 0;
+    right: auto;
   }
 }
 
