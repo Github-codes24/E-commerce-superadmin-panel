@@ -3599,7 +3599,7 @@ function ProductManagement() {
             <h2>View Product</h2>
           </div>
           {productDetailsLoading && (
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '13px', color: '#1976d2', fontWeight: '600' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '13px', color: 'var(--primary-color, #8b5cf6)', fontWeight: '600' }}>
               <RotateCw style={{ width: '15px', height: '15px', animation: 'spin 1s linear infinite' }} />
               <span>Fetching live product details...</span>
             </div>
@@ -3871,10 +3871,10 @@ function ProductManagement() {
                 </div>
                 <div className="product-prop-row">
                   <span className="product-prop-left">
-                    <Truck style={{ width: '15px', height: '15px', color: '#16a34a' }} />
+                    <Truck style={{ width: '15px', height: '15px', color: 'var(--primary-color, #8b5cf6)' }} />
                     Expected Delivery
                   </span>
-                  <span className="product-prop-value" style={{ color: '#15803d', fontWeight: '700' }}>
+                  <span className="product-prop-value" style={{ color: 'var(--primary-dark, #6d28d9)', fontWeight: '700' }}>
                     {viewedProduct.deliveryTime || 'Delivery within 3–5 business days'}
                   </span>
                 </div>
@@ -3926,7 +3926,7 @@ function ProductManagement() {
                 </button>
               </div>
               <div style={{ display: 'flex', alignItems: 'baseline', gap: '12px' }}>
-                <div style={{ fontSize: '22px', fontWeight: '800', color: '#8e24aa', fontFamily: 'var(--admin-font)' }}>
+                <div style={{ fontSize: '22px', fontWeight: '800', color: 'var(--primary-color, #8b5cf6)', fontFamily: 'var(--admin-font)' }}>
                   ₹ {parseInt(viewedProduct.discountPrice !== null && viewedProduct.discountPrice !== undefined ? viewedProduct.discountPrice : viewedProduct.price).toLocaleString()}
                 </div>
                 {viewedProduct.discountPrice !== null && viewedProduct.discountPrice !== undefined && Number(viewedProduct.discountPrice) < Number(viewedProduct.price) && (
@@ -3971,7 +3971,7 @@ function ProductManagement() {
                 <span style={{ fontSize: '12px', color: '#64748b', fontFamily: 'var(--admin-font)' }}>
                   ({reviewsStats.totalReviews} {reviewsStats.totalReviews === 1 ? 'review' : 'reviews'})
                 </span>
-                <span style={{ fontSize: '11px', color: '#8e24aa', fontWeight: '700', marginLeft: '4px', fontFamily: 'var(--admin-font)' }}>
+                <span style={{ fontSize: '11px', color: 'var(--primary-color, #8b5cf6)', fontWeight: '700', marginLeft: '4px', fontFamily: 'var(--admin-font)' }}>
                   • View Feedback ↓
                 </span>
               </div>
@@ -3984,8 +3984,8 @@ function ProductManagement() {
                   gap: '14px',
                   padding: '12px 16px',
                   borderRadius: '10px',
-                  backgroundColor: '#f0fdf4',
-                  border: '1px solid #bbf7d0',
+                  backgroundColor: 'var(--primary-soft, #ede9fe)',
+                  border: '1px solid var(--primary-light, #d8c2ff)',
                   marginTop: '4px'
                 }}
               >
@@ -3994,11 +3994,12 @@ function ProductManagement() {
                     width: '38px',
                     height: '38px',
                     borderRadius: '8px',
-                    backgroundColor: '#dcfce7',
+                    backgroundColor: '#ffffff',
+                    border: '1px solid var(--primary-light, #d8c2ff)',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
-                    color: '#16a34a',
+                    color: 'var(--primary-color, #8b5cf6)',
                     flexShrink: 0
                   }}
                 >
@@ -4006,15 +4007,16 @@ function ProductManagement() {
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', flex: 1 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                    <span style={{ fontSize: '14px', fontWeight: '800', color: '#15803d', fontFamily: 'var(--admin-font)' }}>
+                    <span style={{ fontSize: '14px', fontWeight: '800', color: 'var(--primary-dark, #6d28d9)', fontFamily: 'var(--admin-font)' }}>
                       {viewedProduct.deliveryTime || 'Delivery within 3–5 business days'}
                     </span>
                     <span
                       style={{
                         fontSize: '11px',
                         fontWeight: '700',
-                        color: '#16a34a',
-                        backgroundColor: '#dcfce7',
+                        color: 'var(--primary-dark, #6d28d9)',
+                        backgroundColor: '#ffffff',
+                        border: '1px solid var(--primary-light, #d8c2ff)',
                         padding: '2px 8px',
                         borderRadius: '12px',
                         display: 'inline-flex',
@@ -4025,7 +4027,7 @@ function ProductManagement() {
                       <Clock style={{ width: '10px', height: '10px' }} /> Fast Delivery
                     </span>
                   </div>
-                  <span style={{ fontSize: '12px', color: '#4b5563', fontFamily: 'var(--admin-font)' }}>
+                  <span style={{ fontSize: '12px', color: 'var(--text-muted, #64748b)', fontFamily: 'var(--admin-font)' }}>
                     Doorstep delivery with real-time courier tracking & live updates.
                   </span>
                 </div>
@@ -4061,7 +4063,7 @@ function ProductManagement() {
                   <span style={{ fontSize: '12px', fontWeight: '600', color: 'var(--text-muted)', display: 'block', marginBottom: '8px', fontFamily: 'var(--admin-font)' }}>Tag</span>
                   <div className="tags-container" style={{ margin: 0 }}>
                     {tagPills.map((pill, idx) => (
-                      <span key={idx} className="tag-pill-badge" style={{ backgroundColor: '#e8f5e9', color: '#2e7d32', border: '1px solid #c8e6c9' }}>{pill}</span>
+                      <span key={idx} className="tag-pill-badge">{pill}</span>
                     ))}
                   </div>
                 </div>
@@ -4074,8 +4076,8 @@ function ProductManagement() {
                 <div>
                   <span style={{ fontSize: '12px', fontWeight: '600', color: 'var(--text-muted)', display: 'block', marginBottom: '4px', fontFamily: 'var(--admin-font)' }}>Expected Delivery Time</span>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <Truck style={{ width: '14px', height: '14px', color: '#16a34a' }} />
-                    <span style={{ fontSize: '13px', fontWeight: '700', color: '#15803d', fontFamily: 'var(--admin-font)' }}>
+                    <Truck style={{ width: '14px', height: '14px', color: 'var(--primary-color, #8b5cf6)' }} />
+                    <span style={{ fontSize: '13px', fontWeight: '700', color: 'var(--primary-dark, #6d28d9)', fontFamily: 'var(--admin-font)' }}>
                       {viewedProduct.deliveryTime || 'Delivery within 3–5 business days'}
                     </span>
                   </div>
@@ -4126,7 +4128,7 @@ function ProductManagement() {
           <div className="reviews-section-header">
             <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
               <div className="reviews-header-icon-box">
-                <Star style={{ width: '22px', height: '22px', color: '#059669', fill: '#059669' }} />
+                <Star style={{ width: '22px', height: '22px', color: 'var(--primary-color, #8b5cf6)', fill: 'var(--primary-color, #8b5cf6)' }} />
               </div>
               <div>
                 <h3 className="reviews-section-title">Customer Reviews & Ratings</h3>
@@ -4283,7 +4285,7 @@ function ProductManagement() {
                   </button>
                   <button
                     type="submit"
-                    style={{ padding: '8px 18px', borderRadius: '6px', border: 'none', background: '#0f172a', color: '#ffffff', fontSize: '13px', fontWeight: '700', cursor: 'pointer' }}
+                    style={{ padding: '8px 18px', borderRadius: '6px', border: 'none', background: 'var(--primary-color, #8b5cf6)', color: '#ffffff', fontSize: '13px', fontWeight: '700', cursor: 'pointer' }}
                   >
                     Submit Review
                   </button>
@@ -4334,7 +4336,7 @@ function ProductManagement() {
                           className="rating-fill"
                           style={{
                             width: `${pct}%`,
-                            backgroundColor: star >= 4 ? '#10b981' : star === 3 ? '#f59e0b' : '#ef4444',
+                            backgroundColor: star >= 4 ? 'var(--primary-color, #8b5cf6)' : star === 3 ? '#f59e0b' : '#ef4444',
                           }}
                         />
                       </div>
@@ -4914,7 +4916,9 @@ function ProductManagement() {
               className="btn-save-green"
               disabled={formLoading}
             >
-              {formLoading ? 'Creating Product...' : 'Save Product'}
+              {formLoading
+                ? (editingProduct ? 'Saving Changes...' : 'Creating Product...')
+                : (editingProduct ? 'Save Changes' : 'Save Product')}
             </button>
           </div>
         </form>
