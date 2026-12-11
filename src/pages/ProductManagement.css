@@ -163,10 +163,10 @@
 }
 
 .additional-info-panel {
-  background-color: #f1f8e9;
+  background-color: var(--primary-soft, #ede9fe);
   border-radius: 12px;
   padding: 24px;
-  border: 1px solid #d4e157;
+  border: 1px solid var(--primary-light, #d8c2ff);
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -540,33 +540,33 @@
 
 /* Stock/Sales stats cards */
 .prod-stats-card {
-  background-color: rgba(198, 231, 140, 1);
-  border-radius: 8px;
+  background: linear-gradient(135deg, var(--primary-soft, #ede9fe) 0%, #f5f3ff 100%);
+  border-radius: 12px;
   padding: 16px 20px;
   flex: 1;
   display: flex;
   flex-direction: column;
   gap: 2px;
-  border: none;
-  box-shadow: 0 8px 24px rgba(168, 204, 106, 0.55);
+  border: 1px solid var(--primary-light, #d8c2ff);
+  box-shadow: 0 6px 20px rgba(139, 92, 246, 0.14);
   transition: transform 0.2s, box-shadow 0.2s;
 }
 
 .prod-stats-card:hover {
   transform: translateY(-2px);
-  box-shadow: 0 12px 28px rgba(168, 204, 106, 0.7);
+  box-shadow: 0 10px 26px rgba(139, 92, 246, 0.22);
 }
 
 .prod-stats-value {
   font-size: 24px;
   font-weight: 800;
-  color: #000000;
+  color: var(--primary-dark, #6d28d9);
 }
 
 .prod-stats-label {
   font-size: 12px;
   font-weight: 600;
-  color: #555555;
+  color: var(--text-muted, #64748b);
   text-transform: capitalize;
 }
 
@@ -580,8 +580,9 @@
 }
 
 .tag-pill-badge {
-  background-color: #e8f5e9;
-  color: #2e7d32;
+  background-color: var(--primary-soft, #ede9fe);
+  color: var(--primary-dark, #6d28d9);
+  border: 1px solid var(--primary-light, #d8c2ff);
   font-size: 11px;
   font-weight: 600;
   padding: 6px 12px;
@@ -722,7 +723,7 @@
   width: 42px;
   height: 42px;
   border-radius: 10px;
-  background-color: #ecfdf5;
+  background-color: var(--primary-soft, #ede9fe);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -745,7 +746,7 @@
 }
 
 .btn-add-review-trigger {
-  background-color: #0f172a;
+  background-color: var(--primary-color, #8b5cf6);
   color: #ffffff;
   border: none;
   border-radius: 8px;
@@ -756,12 +757,14 @@
   display: flex;
   align-items: center;
   gap: 8px;
+  box-shadow: 0 4px 12px rgba(139, 92, 246, 0.25);
   transition: all 0.2s ease;
   font-family: var(--admin-font);
 }
 
 .btn-add-review-trigger:hover {
-  background-color: #334155;
+  background-color: var(--primary-hover, #7c3aed);
+  box-shadow: 0 6px 16px rgba(139, 92, 246, 0.35);
   transform: translateY(-1px);
 }
 
@@ -816,8 +819,8 @@
 
 .recommendation-pill {
   margin-top: 14px;
-  background-color: #dcfce7;
-  color: #15803d;
+  background-color: var(--primary-soft, #ede9fe);
+  color: var(--primary-dark, #6d28d9);
   font-size: 11px;
   font-weight: 700;
   padding: 6px 12px;
@@ -913,9 +916,9 @@
 }
 
 .highlight-pill.success {
-  background-color: #ecfdf5;
-  color: #059669;
-  border: 1px solid #a7f3d0;
+  background-color: var(--primary-soft, #ede9fe);
+  color: var(--primary-dark, #6d28d9);
+  border: 1px solid var(--primary-light, #d8c2ff);
 }
 
 .highlight-name {
@@ -970,9 +973,9 @@
 }
 
 .filter-tab-pill.active {
-  background-color: #0f172a;
+  background-color: var(--primary-color, #8b5cf6);
   color: #ffffff;
-  border-color: #0f172a;
+  border-color: var(--primary-color, #8b5cf6);
 }
 
 .reviews-sort-container {
@@ -1053,8 +1056,8 @@
   gap: 4px;
   font-size: 11px;
   font-weight: 600;
-  color: #16a34a;
-  background-color: #dcfce7;
+  color: var(--primary-dark, #6d28d9);
+  background-color: var(--primary-soft, #ede9fe);
   padding: 1px 7px;
   border-radius: 10px;
   font-family: var(--admin-font);
@@ -1138,9 +1141,9 @@
 }
 
 .btn-helpful-vote.voted {
-  background-color: #ecfdf5;
-  color: #059669;
-  border-color: #a7f3d0;
+  background-color: var(--primary-soft, #ede9fe);
+  color: var(--primary-dark, #6d28d9);
+  border-color: var(--primary-light, #d8c2ff);
 }
 
 .no-reviews-box {
