@@ -465,16 +465,6 @@ export const getProductById = async (id) => {
   }
 };
 
-export const approveProduct = async (id) => {
-  const response = await api.patch(`/superadmin/products/${id}/approve`);
-  return response.data;
-};
-
-export const rejectProduct = async (id, reason) => {
-  const response = await api.patch(`/superadmin/products/${id}/reject`, { reason });
-  return response.data;
-};
-
 // 17. Create Product (POST /api/superadmin/products or /api/products)
 export const createProduct = async (data, secondaryJson = null) => {
   const isFormData = typeof FormData !== 'undefined' && data instanceof FormData;
@@ -2581,8 +2571,6 @@ export default {
   updateProduct,
   deleteProduct,
   updateProductStatus,
-  approveProduct,
-  rejectProduct,
   getAllCustomers,
   getCustomerById,
   updateCustomer,

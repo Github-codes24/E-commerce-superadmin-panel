@@ -325,9 +325,9 @@ function CategoryManagement() {
   }
 
   // Helper function to format API categories
-  const formatCategoryItem = (cat) => {
-    if (!cat || typeof cat !== 'object') return null
   const formatCategoryItem = (cat, idx, productCountsMap = {}) => {
+    if (!cat || typeof cat !== 'object') return null
+
     let status = 'active'
     if (typeof cat.status === 'boolean') {
       status = cat.status ? 'active' : 'inactive'
@@ -359,36 +359,18 @@ function CategoryManagement() {
     const mappedByCanonical = productCountsMap[getCanonicalCategoryKey(effectiveName)]
     const mappedById = productCountsMap[catId.toLowerCase()]
     const liveCalculatedCount = mappedByCanonical !== undefined ? mappedByCanonical : (mappedByName !== undefined ? mappedByName : (mappedById !== undefined ? mappedById : undefined))
-
-    const categoryName = toSafeString(cat.categoryName, '—')
-    const rawStatus = toSafeString(cat.status, '').toUpperCase()
-    const status = rawStatus === 'ACTIVE' ? 'active' : rawStatus === 'INACTIVE' ? 'inactive' : ''
-    const image = getFullImageUrl(cat.image) || 'https://images.unsplash.com/photo-1596462502278-27bfdc403348?auto=format&fit=crop&q=80&w=200&h=200'
-    const subcatsCount = toSafeNumber(cat.subCategoryCount, 0)
-    const productsCount = toSafeNumber(cat.productCount, 0)
+    const productsCount = liveCalculatedCount !== undefined
+      ? toSafeNumber(liveCalculatedCount, 0)
+      : toSafeNumber(cat.productCount ?? cat.productsCount, 0)
 
     return {
       ...cat,
-      id: toSafeString(cat._id, ''),
-      rawId: cat._id || '',
-      _id: cat._id || '',
-      serialNumber: cat.serialNumber,
-      name: categoryName,
-      slug: toSafeString(cat.slug, categoryName.toLowerCase().replace(/\s+/g, '-')),
-      description: toSafeString(cat.description, ''),
-      subcatsCount,
-      subCategoryCount: subcatsCount,
-      productsCount,
-      productCount: productsCount,
-      status,
-      isActive: status === 'active',
-      image,
       id: catId,
       rawId: cat._id || cat.id,
       _id: cat._id || cat.id,
+      serialNumber: cat.serialNumber,
       name: effectiveName,
       slug: catSlug,
-      description: catDesc,
       subcategories: Array.isArray(cat.subcategories) ? cat.subcategories : [],
       description: effectiveDesc,
       subcatsCount: typeof subcatsCount === 'number' ? subcatsCount : 0,
@@ -443,7 +425,7 @@ function CategoryManagement() {
       }
 
       const response = await getAllCategories(params)
-      const categoriesData = response?.data?.categories
+      let categoriesData = response?.data?.categories
       const pagination = response?.data?.pagination
       if (!Array.isArray(categoriesData) || !pagination || typeof pagination !== 'object') {
         throw new Error('The Categories API returned an unexpected response.')

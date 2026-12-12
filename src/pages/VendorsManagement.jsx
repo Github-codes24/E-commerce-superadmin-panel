@@ -575,6 +575,10 @@ function VendorsManagement({ onNavigateToPlans }) {
   const [loading, setLoading] = useState(true)
   const [fetchError, setFetchError] = useState(null)
   const [toastMessage, setToastMessage] = useState(null)
+  const [selectedVendorIds, setSelectedVendorIds] = useState(new Set())
+  const [selectedVendorMap, setSelectedVendorMap] = useState(new Map())
+  const [bulkActionLoading, setBulkActionLoading] = useState(false)
+  const [bulkDeleteConfirm, setBulkDeleteConfirm] = useState(false)
   const vendorFetchRequestRef = useRef(0)
 
   // Single Vendor Details View Data & State (GET /api/superadmin/vendors/:id)
@@ -954,7 +958,7 @@ function VendorsManagement({ onNavigateToPlans }) {
 
   // Pagination state
   const [currentPage, setCurrentPage] = useState(1)
-  const itemsPerPage = 10
+  const [itemsPerPage, setItemsPerPage] = useState(10)
   const [paginationData, setPaginationData] = useState({
     total: 0,
     page: 1,
@@ -1216,8 +1220,26 @@ function VendorsManagement({ onNavigateToPlans }) {
       }
 
       if (requestId !== vendorFetchRequestRef.current) return
+
+      let allProductsList = []
+      let allOrdersList = []
+      try {
+        const [productsResult, ordersResult] = await Promise.allSettled([
+          getAllProducts({ page: 1, limit: 1000 }),
+          getAllOrders({ page: 1, limit: 1000 })
+        ])
+        allProductsList = productsResult.status === 'fulfilled'
+          ? extractApiList(productsResult.value, ['products', 'items'])
+          : []
+        allOrdersList = ordersResult.status === 'fulfilled'
+          ? extractApiList(ordersResult.value, ['orders', 'items'])
+          : []
+      } catch (crossRefErr) {
+        console.warn('Could not fetch vendor cross-reference data:', crossRefErr)
+      }
+
       // Cross-reference with live products and orders to compute 100% accurate metrics per vendor
-      mergedList = mergedList.map(v => {
+      const mappedVendors = payload.vendors.map(mapVendorApiRecord).map(v => {
         const vProds = allProductsList.filter(p => matchProductToVendor(p, v))
         const vProdIds = new Set(vProds.map(p => String(p._id || p.id).toLowerCase().trim()))
         const vOrders = allOrdersList.filter(o => matchOrderToVendor(o, v, vProdIds))
@@ -1254,7 +1276,7 @@ function VendorsManagement({ onNavigateToPlans }) {
         }
       })
 
-      setVendorsList(payload.vendors.map(mapVendorApiRecord))
+      setVendorsList(mappedVendors)
       setTopVendors(payload.topVendorsBySales)
       setRecentRegistrations(payload.recentVendors)
       setPaginationData(payload.pagination)
@@ -1285,8 +1307,6 @@ function VendorsManagement({ onNavigateToPlans }) {
 
   // Fetch Single Vendor By ID, Products, and Orders (GET /api/superadmin/vendors/:id)
   const handleViewVendor = async (vendor) => {
-    const initialProducts = Array.isArray(vendor.productsList) ? vendor.productsList : []
-    const initialOrders = Array.isArray(vendor.ordersList) ? vendor.ordersList : []
     const initialProducts = Array.isArray(vendor.productsList)
       ? vendor.productsList
       : (isApiLoaded ? [] : DEFAULT_DEMO_PRODUCTS)
@@ -1364,7 +1384,6 @@ function VendorsManagement({ onNavigateToPlans }) {
       // Sanitize products so that category, name, price, stock, status are guaranteed strings/primitives
       const rawProductsList = (Array.isArray(combinedProducts) && combinedProducts.length > 0)
         ? combinedProducts
-        : initialProducts
         : (Array.isArray(initialProducts) && initialProducts.length > 0
             ? initialProducts
             : ((isApiLoaded || data) ? [] : DEFAULT_DEMO_PRODUCTS))
@@ -1412,7 +1431,6 @@ function VendorsManagement({ onNavigateToPlans }) {
 
       const rawOrdersList = (Array.isArray(combinedOrders) && combinedOrders.length > 0)
         ? combinedOrders
-        : initialOrders
         : (Array.isArray(initialOrders) && initialOrders.length > 0
             ? initialOrders
             : ((isApiLoaded || data) ? [] : DEFAULT_DEMO_ORDERS))
@@ -1479,7 +1497,6 @@ function VendorsManagement({ onNavigateToPlans }) {
         ? `₹${realRevenue.toLocaleString('en-IN')}`
         : (data?.revenue && !data.revenue.includes('96,780')
           ? data.revenue
-          : (vendor.revenue || 'N/A'))
           : (vendor.revenue && !vendor.revenue.includes('96,780') ? vendor.revenue : '₹0'))
 
       setViewedVendor(prev => ({
@@ -1826,13 +1843,185 @@ function VendorsManagement({ onNavigateToPlans }) {
 
   const handleSelectAll = (e) => {
     const isChecked = e.target.checked
-    setVendorsList(vendorsList.map((v) => ({ ...v, checked: isChecked })))
+    setSelectedVendorIds((prev) => {
+      const next = new Set(prev)
+      setSelectedVendorMap((prevMap) => {
+        const nextMap = new Map(prevMap)
+      vendorsList.forEach((vendor) => {
+        const id = vendor.id || vendor._id
+        if (!id) return
+        const key = String(id)
+        if (isChecked) {
+          next.add(key)
+          nextMap.set(key, vendor)
+        } else {
+          next.delete(key)
+          nextMap.delete(key)
+        }
+      })
+        return nextMap
+      })
+      return next
+    })
   }
 
-  const handleRowCheckbox = (id) => {
-    setVendorsList(
-      vendorsList.map((v) => (v.id === id ? { ...v, checked: !v.checked } : v))
-    )
+  const handleRowCheckbox = (vendor) => {
+    const id = vendor?.id || vendor?._id
+    if (!id) return
+    setSelectedVendorIds((prev) => {
+      const next = new Set(prev)
+      const key = String(id)
+      if (next.has(key)) {
+        next.delete(key)
+        setSelectedVendorMap((prevMap) => {
+          const nextMap = new Map(prevMap)
+          nextMap.delete(key)
+          return nextMap
+        })
+      } else {
+        next.add(key)
+        setSelectedVendorMap((prevMap) => {
+          const nextMap = new Map(prevMap)
+          nextMap.set(key, vendor)
+          return nextMap
+        })
+      }
+      return next
+    })
+  }
+
+  const clearVendorSelection = () => {
+    setSelectedVendorIds(new Set())
+    setSelectedVendorMap(new Map())
+  }
+
+  const getSelectedVendors = () => {
+    const selected = Array.from(selectedVendorIds)
+      .map((id) => selectedVendorMap.get(id))
+      .filter(Boolean)
+    if (selected.length === selectedVendorIds.size) return selected
+    return vendorsList.filter((vendor) => {
+      const id = String(vendor.id || vendor._id || '')
+      return id && selectedVendorIds.has(id)
+    })
+  }
+
+  const handleBulkStatus = async (active) => {
+    const selectedVendors = getSelectedVendors()
+    if (!selectedVendors.length) return
+
+    setBulkActionLoading(true)
+    const status = active ? 'ACTIVE' : 'INACTIVE'
+    let successCount = 0
+    let failedCount = 0
+
+    for (const vendor of selectedVendors) {
+      const targetVendorId = isMongoId(vendor.vendorId) ? vendor.vendorId : null
+      const targetUserId = isMongoId(vendor.userId) ? vendor.userId : (isMongoId(vendor._id) ? vendor._id : (isMongoId(vendor.id) ? vendor.id : null))
+      const primaryId = targetVendorId || targetUserId
+      if (!primaryId) {
+        failedCount++
+        continue
+      }
+      try {
+        await updateVendorStatus(primaryId, status, targetUserId)
+        successCount++
+      } catch (err) {
+        const message = String(err?.response?.data?.message || err?.message || '').toLowerCase()
+        if (!message.includes('already')) failedCount++
+        else successCount++
+      }
+    }
+
+    if (successCount > 0) {
+      showToast(`${successCount} vendor${successCount === 1 ? '' : 's'} ${active ? 'activated' : 'deactivated'} successfully.`, 'success')
+      await fetchVendors(false, true)
+    }
+    if (failedCount > 0) {
+      showToast(`${failedCount} vendor${failedCount === 1 ? '' : 's'} could not be updated.`, 'error')
+    }
+    setBulkActionLoading(false)
+  }
+
+  const handleExportSelected = () => {
+    const selectedVendors = getSelectedVendors()
+    if (!selectedVendors.length) return
+
+    const escapeCsv = (value) => `"${String(value ?? '').replace(/"/g, '""')}"`
+    const headers = ['Name', 'Email', 'Phone', 'Shop Name', 'Category', 'Status', 'Joined On']
+    const rows = selectedVendors.map((vendor) => [
+      vendor.fullName || vendor.name || '',
+      vendor.email || '',
+      vendor.phone || vendor.mobile || '',
+      vendor.storeName || vendor.shopName || '',
+      vendor.businessType || vendor.category || '',
+      vendor.accountStatus || vendor.status || '',
+      vendor.joinedOn || '',
+    ])
+    const csv = [headers, ...rows].map((row) => row.map(escapeCsv).join(',')).join('\n')
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = 'selected-vendors.csv'
+    document.body.appendChild(link)
+    link.click()
+    document.body.removeChild(link)
+    URL.revokeObjectURL(url)
+    showToast(`${selectedVendors.length} selected vendor${selectedVendors.length === 1 ? '' : 's'} exported.`, 'success')
+  }
+
+  const handleBulkDelete = async () => {
+    const selectedVendors = getSelectedVendors()
+    if (!selectedVendors.length) return
+
+    setBulkActionLoading(true)
+    let successCount = 0
+    let failedCount = 0
+    const deletedKeys = []
+
+    for (const vendor of selectedVendors) {
+      const primaryId = vendor.vendorId || vendor.userId || vendor._id || vendor.id
+      const secondaryId = vendor.userId || vendor._id || vendor.vendorId || null
+      if (!primaryId) {
+        failedCount++
+        continue
+      }
+      try {
+        await deleteVendor(primaryId, secondaryId)
+        successCount++
+        deletedKeys.push(
+          primaryId,
+          vendor.id,
+          vendor._id,
+          vendor.userId,
+          vendor.vendorId,
+          vendor.email,
+          vendor.phone,
+          vendor.shopName,
+          vendor.storeName
+        )
+      } catch (err) {
+        failedCount++
+        console.warn('Bulk delete vendor API note:', err?.response?.data?.message || err?.message)
+      }
+    }
+
+    const uniqueDeletedKeys = Array.from(new Set(deletedKeys.filter(Boolean).map((key) => String(key).trim())))
+    if (uniqueDeletedKeys.length) saveDeletedVendorIds(uniqueDeletedKeys)
+
+    if (successCount > 0) {
+      const deletedSet = new Set(uniqueDeletedKeys.map((key) => key.toLowerCase()))
+      setVendorsList((prev) => prev.filter((vendor) => !isVendorDeleted(vendor, deletedSet)))
+      clearVendorSelection()
+      showToast(`${successCount} vendor${successCount === 1 ? '' : 's'} deleted successfully.`, 'success')
+      await fetchVendors(false, true)
+    }
+    if (failedCount > 0) {
+      showToast(`${failedCount} vendor${failedCount === 1 ? '' : 's'} could not be deleted.`, 'error')
+    }
+    setBulkActionLoading(false)
+    setBulkDeleteConfirm(false)
   }
 
   const handleImageClick = () => {
@@ -2519,6 +2708,25 @@ function VendorsManagement({ onNavigateToPlans }) {
 
   const totalItems = paginationData.total
   const startIndex = (paginationData.page - 1) * paginationData.limit
+  const selectedVendorCount = selectedVendorIds.size
+
+  const getVisiblePageNumbers = () => {
+    const totalPages = paginationData.totalPages || 1
+    const activePage = paginationData.page || 1
+    if (totalPages <= 7) return Array.from({ length: totalPages }, (_, index) => index + 1)
+
+    const pages = new Set([1, totalPages, activePage])
+    if (activePage > 1) pages.add(activePage - 1)
+    if (activePage < totalPages) pages.add(activePage + 1)
+
+    const sorted = Array.from(pages).sort((a, b) => a - b)
+    const result = []
+    sorted.forEach((page, index) => {
+      if (index > 0 && page - sorted[index - 1] > 1) result.push('...')
+      result.push(page)
+    })
+    return result
+  }
 
   // Delete Confirmation Modal Overlay (shared across table view and single vendor view)
   const renderDeleteModal = () => {
@@ -4581,6 +4789,45 @@ function VendorsManagement({ onNavigateToPlans }) {
           </div>
         </div>
 
+        {selectedVendorCount > 0 && (
+          <div
+            className="vendor-bulk-actions-toolbar"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '12px',
+              flexWrap: 'wrap',
+              padding: '10px 12px',
+              margin: '0 16px 12px',
+              border: '1px solid #dbeafe',
+              borderRadius: '8px',
+              background: '#eff6ff',
+            }}
+          >
+            <strong style={{ color: '#1d4ed8', fontSize: '13px' }}>
+              {selectedVendorCount} vendor{selectedVendorCount === 1 ? '' : 's'} selected
+            </strong>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <button type="button" className="bulk-action-btn" disabled={bulkActionLoading} onClick={() => handleBulkStatus(true)}>
+                <UserCheck size={14} /> Activate
+              </button>
+              <button type="button" className="bulk-action-btn" disabled={bulkActionLoading} onClick={() => handleBulkStatus(false)}>
+                <UserMinus size={14} /> Deactivate
+              </button>
+              <button type="button" className="bulk-action-btn" disabled={bulkActionLoading} onClick={handleExportSelected}>
+                <FileText size={14} /> Export Selected
+              </button>
+              <button type="button" className="bulk-action-btn danger" disabled={bulkActionLoading} onClick={() => setBulkDeleteConfirm(true)}>
+                <Trash2 size={14} /> Delete Selected
+              </button>
+              <button type="button" className="bulk-action-btn clear" disabled={bulkActionLoading} onClick={clearVendorSelection}>
+                Clear Selection
+              </button>
+            </div>
+          </div>
+        )}
+
         <div className="admins-table-wrapper" style={{ position: 'relative' }}>
           {loading && (
             <div style={{
@@ -4602,6 +4849,16 @@ function VendorsManagement({ onNavigateToPlans }) {
             <table className="admins-table">
               <thead>
                 <tr>
+                  <th style={{ width: '48px', textAlign: 'center' }}>
+                    <input
+                      type="checkbox"
+                      aria-label="Select all vendors on this page"
+                      checked={vendorsList.length > 0 && vendorsList.every((vendor) =>
+                        selectedVendorIds.has(String(vendor.id || vendor._id))
+                      )}
+                      onChange={handleSelectAll}
+                    />
+                  </th>
                   <th style={{ width: '60px', textAlign: 'center' }}>S.No.</th>
                   <th>Vendor Name</th>
                   <th>Shop Name</th>
@@ -4618,6 +4875,14 @@ function VendorsManagement({ onNavigateToPlans }) {
                 {vendorsList.length > 0 ? (
                   vendorsList.map((vendor, index) => (
                     <tr key={vendor.serialNumber || vendor.id || index}>
+                      <td style={{ textAlign: 'center' }}>
+                        <input
+                          type="checkbox"
+                          aria-label={`Select ${vendor.fullName || 'vendor'}`}
+                          checked={selectedVendorIds.has(String(vendor.id || vendor._id))}
+                          onChange={() => handleRowCheckbox(vendor)}
+                        />
+                      </td>
                       <td style={{ textAlign: 'center', fontWeight: '500', color: '#64748b' }}>
                         {vendor.serialNumber}
                       </td>
@@ -4788,39 +5053,89 @@ function VendorsManagement({ onNavigateToPlans }) {
 
         {/* Footer Entries and Pagination */}
         <div className="offers-table-footer">
-          <div className="footer-entries-text">
-            Showing {totalItems === 0 ? 0 : startIndex + 1} to {Math.min(startIndex + paginationData.limit, totalItems)} of {totalItems} Entries
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+            <div className="footer-entries-text">
+              Showing {totalItems === 0 ? 0 : startIndex + 1} to {Math.min(startIndex + paginationData.limit, totalItems)} of {totalItems} Entries
+              {selectedVendorCount > 0 && ` • ${selectedVendorCount} selected`}
+            </div>
+            <select
+              className="status-select"
+              aria-label="Rows per page"
+              value={itemsPerPage}
+              onChange={(e) => {
+                setItemsPerPage(Number(e.target.value))
+                setCurrentPage(1)
+              }}
+              style={{ width: '78px', minWidth: '78px' }}
+            >
+              {[5, 10, 20, 30, 40, 50].map((option) => (
+                <option key={option} value={option}>{option}</option>
+              ))}
+            </select>
           </div>
           <div className="offers-pagination">
             <button
               className="pag-btn"
               onClick={() => paginationData.page > 1 && setCurrentPage(paginationData.page - 1)}
               disabled={paginationData.page <= 1 || loading}
-              style={{ opacity: paginationData.page <= 1 || loading ? 0.5 : 1, cursor: paginationData.page <= 1 || loading ? 'not-allowed' : 'pointer' }}
+              style={{ width: 'auto', padding: '0 10px', opacity: paginationData.page <= 1 || loading ? 0.5 : 1, cursor: paginationData.page <= 1 || loading ? 'not-allowed' : 'pointer' }}
             >
-              &lt;
+              Previous
             </button>
-            {Array.from({ length: paginationData.totalPages }, (_, i) => i + 1).map((pageNum) => (
-              <button
-                key={pageNum}
-                className={`pag-btn ${paginationData.page === pageNum ? 'active' : ''}`}
-                onClick={() => setCurrentPage(pageNum)}
-                disabled={loading}
-              >
-                {pageNum}
-              </button>
+            {getVisiblePageNumbers().map((pageNum, index) => (
+              pageNum === '...' ? (
+                <span key={`ellipsis-${index}`} style={{ padding: '0 4px', color: '#64748b' }}>...</span>
+              ) : (
+                <button
+                  key={pageNum}
+                  className={`pag-btn ${paginationData.page === pageNum ? 'active' : ''}`}
+                  onClick={() => setCurrentPage(pageNum)}
+                  disabled={loading}
+                >
+                  {pageNum}
+                </button>
+              )
             ))}
             <button
               className="pag-btn"
               onClick={() => paginationData.page < paginationData.totalPages && setCurrentPage(paginationData.page + 1)}
               disabled={paginationData.page >= paginationData.totalPages || loading}
-              style={{ opacity: paginationData.page >= paginationData.totalPages || loading ? 0.5 : 1, cursor: paginationData.page >= paginationData.totalPages || loading ? 'not-allowed' : 'pointer' }}
+              style={{ width: 'auto', padding: '0 10px', opacity: paginationData.page >= paginationData.totalPages || loading ? 0.5 : 1, cursor: paginationData.page >= paginationData.totalPages || loading ? 'not-allowed' : 'pointer' }}
             >
-              &gt;
+              Next
             </button>
           </div>
         </div>
       </div>
+
+      {bulkDeleteConfirm && (
+        <div className="delete-modal-overlay" onClick={() => !bulkActionLoading && setBulkDeleteConfirm(false)}>
+          <div className="delete-modal-box" onClick={(event) => event.stopPropagation()}>
+            <div className="delete-modal-title">Delete Selected Vendors</div>
+            <div className="delete-modal-question">
+              Are you sure you want to delete {selectedVendorCount} selected vendor{selectedVendorCount === 1 ? '' : 's'}?
+            </div>
+            <div className="delete-modal-actions">
+              <button
+                type="button"
+                className="delete-btn-cancel"
+                disabled={bulkActionLoading}
+                onClick={() => setBulkDeleteConfirm(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="delete-btn-confirm"
+                disabled={bulkActionLoading}
+                onClick={handleBulkDelete}
+              >
+                {bulkActionLoading ? 'Deleting...' : 'Delete Selected'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Delete Confirmation Modal Overlay */}
       {renderDeleteModal()}

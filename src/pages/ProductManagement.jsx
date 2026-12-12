@@ -1,9 +1,6 @@
 import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react'
 import { LayoutGrid, Eye, Edit, Trash2, Search, ArrowLeft, Upload, Plus, X, ChevronLeft, ChevronRight, ChevronDown, Palette, Calendar, Layers, Tag, Package, CheckCircle2, RotateCw, Mail, Phone, AlertCircle, Check, Maximize2, ZoomIn, ZoomOut, Star, ThumbsUp, MessageSquare, Filter, Sparkles, Truck, Clock, DollarSign, EyeOff } from 'lucide-react'
 import { getAllProducts, getProductById, approveProduct, rejectProduct, createProduct, updateProduct, deleteProduct, updateProductStatus, getAllCategories, createCategory, getAllVendors } from '../services/superAdminService'
-import React, { useState, useRef, useEffect, useMemo } from 'react'
-import { LayoutGrid, Users, UserCheck, ShieldAlert, Eye, Edit, Trash2, Search, ArrowLeft, Upload, Plus, X, ChevronLeft, ChevronRight, ChevronDown, Palette, Calendar, Layers, Tag, Package, CheckCircle2, RotateCw, Mail, Phone, AlertCircle, ToggleLeft, ToggleRight, Check, Maximize2, ZoomIn, ZoomOut, Star, ThumbsUp, MessageSquare, Filter, Sparkles, PackageX, Truck, Clock, DollarSign, EyeOff } from 'lucide-react'
-import { getAllProducts, getProductById, createProduct, updateProduct, deleteProduct, updateProductStatus, approveProduct, rejectProduct, getAllCategories, createCategory, getAllVendors } from '../services/superAdminService'
 import { uploadFileToS3 } from '../services/s3Service'
 import './ProductManagement.css'
 
@@ -1626,92 +1623,8 @@ function ProductManagement() {
       joinedOn: joinedOnValue
         ? new Date(joinedOnValue).toLocaleDateString('en-US', { day: '2-digit', month: 'long', year: 'numeric' })
         : '',
-      sales: product.sales ?? product.totalSales ?? 0
-      id: rawId,
-      _id: rawId,
-      name: rawName,
-      productName: rawName,
-      brand: rawBrand,
-      brandName: rawBrand,
-      price: rawPrice,
-      discountPrice: rawDiscountPrice,
-      stock: rawStock,
-      sku: rawSku,
-      color: rawColor,
-      category: rawCategory,
-      vendor: rawVendor,
-      vendorId: p.vendorId,
-      categoryId: p.categoryId,
-      status: rawStatus,
-      approvalStatus: p.adminApprovalStatus || p.approvalStatus || p.productApprovalStatus || (['pending', 'approved', 'rejected'].includes(String(p.status || '').toLowerCase()) ? String(p.status).toLowerCase() : 'pending'),
-      tag: Array.isArray(p.tags) ? p.tags.join(', ') : (p.tag || `${rawCategory}, ${rawBrand}`),
-      returnPolicy: p.returnPolicy || '7 Days Replacement',
-      deliveryTime: p.deliveryTime || p.estimatedDelivery || (rawCategory.toLowerCase().includes('furniture') ? 'Delivery within 5–7 business days' : rawCategory.toLowerCase().includes('jewel') ? 'Delivery within 2–3 business days' : 'Delivery within 3–5 business days'),
-      desc: p.description || p.desc || p.details || `High quality ${rawName} by ${rawBrand}.`,
-      image: primaryImage,
-      images: imagesList,
-      joinedOn: joinedDateFormatted,
-      sales: p.sales || p.totalSales || (rawStock > 0 ? 12 : 0),
+      sales: product.sales ?? product.totalSales ?? 0,
       checked: false
-    }
-  }
-
-  // Fetch All Products from API (/api/superadmin/products)
-  const fetchProducts = async () => {
-    try {
-      setLoading(true)
-      setFetchError(null)
-      const res = await getAllProducts()
-
-      // Robust extraction of products data from any backend response format
-      const productsData = extractProductsList(res)
-
-      const custom = getStoredCustomProducts()
-      const apiFormatted = productsData.map((item, idx) => formatProductItem(item, idx)).filter(Boolean)
-
-      const mergedMap = new Map()
-      // Custom created products first so admin creations always stay at the top
-      custom.forEach(p => {
-        const key = String(p._id || p.id || p.sku || p.name)
-        mergedMap.set(key, p)
-      })
-      apiFormatted.forEach(p => {
-        const key = String(p._id || p.id || p.sku || p.name)
-        if (!mergedMap.has(key)) {
-          mergedMap.set(key, p)
-        }
-      })
-
-      let mergedList = Array.from(mergedMap.values())
-      if (mergedList.length === 0 && !isApiLoaded) {
-        mergedList = custom.length > 0 ? [...custom, ...DEFAULT_PRODUCTS] : DEFAULT_PRODUCTS
-      }
-
-      setProductsList(mergedList)
-      setIsApiLoaded(true)
-
-      const pagination = res?.data?.pagination || res?.pagination || res?.message?.pagination
-      if (pagination) {
-        setPaginationData({
-          currentPage: pagination.currentPage || pagination.page || 1,
-          totalPages: pagination.totalPages || Math.ceil((pagination.total || pagination.totalProducts || mergedList.length) / 10) || 1,
-          totalProducts: pagination.totalProducts !== undefined ? pagination.totalProducts : (pagination.total !== undefined ? pagination.total : mergedList.length),
-          limit: pagination.limit || 10
-        })
-      } else {
-        setPaginationData(prev => ({
-          ...prev,
-          totalProducts: mergedList.length,
-          totalPages: Math.ceil(mergedList.length / 10) || 1
-        }))
-      }
-    } catch (err) {
-      console.error('Failed to fetch products:', err)
-      const errorMsg = err?.response?.data?.message || err?.message || 'Failed to fetch products.'
-      setFetchError(errorMsg)
-      // Keep custom + default products so UI remains interactive
-    } finally {
-      setLoading(false)
     }
   }
 
@@ -1811,7 +1724,6 @@ function ProductManagement() {
   const [editingProduct, setEditingProduct] = useState(null)
   const [deletingProductId, setDeletingProductId] = useState(null)
   const [rejectingProduct, setRejectingProduct] = useState(null)
-  const [rejectionReason, setRejectionReason] = useState('')
   const [rejectionError, setRejectionError] = useState('')
   const [approvalLoadingId, setApprovalLoadingId] = useState(null)
   const [viewedProduct, setViewedProduct] = useState(null) // customer in details profile view
@@ -2292,6 +2204,7 @@ function ProductManagement() {
         return true
       })
   }, [backendCategories])
+  useEffect(() => {
     setCurrentPage(1)
   }, [searchQuery, categoryFilter, statusFilter, approvalFilter])
 
@@ -3161,32 +3074,6 @@ function ProductManagement() {
   const displayedPage = Number(paginationData.currentPage) || currentPage
   const startIndex = (displayedPage - 1) * pageLimit
   const paginatedProducts = productsList
-  // Filter products list
-  const filteredProducts = productsList.filter((product) => {
-    const matchesSearch =
-      (product.name || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (product.productName || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (product.vendor || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (product.sku || '').toLowerCase().includes(searchQuery.toLowerCase())
-    const matchesCategory =
-      categoryFilter === 'all'
-        ? true
-        : getCanonicalCategoryKey(product.category) === getCanonicalCategoryKey(categoryFilter)
-    const matchesStatus =
-      statusFilter === 'all' ? true : (product.status || '').trim().toLowerCase() === statusFilter.trim().toLowerCase()
-    const rawApproval = String(product.approvalStatus || product.adminApprovalStatus || '').trim().toLowerCase()
-    const approval = ['pending', 'approved', 'rejected'].includes(rawApproval)
-      ? rawApproval
-      : (['pending', 'approved', 'rejected'].includes(String(product.status || '').trim().toLowerCase()) ? String(product.status).trim().toLowerCase() : '')
-    const matchesApproval = approvalFilter === 'all' || approval === approvalFilter
-    return matchesSearch && matchesCategory && matchesStatus && matchesApproval
-  })
-
-  // Pagination index slicing
-  const totalItems = filteredProducts.length
-  const totalPages = Math.ceil(totalItems / itemsPerPage) || 1
-  const startIndex = (currentPage - 1) * itemsPerPage
-  const paginatedProducts = filteredProducts.slice(startIndex, startIndex + itemsPerPage)
 
   // Reviews stats calculations (memoized)
   const reviewsStats = useMemo(() => {
@@ -5099,15 +4986,6 @@ function ProductManagement() {
                 <option value="PENDING">Pending</option>
                 <option value="APPROVED">Approved</option>
                 <option value="REJECTED">Rejected</option>
-                onChange={(e) => setApprovalFilter(e.target.value)}
-                style={{ width: '155px', maxWidth: '155px', minWidth: '140px', paddingRight: '30px', textTransform: 'capitalize', appearance: 'none', WebkitAppearance: 'none', cursor: 'pointer' }}
-                title="Filter by approval status"
-                aria-label="Filter by approval status"
-              >
-                <option value="all">All approvals</option>
-                <option value="pending">Pending</option>
-                <option value="approved">Approved</option>
-                <option value="rejected">Rejected</option>
               </select>
               <ChevronDown className="product-filter-chevron" style={{ position: 'absolute', right: '10px', pointerEvents: 'none', width: '14px', height: '14px', color: '#64748b' }} />
             </div>
@@ -5258,19 +5136,7 @@ function ProductManagement() {
                             </button>
                           </>
                         )}
-                      {(() => {
-                        const approvalValue = String(product.approvalStatus || '').toLowerCase()
-                        const productStatus = String(product.status || '').toLowerCase()
-                        const approval = ['pending', 'approved', 'rejected'].includes(approvalValue)
-                          ? approvalValue
-                          : (['pending', 'approved', 'rejected'].includes(productStatus) ? productStatus : 'pending')
-                        const pending = approval === 'pending'
-                        return (
-                          <span className={`product-approval-badge ${pending ? 'pending' : approval}`}>
-                            {approval ? approval : '—'}
-                          </span>
-                        )
-                      })()}
+                      </div>
                     </td>
                     <td style={{ textAlign: 'center' }}>
                       <div className="action-icon-group">
