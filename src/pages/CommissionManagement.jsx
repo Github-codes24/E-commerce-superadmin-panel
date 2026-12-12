@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react'
+import React, { useState, useEffect, useCallback, useRef } from 'react'
 import {
   Search,
   ChevronDown,
@@ -61,6 +61,7 @@ function CommissionManagement() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
   const [isApiLoaded, setIsApiLoaded] = useState(false)
+  const commFetchSeqRef = useRef(0)
 
   const [searchQuery, setSearchQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState('')
@@ -123,11 +124,15 @@ function CommissionManagement() {
   // Helper to format raw commission record from API
   const formatCommissionItem = (item, index, pageOffset = 0) => {
     const rawId = item._id || item.id || `comm-${index}`
+    const rawCategoryObj = typeof item.category === 'object' && item.category !== null
+      ? item.category
+      : (typeof item.categoryId === 'object' && item.categoryId !== null ? item.categoryId : null)
     const rawCategory =
-      item.category ||
-      (typeof item.categoryId === 'object' && item.categoryId?.name ? item.categoryId.name : '') ||
+      (rawCategoryObj && (rawCategoryObj.name || rawCategoryObj.categoryName || rawCategoryObj.title)) ||
+      (typeof item.category === 'string' && item.category.trim() ? item.category : '') ||
+      item.categoryName ||
       'General'
-    
+
     let rawRate = '0%'
     let numRate = 0
     if (item.rate !== undefined && item.rate !== null) {
@@ -136,45 +141,30 @@ function CommissionManagement() {
       rawRate = `${numRate}%`
     }
 
-    const rawVendors = item.vendors !== undefined ? Number(item.vendors) : 0
+    const rawVendors = Array.isArray(item.vendors)
+      ? item.vendors.length
+      : Number(item.vendors ?? item.vendorCount ?? 0) || 0
     const rawStatus = item.status
-      ? (item.status.toUpperCase() === 'INACTIVE' ? 'INACTIVE' : 'ACTIVE')
-      : 'ACTIVE'
+      ? (String(item.status).toUpperCase() === 'INACTIVE' ? 'INACTIVE' : 'ACTIVE')
+      : (item.isActive === false ? 'INACTIVE' : 'ACTIVE')
 
-    // Retrieve per-category or per-item stored product price
-    const storedPrices = (() => {
-      try {
-        return JSON.parse(localStorage.getItem('commission_product_prices') || '{}')
-      } catch {
-        return {}
-      }
-    })()
-
-    const catKey = String(rawCategory || '').toLowerCase().trim()
-    const idKey = String(rawId || '').trim()
-
-    // Each row strictly has its own product price (default ₹1,000)
-    let productPrice = 1000
-    if (item.productPrice !== undefined && item.productPrice !== null && !isNaN(Number(item.productPrice))) {
-      productPrice = Number(item.productPrice)
-    } else if (storedPrices[idKey] !== undefined && !isNaN(Number(storedPrices[idKey]))) {
-      productPrice = Number(storedPrices[idKey])
-    } else if (storedPrices[catKey] !== undefined && !isNaN(Number(storedPrices[catKey]))) {
-      productPrice = Number(storedPrices[catKey])
-    }
-
-    const commissionPrice = (productPrice * numRate) / 100
+    const parsedProductPrice = Number(item.productPrice ?? item.price ?? 0)
+    const productPrice = Number.isNaN(parsedProductPrice) ? 0 : parsedProductPrice
+    const parsedCommissionPrice = item.commissionPrice !== undefined && item.commissionPrice !== null
+      ? Number(item.commissionPrice)
+      : ((productPrice * numRate) / 100)
+    const commissionPrice = Number.isNaN(parsedCommissionPrice) ? 0 : parsedCommissionPrice
 
     return {
       _id: item._id || item.id,
       id: rawId,
-      srNo: pageOffset + index + 1,
-      categoryId: typeof item.categoryId === 'object' ? item.categoryId?._id : item.categoryId,
+      srNo: item.serialNumber ?? (pageOffset + index + 1),
+      categoryId: typeof item.categoryId === 'object' ? (item.categoryId?._id || item.categoryId?.id) : item.categoryId,
       category: rawCategory,
       rate: rawRate,
       rawRateNumber: numRate,
-      productPrice: productPrice,
-      commissionPrice: commissionPrice,
+      productPrice,
+      commissionPrice,
       vendors: rawVendors,
       status: rawStatus,
       createdAt: item.createdAt,
@@ -187,7 +177,7 @@ function CommissionManagement() {
     try {
       let apiCats = []
       try {
-        const res = await getAllCategories()
+        const res = await getAllCategories({ page: 1, limit: 1000 })
         if (res?.message && typeof res.message === 'object') {
           if (Array.isArray(res.message.categories)) apiCats = res.message.categories
           else if (Array.isArray(res.message.data)) apiCats = res.message.data
@@ -207,76 +197,27 @@ function CommissionManagement() {
         console.warn('API fetch categories warning for commission management:', apiErr?.message)
       }
 
-      // Check localStorage for all categories synced from Category Management
-      let storedAllCats = []
-      try {
-        const allSaved = localStorage.getItem('zyvora_all_categories')
-        if (allSaved) storedAllCats = JSON.parse(allSaved)
-      } catch (err) {
-        console.warn('LocalStorage zyvora_all_categories error:', err)
-      }
-
-      // Check localStorage for custom created categories
-      let storedCustomCats = []
-      try {
-        const saved = localStorage.getItem('zyvora_custom_categories')
-        if (saved) storedCustomCats = JSON.parse(saved)
-      } catch (err) {
-        console.warn('LocalStorage categories error:', err)
-      }
-
-      // Deduplicate and merge categories
       const mergedMap = new Map()
 
-      // 1. Initial 7 system categories
-      SYSTEM_DEFAULT_CATEGORIES.forEach(c => {
-        const name = (c.name || '').trim()
-        if (name) {
-          mergedMap.set(name.toLowerCase(), {
-            _id: c._id || c.id,
-            id: c.id || c._id,
-            name: name
-          })
-        }
-      })
-
-      // 2. Synced categories from Category Management (zyvora_all_categories)
-      if (Array.isArray(storedAllCats)) {
-        storedAllCats.forEach(c => {
-          const name = (c.name || c.categoryName || c.title || '').trim()
-          if (name) {
-            mergedMap.set(name.toLowerCase(), {
-              _id: c._id || c.id || `cat-${name.toLowerCase().replace(/\s+/g, '-')}`,
-              id: c.id || c._id || `cat-${name.toLowerCase().replace(/\s+/g, '-')}`,
-              name: name
-            })
-          }
-        })
-      }
-
-      // 3. API Categories from backend
-      if (Array.isArray(apiCats)) {
+      if (apiCats.length > 0) {
         apiCats.forEach(c => {
           const name = (c.name || c.categoryName || c.title || '').trim()
           if (name) {
             mergedMap.set(name.toLowerCase(), {
               _id: c._id || c.id || `cat-${name.toLowerCase().replace(/\s+/g, '-')}`,
               id: c.id || c._id || `cat-${name.toLowerCase().replace(/\s+/g, '-')}`,
-              name: name
+              name
             })
           }
         })
-      }
-
-      // 4. Custom Categories from localStorage (newly created categories)
-      if (Array.isArray(storedCustomCats)) {
-        storedCustomCats.forEach(c => {
-          const name = (c.name || c.categoryName || c.title || '').trim()
+      } else {
+        SYSTEM_DEFAULT_CATEGORIES.forEach(c => {
+          const name = (c.name || '').trim()
           if (name) {
             mergedMap.set(name.toLowerCase(), {
-              _id: c._id || c.id || `custom-${name.toLowerCase().replace(/\s+/g, '-')}`,
-              id: c.id || c._id || `custom-${name.toLowerCase().replace(/\s+/g, '-')}`,
-              name: name
+              _id: c._id || c.id,
+              id: c.id || c._id,
+              name
             })
           }
         })
@@ -284,9 +225,6 @@ function CommissionManagement() {
 
       const finalCategories = Array.from(mergedMap.values())
       setCategoriesList(finalCategories)
-      try {
-        localStorage.setItem('zyvora_all_categories', JSON.stringify(finalCategories))
-      } catch (e) {}
     } catch (err) {
       console.warn('Could not fetch categories for commission management:', err)
       setCategoriesList(SYSTEM_DEFAULT_CATEGORIES)
@@ -295,6 +233,7 @@ function CommissionManagement() {
 
   // Fetch Commissions from API: GET /api/super-admin/commissions
   const fetchCommissions = useCallback(async () => {
+    const seq = ++commFetchSeqRef.current
     try {
       setLoading(true)
       setError(null)
@@ -302,12 +241,13 @@ function CommissionManagement() {
       const params = {}
       if (currentPage) params.page = currentPage
       if (itemsPerPage) params.limit = itemsPerPage
+      if (searchQuery.trim()) params.search = searchQuery.trim()
       if (statusFilter && (statusFilter === 'ACTIVE' || statusFilter === 'INACTIVE')) {
         params.status = statusFilter
       }
 
       const res = await getAllCommissions(params)
-      console.log('Fetched commissions response:', res)
+      if (seq !== commFetchSeqRef.current) return
 
       let rawList = []
       if (res && res.success && Array.isArray(res.data)) {
@@ -320,74 +260,47 @@ function CommissionManagement() {
         rawList = res.data
       } else if (Array.isArray(res)) {
         rawList = res
+      } else if (res && res.success === false) {
+        throw new Error(res.message || 'Failed to fetch commissions.')
       }
 
-      // Read local custom commissions from localStorage
-      let customCommissions = []
-      try {
-        const storedCustom = localStorage.getItem('custom_commissions_list')
-        if (storedCustom) customCommissions = JSON.parse(storedCustom)
-      } catch {}
+      const pageOffset = (currentPage - 1) * itemsPerPage
+      const formatted = rawList.map((item, idx) => formatCommissionItem(item, idx, pageOffset))
+      setCommissionsList(formatted)
+      setIsApiLoaded(true)
 
-      // Combine backend and custom commissions
-      const backendIds = new Set(rawList.map(r => String(r._id || r.id)))
-      const backendCats = new Set(rawList.map(r => String(r.category || (r.categoryId?.name) || '').toLowerCase().trim()))
+      const paginationObj = res?.pagination || res?.data?.pagination
+      const totalCalculated = paginationObj?.total !== undefined
+        ? Number(paginationObj.total)
+        : (paginationObj?.totalCommissions !== undefined ? Number(paginationObj.totalCommissions) : formatted.length)
+      const limitVal = Number(paginationObj?.limit) || itemsPerPage
+      const totalPagesVal = Number(paginationObj?.totalPages) || Math.max(1, Math.ceil(totalCalculated / limitVal))
 
-      const nonDupCustom = customCommissions.filter(c => {
-        const idMatch = backendIds.has(String(c._id || c.id))
-        const catMatch = c.category && backendCats.has(String(c.category).toLowerCase().trim())
-        return !idMatch && !catMatch
+      setPaginationInfo({
+        total: totalCalculated,
+        page: Number(paginationObj?.page || paginationObj?.currentPage) || currentPage,
+        limit: limitVal,
+        totalPages: totalPagesVal,
+        hasNextPage: paginationObj?.hasNextPage !== undefined ? !!paginationObj.hasNextPage : currentPage < totalPagesVal,
+        hasPreviousPage: paginationObj?.hasPreviousPage !== undefined ? !!paginationObj.hasPreviousPage : currentPage > 1,
       })
-
-      const combined = [...nonDupCustom, ...rawList]
-
-      if (combined && combined.length > 0) {
-        const pageOffset = (currentPage - 1) * itemsPerPage
-        const formatted = combined.map((item, idx) => formatCommissionItem(item, idx, pageOffset))
-        setCommissionsList(formatted)
-        setIsApiLoaded(true)
-      } else if (res?.success && combined.length === 0) {
-        // API returned valid empty list
-        setCommissionsList([])
-        setIsApiLoaded(true)
-      } else {
-        // Fallback if data structure is unexpected
-        setCommissionsList(FALLBACK_COMMISSIONS.map((item, idx) => formatCommissionItem(item, idx, 0)))
-      }
-
-      const totalCalculated = combined.length || (res?.pagination?.total !== undefined ? res.pagination.total : 0)
-
-      if (res?.pagination) {
-        setPaginationInfo({
-          total: totalCalculated,
-          page: res.pagination.page || currentPage,
-          limit: res.pagination.limit || itemsPerPage,
-          totalPages: Math.ceil(totalCalculated / itemsPerPage) || 1,
-          hasNextPage: !!res.pagination.hasNextPage,
-          hasPreviousPage: !!res.pagination.hasPreviousPage,
-        })
-      } else {
-        setPaginationInfo({
-          total: totalCalculated,
-          page: currentPage,
-          limit: itemsPerPage,
-          totalPages: Math.ceil(totalCalculated / itemsPerPage) || 1,
-          hasNextPage: false,
-          hasPreviousPage: false,
-        })
-      }
     } catch (err) {
+      if (seq !== commFetchSeqRef.current) return
       console.error('Failed to fetch commissions:', err)
       const errorMsg = err?.response?.data?.message || err?.message || 'Failed to fetch commissions.'
       setError(errorMsg)
-      // If we don't have data yet, show fallback so the admin can still browse
-      if (!isApiLoaded && commissionsList.length === 0) {
-        setCommissionsList(FALLBACK_COMMISSIONS)
-      }
+      setCommissionsList([])
+      setIsApiLoaded(false)
     } finally {
-      setLoading(false)
+      if (seq === commFetchSeqRef.current) {
+        setLoading(false)
+      }
     }
-  }, [currentPage, itemsPerPage, statusFilter, isApiLoaded, commissionsList.length])
+  }, [currentPage, itemsPerPage, searchQuery, statusFilter])
+
+  useEffect(() => {
+    setCurrentPage(1)
+  }, [searchQuery, statusFilter])
 
   useEffect(() => {
     fetchCommissions()
@@ -500,75 +413,22 @@ function CommissionManagement() {
 
     try {
       setFormSubmitting(true)
-      const isValidMongoId = typeof catId === 'string' && /^[0-9a-fA-F]{24}$/.test(catId)
-      let res = null
-      if (isValidMongoId) {
-        try {
-          res = await createCommission({
-            categoryId: catId,
-            category: catName,
-            rate: cleanRate,
-            status: formData.status || 'ACTIVE',
-          })
-          console.log('Created commission response:', res)
-        } catch (apiErr) {
-          console.warn('Backend createCommission error (persisting locally):', apiErr?.message)
-        }
-      }
-
-      const cleanProductPrice = parseFloat(formData.productPrice) || 1000
-      const newCommissionId = res?.data?._id || `comm-${Date.now()}`
-
-      try {
-        const stored = JSON.parse(localStorage.getItem('commission_product_prices') || '{}')
-        stored[String(newCommissionId).trim()] = cleanProductPrice
-        if (catId) stored[String(catId).trim()] = cleanProductPrice
-        if (catName) stored[String(catName).toLowerCase().trim()] = cleanProductPrice
-        localStorage.setItem('commission_product_prices', JSON.stringify(stored))
-      } catch {}
-
-      // Add to local state & persist to custom_commissions_list
-      const newCommission = {
-        _id: newCommissionId,
-        id: newCommissionId,
-        srNo: 1,
+      const cleanProductPrice = parseFloat(formData.productPrice) || 0
+      const res = await createCommission({
         categoryId: catId,
         category: catName,
-        rate: `${cleanRate}%`,
-        rawRateNumber: cleanRate,
-        productPrice: cleanProductPrice,
-        commissionPrice: (cleanProductPrice * cleanRate) / 100,
-        vendors: Number(formData.vendors) || 0,
+        rate: cleanRate,
+        ...(cleanProductPrice > 0 ? { productPrice: cleanProductPrice } : {}),
         status: formData.status || 'ACTIVE',
-        createdAt: new Date().toISOString()
-      }
-
-      try {
-        const existingCustom = JSON.parse(localStorage.getItem('custom_commissions_list') || '[]')
-        const updatedCustom = [newCommission, ...existingCustom.filter(c => String(c._id || c.id) !== String(newCommissionId) && (c.category || '').toLowerCase().trim() !== (catName || '').toLowerCase().trim())]
-        localStorage.setItem('custom_commissions_list', JSON.stringify(updatedCustom))
-      } catch {}
-
-      setCommissionsList(prev => [newCommission, ...prev])
+      })
       showToast(res?.message || `Commission for "${catName}" added successfully.`, 'success')
-
-      // If user entered a custom category, persist it to localStorage so it syncs across panels
-      if (catName && !categoriesList.some(c => (c.name || '').toLowerCase() === catName.toLowerCase())) {
-        try {
-          const storedCustom = JSON.parse(localStorage.getItem('zyvora_custom_categories') || '[]')
-          const customItem = { _id: catId, id: catId, name: catName, productsCount: 0, subcatsCount: 0, status: 'active', isActive: true }
-          const updatedCustom = [customItem, ...storedCustom.filter(c => (c.name || '').toLowerCase() !== catName.toLowerCase())]
-          localStorage.setItem('zyvora_custom_categories', JSON.stringify(updatedCustom))
-          window.dispatchEvent(new CustomEvent('zyvora_categories_updated', { detail: customItem }))
-        } catch (e) {}
-      }
-
       setIsAdding(false)
-      fetchCommissions()
+      await fetchCommissions()
     } catch (err) {
       console.error('Failed to create commission:', err)
       const errorMsg = err?.response?.data?.message || err?.message || 'Failed to create commission.'
       setFormError(errorMsg)
+      showToast(errorMsg, 'error')
     } finally {
       setFormSubmitting(false)
     }
@@ -608,55 +468,22 @@ function CommissionManagement() {
 
     try {
       setFormSubmitting(true)
-      const isValidMongoId = typeof commissionId === 'string' && /^[0-9a-fA-F]{24}$/.test(commissionId)
-      let res = null
-      if (isValidMongoId) {
-        try {
-          res = await updateCommission(commissionId, {
-            categoryId: catId,
-            category: catName,
-            rate: cleanRate,
-            status: formData.status || 'ACTIVE',
-          })
-          console.log('Update commission response:', res)
-        } catch (apiErr) {
-          console.warn('Backend updateCommission error (updating locally):', apiErr?.message)
-        }
-      }
-
-      const cleanProductPrice = parseFloat(formData.productPrice) || 1000
-      try {
-        const stored = JSON.parse(localStorage.getItem('commission_product_prices') || '{}')
-        if (catId) stored[String(catId).trim()] = cleanProductPrice
-        if (catName) stored[String(catName).toLowerCase().trim()] = cleanProductPrice
-        if (commissionId) stored[String(commissionId).trim()] = cleanProductPrice
-        localStorage.setItem('commission_product_prices', JSON.stringify(stored))
-      } catch {}
-
-      setCommissionsList(prev => prev.map(item => {
-        if ((item._id && item._id === commissionId) || item.id === commissionId) {
-          return {
-            ...item,
-            categoryId: catId,
-            category: catName,
-            rate: `${cleanRate}%`,
-            rawRateNumber: cleanRate,
-            productPrice: cleanProductPrice,
-            commissionPrice: (cleanProductPrice * cleanRate) / 100,
-            status: formData.status || 'ACTIVE',
-            updatedAt: new Date().toISOString()
-          }
-        }
-        return item
-      }))
-
+      const cleanProductPrice = parseFloat(formData.productPrice) || 0
+      const res = await updateCommission(commissionId, {
+        categoryId: catId,
+        category: catName,
+        rate: cleanRate,
+        ...(cleanProductPrice > 0 ? { productPrice: cleanProductPrice } : {}),
+        status: formData.status || 'ACTIVE',
+      })
       showToast(res?.message || 'Commission updated successfully.', 'success')
       setEditingItem(null)
-      fetchCommissions()
+      await fetchCommissions()
     } catch (err) {
       console.error('Failed to update commission:', err)
       const errorMsg = err?.response?.data?.message || err?.message || 'Failed to update commission.'
       setFormError(errorMsg)
+      showToast(errorMsg, 'error')
     } finally {
       setFormSubmitting(false)
     }
@@ -728,8 +555,8 @@ function CommissionManagement() {
   const totalPages = paginationInfo.totalPages || Math.ceil(filteredList.length / itemsPerPage) || 1
   const startIndex = (currentPage - 1) * itemsPerPage
   
-  // If backend already paginated, we display filteredList directly, or slice if client-side fallback
-  const displayList = isApiLoaded && paginationInfo.total > 0 && !searchQuery
+  // Backend already handles pagination & search when API is loaded
+  const displayList = isApiLoaded
     ? filteredList
     : filteredList.slice(startIndex, startIndex + itemsPerPage)
 
@@ -854,7 +681,7 @@ function CommissionManagement() {
                 <tr>
                   <td colSpan="8" style={{ textAlign: 'center', padding: '48px 24px' }}>
                     <div className="commission-loading-state">
-                      <RotateCw className="spin-icon" style={{ width: '24px', height: '24px', color: '#7cb342' }} />
+                      <RotateCw className="spin-icon" style={{ width: '24px', height: '24px', color: 'var(--primary-color, #8b5cf6)' }} />
                       <span>Loading live commission data...</span>
                     </div>
                   </td>
@@ -870,7 +697,7 @@ function CommissionManagement() {
                     <tr key={item._id || item.id || idx}>
                       <td style={{ fontWeight: '500' }}>{item.srNo || idx + 1}</td>
                       <td style={{ fontWeight: '600', color: 'var(--text-dark)' }}>{item.category}</td>
-                      <td style={{ fontWeight: '600', color: '#2e7d32' }}>{item.rate}</td>
+                      <td style={{ fontWeight: '600', color: 'var(--primary-dark, #6d28d9)' }}>{item.rate}</td>
                       <td style={{ fontWeight: '600', color: '#334155' }}>
                         ₹{itemProdPrice.toLocaleString('en-IN')}
                       </td>
@@ -882,11 +709,11 @@ function CommissionManagement() {
                             gap: '4px',
                             padding: '4px 10px',
                             borderRadius: '6px',
-                            backgroundColor: '#e8f5e9',
-                            color: '#1b5e20',
+                            backgroundColor: 'var(--primary-soft, #ede9fe)',
+                            color: 'var(--primary-dark, #6d28d9)',
                             fontWeight: '700',
                             fontSize: '13px',
-                            border: '1px solid #c8e6c9'
+                            border: '1px solid var(--primary-light, #d8c2ff)'
                           }}>
                             ₹{Number(calculatedCommPrice).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                           </span>
@@ -909,7 +736,7 @@ function CommissionManagement() {
                             title="View Commission Details"
                             aria-label="View Commission"
                           >
-                            <Eye style={{ width: '16px', height: '16px', color: '#2196f3' }} />
+                            <Eye style={{ width: '16px', height: '16px', color: 'var(--primary-color, #8b5cf6)' }} />
                           </button>
                           <button
                             className="commission-action-btn edit"
@@ -917,7 +744,7 @@ function CommissionManagement() {
                             title="Edit Commission"
                             aria-label="Edit Commission"
                           >
-                            <Edit style={{ width: '16px', height: '16px', color: '#2196f3' }} />
+                            <Edit style={{ width: '16px', height: '16px', color: 'var(--primary-color, #8b5cf6)' }} />
                           </button>
                           <button
                             className="commission-action-btn delete"
@@ -1133,22 +960,22 @@ function CommissionManagement() {
               <div style={{
                 margin: '10px 0 16px 0',
                 padding: '12px 16px',
-                background: '#f1f8e9',
-                border: '1px solid #c5e1a5',
-                borderRadius: '8px',
+                background: 'var(--primary-soft, #ede9fe)',
+                border: '1px solid var(--primary-light, #d8c2ff)',
+                borderRadius: '10px',
                 display: 'flex',
                 justifyContent: 'space-between',
                 alignItems: 'center'
               }}>
                 <div>
-                  <div style={{ fontSize: '11px', color: '#558b2f', fontWeight: '700', textTransform: 'uppercase' }}>
+                  <div style={{ fontSize: '11px', color: 'var(--primary-dark, #6d28d9)', fontWeight: '700', textTransform: 'uppercase' }}>
                     Calculated Commission Price
                   </div>
-                  <div style={{ fontSize: '12px', color: '#33691e', marginTop: '2px' }}>
+                  <div style={{ fontSize: '12px', color: 'var(--text-muted, #64748b)', marginTop: '2px' }}>
                     {formData.rate || 0}% of ₹{Number(formData.productPrice || 1000).toLocaleString('en-IN')} product price
                   </div>
                 </div>
-                <div style={{ fontSize: '18px', fontWeight: '800', color: '#2e7d32' }}>
+                <div style={{ fontSize: '18px', fontWeight: '800', color: 'var(--primary-hover, #7c3aed)' }}>
                   ₹{(((Number(formData.productPrice || 1000)) * (parseFloat(formData.rate) || 0)) / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </div>
               </div>
@@ -1218,7 +1045,7 @@ function CommissionManagement() {
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <h2>View Commission Details</h2>
                 {viewLoading && (
-                  <RotateCw className="spin-icon" style={{ width: '16px', height: '16px', color: '#7cb342' }} />
+                  <RotateCw className="spin-icon" style={{ width: '16px', height: '16px', color: 'var(--primary-color, #8b5cf6)' }} />
                 )}
               </div>
               <button className="commission-modal-close" onClick={() => setViewedItem(null)}>
@@ -1257,7 +1084,7 @@ function CommissionManagement() {
                 )}
                 <div className="commission-view-row">
                   <span className="view-label">Rate</span>
-                  <span className="view-value" style={{ fontWeight: '700', color: '#2e7d32' }}>
+                  <span className="view-value" style={{ fontWeight: '700', color: 'var(--primary-dark, #6d28d9)' }}>
                     {viewedItem.rate}
                   </span>
                 </div>
@@ -1269,7 +1096,7 @@ function CommissionManagement() {
                 </div>
                 <div className="commission-view-row">
                   <span className="view-label">Commission Price</span>
-                  <span className="view-value" style={{ fontWeight: '800', color: '#2e7d32', fontSize: '15px' }}>
+                  <span className="view-value" style={{ fontWeight: '800', color: 'var(--primary-dark, #6d28d9)', fontSize: '15px' }}>
                     ₹{Number(viewedItem.commissionPrice !== undefined ? viewedItem.commissionPrice : ((Number(viewedItem.productPrice || 1000) * (viewedItem.rawRateNumber || 0)) / 100)).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                     <span style={{ fontSize: '11px', fontWeight: '500', color: '#64748b', marginLeft: '6px' }}>
                       ({viewedItem.rate} of Product Price)

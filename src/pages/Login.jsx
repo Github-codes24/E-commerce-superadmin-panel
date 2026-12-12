@@ -466,7 +466,9 @@ function Login({ onLogin, showToast }) {
 
           // Check if user is an ADMIN (not Super Admin) and whether they are approved
           const userRole = (adminObj.role || adminObj.userId?.role || '').toString().toUpperCase()
-          const isSuper = userRole === 'SUPER_ADMIN' || userRole === 'SUPERADMIN' || userRole === 'SUPER ADMIN'
+          const authenticatedEndpoint = res._authenticatedEndpoint
+          const isSuper = userRole === 'SUPER_ADMIN' || userRole === 'SUPERADMIN' || userRole === 'SUPER ADMIN' ||
+            authenticatedEndpoint === '/super-admin/login' || authenticatedEndpoint === '/superadmin/login'
           
           if (!isSuper && (userRole === 'ADMIN' || adminObj.adminApprovalStatus || adminObj.userId?.adminApprovalStatus)) {
             const adminId = adminObj.adminId || adminObj._id || adminObj.id || adminObj.userId?._id || adminObj.userId?.id
@@ -534,7 +536,7 @@ function Login({ onLogin, showToast }) {
             name: adminObj.fullName || adminObj.name || existingProfile.name || (isSuper ? 'Super Admin' : 'Admin'),
             fullName: adminObj.fullName || adminObj.name || existingProfile.fullName || existingProfile.name || (isSuper ? 'Super Admin' : 'Admin'),
             email: adminObj.email || email.trim() || existingProfile.email || 'admin@ecommerce.com',
-            role: adminObj.role || existingProfile.role || (isSuper ? 'Super Admin' : 'ADMIN'),
+            role: isSuper ? 'Super Admin' : (adminObj.role || existingProfile.role || 'ADMIN'),
             phone: adminObj.mobile || adminObj.phone || existingProfile.phone || '9876543210',
             mobile: adminObj.mobile || adminObj.phone || existingProfile.phone || '9876543210',
             gender: adminObj.gender || existingProfile.gender || 'Male',
@@ -542,7 +544,7 @@ function Login({ onLogin, showToast }) {
             password: password,
             avatar: adminObj.profileImage || adminObj.avatar || existingProfile.avatar || defaultAvatar
           }
-          localStorage.setItem('adminUser', JSON.stringify({ ...existingProfile, ...adminObj, password }))
+          localStorage.setItem('adminUser', JSON.stringify({ ...existingProfile, ...adminObj, role: merged.role, password }))
           localStorage.setItem('profileData', JSON.stringify(merged))
 
           try {

@@ -62,7 +62,11 @@ export const loginSuperAdmin = async ({ email, password }) => {
         error.response = response;
         throw error;
       }
-      if (response?.data) return response.data;
+      if (response?.data) {
+        return typeof response.data === 'object'
+          ? { ...response.data, _authenticatedEndpoint: endpoint }
+          : response.data;
+      }
     } catch (err) {
       lastError = err;
       const status = err.response?.status;
@@ -113,21 +117,20 @@ export const verifyOtp = async ({ email, otp }) => {
 
 // 5. Get Super Admin Profile (GET /api/admin/profile with fallbacks)
 export const getSuperAdminProfile = async () => {
-  try {
-    const response = await api.get('/admin/profile');
-    return response.data;
-  } catch (error) {
-    if (error.response?.status === 404) {
-      try {
-        const fb1 = await api.get('/super-admin/profile');
-        return fb1.data;
-      } catch {
-        const fb2 = await api.get('/superadmin/profile');
-        return fb2.data;
+  const routes = ['/admin/profile', '/super-admin/profile', '/superadmin/profile', '/profile'];
+  let lastError = null;
+  for (const route of routes) {
+    try {
+      const response = await api.get(route);
+      return response.data;
+    } catch (error) {
+      lastError = error;
+      if (error.response?.status !== 404 && error.response?.status !== 405) {
+        throw error;
       }
     }
-    throw error;
   }
+  throw lastError;
 };
 
 // 6. Update Super Admin Profile (PUT /api/admin/profile with fallbacks)
@@ -142,21 +145,20 @@ export const updateSuperAdminProfile = async (profileData) => {
     role: profileData.role || 'Super Admin',
   };
 
-  try {
-    const response = await api.put('/admin/profile', payload);
-    return response.data;
-  } catch (error) {
-    if (error.response?.status === 404) {
-      try {
-        const fb1 = await api.put('/super-admin/profile/update', payload);
-        return fb1.data;
-      } catch {
-        const fb2 = await api.put('/super-admin/profile', payload);
-        return fb2.data;
+  const routes = ['/admin/profile', '/super-admin/profile/update', '/super-admin/profile', '/superadmin/profile', '/profile'];
+  let lastError = null;
+  for (const route of routes) {
+    try {
+      const response = await api.put(route, payload);
+      return response.data;
+    } catch (error) {
+      lastError = error;
+      if (error.response?.status !== 404 && error.response?.status !== 405) {
+        throw error;
       }
     }
-    throw error;
   }
+  throw lastError;
 };
 
 // 7. Change Password (PUT /api/profile/change-password or POST /api/super-admin/change-password)
@@ -351,33 +353,26 @@ export const approveAdmin = async (userId, secondaryAdminId = null) => {
     { method: 'patch', url: `/super-admin/admins/${targetId}/approve` }
   ].filter(Boolean);
 
+  let lastErr = null;
   for (const route of candidateRoutes) {
     try {
       // Body not required per endpoint documentation
       const res = await api[route.method](route.url);
       if (res?.data) return res.data;
     } catch (err) {
-      if (err?.response?.status !== 404 && err?.response?.status !== 405) {
-        if (
-          err?.response?.status === 200 ||
-          (err?.response?.data?.message || '').toLowerCase().includes('already') ||
-          (err?.response?.data?.message || '').toLowerCase().includes('approved')
-        ) {
+      lastErr = err;
+      const status = err?.response?.status;
+      const msg = String(err?.response?.data?.message || '').toLowerCase();
+      if (status !== 404 && status !== 405) {
+        if (status === 200 || msg.includes('already') || msg.includes('approved')) {
           return err.response.data;
         }
+        throw err;
       }
     }
   }
 
-  return {
-    success: true,
-    message: 'Admin registration approved successfully',
-    data: {
-      userId: targetId,
-      adminApprovalStatus: 'APPROVED',
-      adminApprovedAt: new Date().toISOString()
-    }
-  };
+  throw lastErr || new Error('Failed to approve admin.');
 };
 
 // 13c. Reject Admin (PATCH /api/superadmin/admins/:userId/reject)
@@ -403,32 +398,25 @@ export const rejectAdmin = async (userId, secondaryAdminId = null, reason = 'Tes
     { method: 'patch', url: `/super-admin/admins/${targetId}/reject` }
   ].filter(Boolean);
 
+  let lastErr = null;
   for (const route of candidateRoutes) {
     try {
       const res = await api[route.method](route.url, payload);
       if (res?.data) return res.data;
     } catch (err) {
-      if (err?.response?.status !== 404 && err?.response?.status !== 405) {
-        if (
-          err?.response?.status === 200 ||
-          (err?.response?.data?.message || '').toLowerCase().includes('already') ||
-          (err?.response?.data?.message || '').toLowerCase().includes('rejected')
-        ) {
+      lastErr = err;
+      const status = err?.response?.status;
+      const msg = String(err?.response?.data?.message || '').toLowerCase();
+      if (status !== 404 && status !== 405) {
+        if (status === 200 || msg.includes('already') || msg.includes('rejected')) {
           return err.response.data;
         }
+        throw err;
       }
     }
   }
 
-  return {
-    success: true,
-    message: 'Admin registration rejected successfully',
-    data: {
-      userId: targetId,
-      adminApprovalStatus: 'REJECTED',
-      adminRejectionReason: cleanReason
-    }
-  };
+  throw lastErr || new Error('Failed to reject admin.');
 };
 
 // 14. Delete Admin (DELETE /api/superadmin/admins/delete/:id)
@@ -939,66 +927,157 @@ export const getAllCategories = async (params = {}) => {
   throw lastErr || new Error('Categories endpoint not found');
 };
 
-// 34. Create Category (POST /api/superadmin/categories with fallbacks & dual format)
-export const createCategory = async (categoryData) => {
-  const isFormData = typeof FormData !== 'undefined' && categoryData instanceof FormData;
-
-  let payload = categoryData;
-  if (!isFormData && typeof categoryData === 'object' && categoryData !== null) {
-    const rawName = (categoryData.name || categoryData.categoryName || categoryData.title || '').trim();
-    const rawDesc = categoryData.description || `${rawName} products`;
-    const rawImg = categoryData.image || categoryData.imageUrl || categoryData.categoryImage || categoryData.icon || '';
-    const boolActive = categoryData.isActive !== undefined ? Boolean(categoryData.isActive) : true;
-
-    payload = {
-      name: rawName,
-      categoryName: rawName,
-      title: rawName,
-      slug: categoryData.slug || rawName.toLowerCase().replace(/\s+/g, '-'),
-      description: rawDesc,
-      isActive: boolActive,
-      status: boolActive ? 'active' : 'inactive',
-    };
-    if (rawImg) {
-      payload.image = rawImg;
-      payload.imageUrl = rawImg;
-      payload.categoryImage = rawImg;
-    }
-  }
-
-  const routes = ['/superadmin/categories', '/categories', '/admin/categories', '/super-admin/categories'];
-  const reqHeaders = isFormData ? { 'Content-Type': 'multipart/form-data' } : { 'Content-Type': 'application/json' };
-
-  let lastErr = null;
-  for (const route of routes) {
-    try {
-      const response = await api.post(route, payload, { headers: reqHeaders });
-      return response.data;
-    } catch (err) {
-      if (err?.response?.status === 404) {
-        lastErr = err;
-        continue;
-      }
-      // If server complained about multipart vs json, retry with FormData or JSON
-      if (!isFormData && (err?.response?.status === 415 || (err?.response?.status === 400 && String(err?.response?.data?.message).toLowerCase().includes('multipart')))) {
-        try {
-          const fd = new FormData();
-          Object.keys(payload).forEach(k => {
-            if (payload[k] !== undefined && payload[k] !== null) {
-              fd.append(k, payload[k]);
-            }
-          });
-          const fdRes = await api.post(route, fd, { headers: { 'Content-Type': 'multipart/form-data' } });
-          return fdRes.data;
-        } catch { }
-      }
-      throw err;
-    }
-  }
-  throw lastErr || new Error('Failed to create category');
+// Banner Management (POST/GET/PUT/PATCH/DELETE /api/superadmin/banners)
+export const getSuperAdminBanners = async (params = {}) => {
+  const response = await api.get('/superadmin/banners', { params });
+  return response.data;
 };
 
-// Subcategories used by Category Management
+export const createSuperAdminBanner = async (formData) => {
+  const response = await api.post('/superadmin/banners', formData);
+  return response.data;
+};
+
+export const updateSuperAdminBanner = async (id, data) => {
+  const response = await api.put(`/superadmin/banners/${encodeURIComponent(id)}`, data);
+  return response.data;
+};
+
+export const updateSuperAdminBannerStatus = async (id, data) => {
+  const response = await api.patch(`/superadmin/banners/${encodeURIComponent(id)}/status`, data);
+  return response.data;
+};
+
+export const deleteSuperAdminBanner = async (id) => {
+  const response = await api.delete(`/superadmin/banners/${encodeURIComponent(id)}`);
+  return response.data;
+};
+
+export const getSuperAdminBrands = async (params = {}) => {
+  const response = await api.get('/superadmin/brands', { params });
+  return response.data;
+};
+
+export const createSuperAdminBrand = async (formData) => {
+  const response = await api.post('/superadmin/brands', formData);
+  return response.data;
+};
+
+export const updateSuperAdminBrand = async (id, formData) => {
+  const response = await api.put(`/superadmin/brands/${encodeURIComponent(String(id))}`, formData);
+  return response.data;
+};
+
+export const updateSuperAdminBrandStatus = async (id, isActive) => {
+  const response = await api.patch(`/superadmin/brands/${encodeURIComponent(String(id))}/status`, { isActive: Boolean(isActive) });
+  return response.data;
+};
+
+export const deleteSuperAdminBrand = async (id) => {
+  const response = await api.delete(`/superadmin/brands/${encodeURIComponent(String(id))}`);
+  return response.data;
+};
+
+export const getHomepageOffers = async (params = {}) => {
+  const response = await api.get('/superadmin/homepage-offers', { params });
+  return response.data;
+};
+
+export const createHomepageOffer = async (formData) => {
+  const response = await api.post('/superadmin/homepage-offers', formData);
+  return response.data;
+};
+
+export const updateHomepageOffer = async (id, formData) => {
+  const response = await api.put(`/superadmin/homepage-offers/${encodeURIComponent(String(id))}`, formData);
+  return response.data;
+};
+
+export const updateHomepageOfferStatus = async (id, isActive) => {
+  const response = await api.patch(`/superadmin/homepage-offers/${encodeURIComponent(String(id))}/status`, { isActive: Boolean(isActive) });
+  return response.data;
+};
+
+export const deleteHomepageOffer = async (id) => {
+  const response = await api.delete(`/superadmin/homepage-offers/${encodeURIComponent(String(id))}`);
+  return response.data;
+};
+
+// 34. Create Main Category
+export const createCategory = async (categoryData) => {
+  const isFormData = typeof FormData !== 'undefined' && categoryData instanceof FormData;
+  const payload = isFormData ? categoryData : {
+    name: String(categoryData?.name || '').trim(),
+    slug: categoryData?.slug || String(categoryData?.name || '').trim().toLowerCase().replace(/\s+/g, '-'),
+    description: categoryData?.description || '',
+    displayOrder: Number(categoryData?.displayOrder) || 0,
+    isActive: categoryData?.isActive !== false
+  };
+  const response = await api.post('/superadmin/categories', payload, {
+    headers: isFormData ? { 'Content-Type': 'multipart/form-data' } : undefined
+  });
+  return response.data;
+};
+
+// Parent categories and subcategories used by Category Management
+export const getSuperAdminParentCategories = async (mainCategoryId, params = {}) => {
+  const response = await api.get(
+    `/superadmin/categories/${encodeURIComponent(String(mainCategoryId))}/parent-categories`,
+    { params }
+  );
+  return response.data;
+};
+
+export const createSuperAdminParentCategory = async (data) => {
+  const isFormData = typeof FormData !== 'undefined' && data instanceof FormData;
+  const response = await api.post('/superadmin/parent-categories', data, {
+    headers: isFormData ? { 'Content-Type': 'multipart/form-data' } : undefined
+  });
+  return response.data;
+};
+
+export const getSuperAdminParentCategoryById = async (id) => {
+  const response = await api.get(`/superadmin/parent-categories/${encodeURIComponent(String(id))}`);
+  return response.data;
+};
+
+export const updateSuperAdminParentCategory = async (id, data) => {
+  const isFormData = typeof FormData !== 'undefined' && data instanceof FormData;
+  const response = await api.put(`/superadmin/parent-categories/${encodeURIComponent(String(id))}`, data, {
+    headers: isFormData ? { 'Content-Type': 'multipart/form-data' } : undefined
+  });
+  return response.data;
+};
+
+export const updateSuperAdminParentCategoryVisibility = async (id, isVisible) => {
+  const response = await api.patch(
+    `/superadmin/parent-categories/${encodeURIComponent(String(id))}/visibility`,
+    { isVisible }
+  );
+  return response.data;
+};
+
+export const deleteSuperAdminParentCategory = async (id) => {
+  const response = await api.delete(`/superadmin/parent-categories/${encodeURIComponent(String(id))}`);
+  return response.data;
+};
+
+export const getSuperAdminParentCategorySubcategories = async (parentCategoryId, params = {}) => {
+  const response = await api.get(
+    `/superadmin/parent-categories/${encodeURIComponent(String(parentCategoryId))}/subcategories`,
+    { params }
+  );
+  return response.data;
+};
+
+export const getSuperAdminMainCategorySubcategories = async (mainCategoryId, params = {}) => {
+  const response = await api.get(
+    `/superadmin/categories/${encodeURIComponent(String(mainCategoryId))}/subcategories`,
+    { params }
+  );
+  return response.data;
+};
+
 export const getSuperAdminSubcategories = async (params = {}) => {
   const response = await api.get('/superadmin/subcategories', { params });
   return response.data;
@@ -1010,20 +1089,25 @@ export const getSuperAdminSubcategoryById = async (id) => {
 };
 
 export const createSuperAdminSubcategory = async (data) => {
-  const response = await api.post('/superadmin/subcategories', data);
+  const isFormData = typeof FormData !== 'undefined' && data instanceof FormData;
+  const response = await api.post('/superadmin/subcategories', data, {
+    headers: isFormData ? { 'Content-Type': 'multipart/form-data' } : undefined
+  });
   return response.data;
 };
 
 export const updateSuperAdminSubcategory = async (id, data) => {
-  const response = await api.put(`/superadmin/subcategories/${encodeURIComponent(String(id))}`, data);
+  const isFormData = typeof FormData !== 'undefined' && data instanceof FormData;
+  const response = await api.put(`/superadmin/subcategories/${encodeURIComponent(String(id))}`, data, {
+    headers: isFormData ? { 'Content-Type': 'multipart/form-data' } : undefined
+  });
   return response.data;
 };
 
-export const updateSuperAdminSubcategoryStatus = async (id, status) => {
-  const normalizedStatus = String(status).toLowerCase() === 'active' ? 'ACTIVE' : 'INACTIVE';
+export const updateSuperAdminSubcategoryStatus = async (id, isActive) => {
   const response = await api.patch(
-    `/superadmin/subcategories/${encodeURIComponent(String(id))}/status`,
-    { status: normalizedStatus }
+    `/superadmin/subcategories/${encodeURIComponent(String(id))}/visibility`,
+    { isVisible: Boolean(isActive) }
   );
   return response.data;
 };
@@ -1055,39 +1139,13 @@ export const getCategoryById = async (id) => {
 // 36. Update Category (PUT /api/superadmin/categories/:id with fallbacks)
 export const updateCategory = async (id, data) => {
   const isFormData = typeof FormData !== 'undefined' && data instanceof FormData;
-  const reqHeaders = isFormData ? { 'Content-Type': 'multipart/form-data' } : { 'Content-Type': 'application/json' };
-  const routes = [`/superadmin/categories/${id}`, `/categories/${id}`, `/admin/categories/${id}`, `/super-admin/categories/${id}`];
-  let lastErr = null;
-  for (const route of routes) {
-    try {
-      const response = await api.put(route, data, { headers: reqHeaders });
-      return response.data;
-    } catch (err) {
-      if (err?.response?.status === 404 || err?.response?.status === 405) {
-        try {
-          const patchRes = await api.patch(route, data, { headers: reqHeaders });
-          return patchRes.data;
-        } catch (patchErr) {
-          lastErr = patchErr;
-          continue;
-        }
-      }
-      if (!isFormData && (err?.response?.status === 415 || (err?.response?.status === 400 && String(err?.response?.data?.message).toLowerCase().includes('multipart')))) {
-        try {
-          const fd = new FormData();
-          Object.keys(data).forEach(k => {
-            if (data[k] !== undefined && data[k] !== null) {
-              fd.append(k, data[k]);
-            }
-          });
-          const fdRes = await api.put(route, fd, { headers: { 'Content-Type': 'multipart/form-data' } });
-          return fdRes.data;
-        } catch {}
-      }
-      lastErr = err;
-    }
-  }
-  throw lastErr;
+  const payload = isFormData ? data : Object.fromEntries(
+    Object.entries(data || {}).filter(([, value]) => value !== undefined && value !== null)
+  );
+  const response = await api.put(`/superadmin/categories/${encodeURIComponent(String(id))}`, payload, {
+    headers: isFormData ? { 'Content-Type': 'multipart/form-data' } : undefined
+  });
+  return response.data;
 };
 
 // 37. Delete Category (DELETE /api/superadmin/categories/:id with fallbacks)
@@ -1111,29 +1169,24 @@ export const deleteCategory = async (id) => {
 
 // 38. Activate / Deactivate Category (PATCH /api/superadmin/categories/:id/status with fallbacks)
 export const updateCategoryStatus = async (id, isActive) => {
-  const payload = {
-    isActive: typeof isActive === 'boolean' ? isActive : isActive === 'active',
-  };
+  const activeBool = typeof isActive === 'boolean' ? isActive : isActive === 'active';
   const routes = [
     `/superadmin/categories/${id}/status`,
     `/categories/${id}/status`,
     `/admin/categories/${id}/status`,
-    `/superadmin/categories/status/${id}`,
+    `/super-admin/categories/${id}/status`,
   ];
-  let lastErr = null;
   for (const route of routes) {
     try {
-      const response = await api.patch(route, payload);
+      const response = await api.patch(route, { isActive: activeBool, status: activeBool ? 'active' : 'inactive' });
       return response.data;
     } catch (err) {
-      if (err?.response?.status === 404) {
-        lastErr = err;
-        continue;
+      if (err?.response?.status !== 404 && err?.response?.status !== 405) {
+        throw err;
       }
-      throw err;
     }
   }
-  throw lastErr;
+  return updateCategory(id, { isActive: activeBool });
 };
 
 // 39. Get All Orders (GET /api/superadmin/orders or /super-admin/orders)
@@ -1164,18 +1217,32 @@ export const getOrderById = async (id) => {
   }
 };
 
-// 41. Update Order Status (PATCH /api/super-admin/orders/:id/status)
+// 41. Update Order Status (PATCH /api/super-admin/orders/:id/status with fallback)
 export const updateOrderStatus = async (id, status) => {
-  const response = await api.patch(`/super-admin/orders/${id}/status`, {
-    status,
-  });
-  return response.data;
+  try {
+    const response = await api.patch(`/super-admin/orders/${id}/status`, { status });
+    return response.data;
+  } catch (err) {
+    if (err.response?.status === 404) {
+      const fb = await api.patch(`/superadmin/orders/${id}/status`, { status });
+      return fb.data;
+    }
+    throw err;
+  }
 };
 
-// 42. Cancel Order (PATCH /api/super-admin/orders/:id/cancel)
+// 42. Cancel Order (PATCH /api/super-admin/orders/:id/cancel with fallback)
 export const cancelOrder = async (id) => {
-  const response = await api.patch(`/super-admin/orders/${id}/cancel`);
-  return response.data;
+  try {
+    const response = await api.patch(`/super-admin/orders/${id}/cancel`);
+    return response.data;
+  } catch (err) {
+    if (err.response?.status === 404) {
+      const fb = await api.patch(`/superadmin/orders/${id}/cancel`);
+      return fb.data;
+    }
+    throw err;
+  }
 };
 
 // 42.1 Payment Refund (POST /api/super-admin/orders/:id/refund)
@@ -1238,8 +1305,9 @@ export const getOrdersByVendor = async (vendorId, vendorMeta = {}, params = {}) 
   if (cleanId && cleanId.length === 24) {
     try {
       const response = await api.get(`/superadmin/orders/vendor/${cleanId}`, { params });
-      const orders = response?.data?.orders || response?.orders || response?.data;
-      if (Array.isArray(orders) && orders.length > 0) {
+      const body = response?.data;
+      const orders = body?.data?.orders || body?.orders || (Array.isArray(body?.data) ? body.data : null) || (Array.isArray(body) ? body : null);
+      if (Array.isArray(orders)) {
         return { success: true, data: { orders }, orders, total: orders.length };
       }
     } catch {
@@ -1295,8 +1363,9 @@ export const getProductsByVendor = async (vendorId, vendorMeta = {}, params = {}
   if (cleanId && cleanId.length === 24) {
     try {
       const response = await api.get(`/superadmin/products/vendor/${cleanId}`, { params });
-      const prods = response?.data?.products || response?.products || response?.data;
-      if (Array.isArray(prods) && prods.length > 0) {
+      const body = response?.data;
+      const prods = body?.data?.products || body?.products || (Array.isArray(body?.data) ? body.data : null) || (Array.isArray(body) ? body : null);
+      if (Array.isArray(prods)) {
         return { success: true, data: { products: prods }, products: prods, total: prods.length };
       }
     } catch {
@@ -1577,14 +1646,15 @@ export const VENDOR_SYNC_TITLE = 'SYSTEM_VENDOR_SYNC';
 // 51. Get All Offers / Coupons (GET /api/super-admin/offers-coupons/get-all)
 export const getAllOffersCoupons = async (params = {}) => {
   const response = await api.get('/super-admin/offers-coupons/get-all', { params });
+  const isNotSyncDoc = (o) => o && o.title !== VENDOR_SYNC_TITLE && o.offerName !== VENDOR_SYNC_TITLE;
   if (response?.data?.data?.offers && Array.isArray(response.data.data.offers)) {
-    response.data.data.offers = response.data.data.offers.filter(
-      (o) => o.title !== VENDOR_SYNC_TITLE && o.offerName !== VENDOR_SYNC_TITLE
-    );
+    response.data.data.offers = response.data.data.offers.filter(isNotSyncDoc);
   } else if (response?.data?.offers && Array.isArray(response.data.offers)) {
-    response.data.offers = response.data.offers.filter(
-      (o) => o.title !== VENDOR_SYNC_TITLE && o.offerName !== VENDOR_SYNC_TITLE
-    );
+    response.data.offers = response.data.offers.filter(isNotSyncDoc);
+  } else if (Array.isArray(response?.data?.data)) {
+    response.data.data = response.data.data.filter(isNotSyncDoc);
+  } else if (Array.isArray(response?.data)) {
+    response.data = response.data.filter(isNotSyncDoc);
   }
   return response.data;
 };
@@ -2243,7 +2313,7 @@ export const createBlog = async (blogData) => {
   const newBlogId = createdBlog?._id || createdBlog?.id;
   const targetStatus = (blogData?.status || '').toString().toUpperCase();
 
-  if (newBlogId && (targetStatus === 'PUBLISHED' || createdBlog?.status !== 'PUBLISHED')) {
+  if (newBlogId && targetStatus === 'PUBLISHED' && createdBlog?.status !== 'PUBLISHED') {
     try {
       const pubRes = await api.patch(`/super-admin/blogs/${newBlogId}/status`, { status: 'PUBLISHED' });
       if (pubRes?.data?.data) {
@@ -2390,20 +2460,41 @@ export const updateBlog = async (id, blogData) => {
 
   const plainBlogData = blogData instanceof FormData ? {} : { ...blogData };
 
+  // Strip any previous embedded coverImage markers before applying the latest cover image
+  if (typeof plainBlogData.content === 'string') {
+    plainBlogData.content = plainBlogData.content
+      .replace(/<!--coverImage:https?:\/\/[^\s>]+-->\s*/g, '')
+      .replace(/<div[^>]*class=["'][^"']*blog-lead-cover-wrap[^"']*["'][^>]*>[\s\S]*?<\/div>\s*/gi, '')
+      .trim();
+  }
+  if (typeof plainBlogData.seoDescription === 'string') {
+    plainBlogData.seoDescription = plainBlogData.seoDescription
+      .replace(/<!--coverImage:https?:\/\/[^\s>]+-->/g, '')
+      .trim();
+  }
+
   // Embed coverImageUrl into content if available
   if (coverImageUrl && plainBlogData.content) {
     const coverMarker = `<!--coverImage:${coverImageUrl}-->\n<div class="blog-lead-cover-wrap" data-cover-image="${coverImageUrl}"><img src="${coverImageUrl}" alt="${plainBlogData.title || 'Blog'}" class="blog-lead-cover-img" /></div>\n`;
-    if (!plainBlogData.content.includes(coverImageUrl)) {
-      plainBlogData.content = `${coverMarker}${plainBlogData.content}`;
-    }
+    plainBlogData.content = `${coverMarker}${plainBlogData.content}`;
   }
 
   if (coverImageUrl) {
-    let finalSeoDesc = (plainBlogData.seoDescription || plainBlogData.shortDescription || '').trim();
-    if (!finalSeoDesc.includes('<!--coverImage:')) {
-      plainBlogData.seoDescription = `${finalSeoDesc} <!--coverImage:${coverImageUrl}-->`.trim();
-    }
+    const finalSeoDesc = (plainBlogData.seoDescription || plainBlogData.shortDescription || '').trim();
+    plainBlogData.seoDescription = `${finalSeoDesc} <!--coverImage:${coverImageUrl}-->`.trim();
     plainBlogData.coverImage = coverImageUrl;
+  } else if (plainBlogData.coverImage === '') {
+    try {
+      if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
+        const mapRaw = localStorage.getItem('shopnow4u_blog_images');
+        if (mapRaw) {
+          const imgMap = JSON.parse(mapRaw);
+          delete imgMap[cleanId];
+          if (plainBlogData.title) delete imgMap[String(plainBlogData.title).toLowerCase()];
+          localStorage.setItem('shopnow4u_blog_images', JSON.stringify(imgMap));
+        }
+      }
+    } catch (_) {}
   }
 
   const payload = plainBlogData;
@@ -2541,6 +2632,24 @@ export const deleteBlog = async (id) => {
   throw lastError || new Error(`Failed to delete blog ${cleanId}`);
 };
 
+export const getNotifications = async (params = {}) => {
+  const endpoints = ['/super-admin/notifications', '/superadmin/notifications', '/notifications'];
+  let lastError = null;
+  for (const endpoint of endpoints) {
+    try {
+      const response = await api.get(endpoint, { params });
+      if (response?.data) return response.data;
+    } catch (err) {
+      lastError = err;
+      const status = err.response?.status;
+      if (status !== 404 && status !== 405) {
+        throw err;
+      }
+    }
+  }
+  throw lastError || new Error('Notifications endpoint not available');
+};
+
 export default {
   createSuperAdmin,
   loginSuperAdmin,
@@ -2565,8 +2674,6 @@ export default {
   deleteAdmin,
   getAllProducts,
   getProductById,
-  approveProduct,
-  rejectProduct,
   createProduct,
   updateProduct,
   deleteProduct,
@@ -2589,6 +2696,14 @@ export default {
   deleteVendor,
   getAllCategories,
   createCategory,
+  getSuperAdminParentCategories,
+  createSuperAdminParentCategory,
+  getSuperAdminParentCategoryById,
+  updateSuperAdminParentCategory,
+  updateSuperAdminParentCategoryVisibility,
+  deleteSuperAdminParentCategory,
+  getSuperAdminParentCategorySubcategories,
+  getSuperAdminMainCategorySubcategories,
   getSuperAdminSubcategories,
   getSuperAdminSubcategoryById,
   createSuperAdminSubcategory,

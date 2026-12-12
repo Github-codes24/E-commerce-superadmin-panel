@@ -217,6 +217,34 @@
   cursor: not-allowed;
 }
 
+.vendor-plans-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background-color: var(--primary-soft, #ede9fe);
+  border: 1px solid var(--primary-light, #d8c2ff);
+  padding: 9px 16px;
+  border-radius: 10px;
+  color: var(--primary-dark, #6d28d9);
+  font-family: var(--admin-font, 'Outfit', 'Plus Jakarta Sans', sans-serif);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  user-select: none;
+}
+
+.vendor-plans-btn:hover {
+  background-color: #e2d9fe;
+  border-color: var(--primary-color, #8b5cf6);
+  color: var(--primary-hover, #7c3aed);
+  box-shadow: 0 2px 8px rgba(139, 92, 246, 0.16);
+}
+
+.vendor-plans-btn:active {
+  transform: scale(0.98);
+}
+
 @keyframes spin {
   from {
     transform: rotate(0deg);

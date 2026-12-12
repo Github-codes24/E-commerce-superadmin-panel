@@ -171,23 +171,25 @@
 }
 
 .add-offer-green-btn {
-  background-color: var(--active-tab-bg);
-  color: var(--active-tab-text);
+  background-color: var(--primary-color, #8b5cf6);
+  color: #ffffff;
   border: none;
-  border-radius: 8px;
-  padding: 8px 16px;
-  font-family: var(--admin-font);
+  border-radius: 10px;
+  padding: 9px 18px;
+  font-family: var(--admin-font, 'Outfit', 'Plus Jakarta Sans', sans-serif);
   font-size: 13px;
-  font-weight: 700;
+  font-weight: 600;
   display: flex;
   align-items: center;
   gap: 6px;
   cursor: pointer;
-  transition: background-color 0.2s, transform 0.1s;
+  box-shadow: 0 4px 14px rgba(139, 92, 246, 0.25);
+  transition: background-color 0.2s, box-shadow 0.2s, transform 0.1s;
 }
 
 .add-offer-green-btn:hover {
-  background-color: #92be5d;
+  background-color: var(--primary-hover, #7c3aed);
+  box-shadow: 0 6px 18px rgba(124, 58, 237, 0.3);
   transform: translateY(-1px);
 }
 
@@ -512,9 +514,9 @@
   align-items: center;
   justify-content: space-between;
   padding: 18px 24px;
-  border-bottom: 1px solid #e2e8f0;
+  border-bottom: 1px solid var(--border-light, #e2e8f0);
   flex-shrink: 0;
-  background-color: #ffffff;
+  background-color: #faf8ff;
   z-index: 5;
 }
 
@@ -577,24 +579,28 @@
 }
 
 .offer-modal-field input[type="text"],
+.offer-modal-field input[type="number"],
 .offer-modal-field select,
 .date-input-wrapper input {
   width: 100%;
   padding: 10px 14px;
-  border-radius: 8px;
-  border: 1px solid #cfd8dc;
-  font-family: var(--admin-font);
+  border-radius: 10px;
+  border: 1px solid var(--border-light, #e2e8f0);
+  font-family: var(--admin-font, 'Outfit', 'Plus Jakarta Sans', sans-serif);
   font-size: 13px;
-  background-color: #fafafa;
+  color: var(--text-dark, #0f172a);
+  background-color: #ffffff;
   outline: none;
-  transition: border-color 0.2s, background-color 0.2s;
+  transition: border-color 0.2s, background-color 0.2s, box-shadow 0.2s;
 }
 
 .offer-modal-field input[type="text"]:focus,
+.offer-modal-field input[type="number"]:focus,
 .offer-modal-field select:focus,
 .date-input-wrapper input:focus {
-  border-color: var(--active-tab-bg);
+  border-color: var(--primary-color, #8b5cf6);
   background-color: #ffffff;
+  box-shadow: 0 0 0 3px rgba(139, 92, 246, 0.12);
 }
 
 .offer-modal-field .orders-select-wrapper {
@@ -647,8 +653,8 @@
 
 /* Dashed image box */
 .offer-upload-dashed-box {
-  border: 2px dashed #b0bec5;
-  background-color: #f8f9fa;
+  border: 1.5px dashed var(--primary-light, #d8c2ff);
+  background-color: #faf8ff;
   border-radius: 12px;
   height: 120px;
   display: flex;
@@ -662,14 +668,14 @@
 }
 
 .offer-upload-dashed-box:hover {
-  background-color: #f1f3f4;
-  border-color: #78909c;
+  background-color: var(--primary-soft, #ede9fe);
+  border-color: var(--primary-color, #8b5cf6);
 }
 
 .offer-upload-dashed-box span {
   font-size: 13px;
   font-weight: 600;
-  color: #607d8b;
+  color: var(--primary-dark, #6d28d9);
 }
 
 .upload-image-preview-container {
@@ -723,7 +729,7 @@
 .date-calendar-icon {
   position: absolute;
   right: 12px;
-  color: #78909c;
+  color: var(--primary-color, #8b5cf6);
   width: 16px;
   height: 16px;
   pointer-events: none;
@@ -738,37 +744,47 @@
 }
 
 .offer-btn-cancel {
-  background-color: #d4e8b3;
-  color: #2e7d32;
-  border: none;
-  border-radius: 8px;
+  background-color: var(--primary-soft, #ede9fe);
+  color: var(--primary-dark, #6d28d9);
+  border: 1px solid var(--primary-light, #d8c2ff);
+  border-radius: 10px;
   padding: 10px 32px;
-  font-family: var(--admin-font);
+  font-family: var(--admin-font, 'Outfit', 'Plus Jakarta Sans', sans-serif);
   font-size: 14px;
-  font-weight: 700;
+  font-weight: 600;
   cursor: pointer;
-  transition: background-color 0.2s;
+  transition: background-color 0.2s, border-color 0.2s;
 }
 
-.offer-btn-cancel:hover {
-  background-color: #c5dfa0;
+.offer-btn-cancel:hover:not(:disabled) {
+  background-color: #e2d9fe;
+  border-color: var(--primary-color, #8b5cf6);
 }
 
 .offer-btn-submit {
-  background-color: var(--active-tab-bg);
-  color: var(--active-tab-text);
+  background-color: var(--primary-color, #8b5cf6);
+  color: #ffffff;
   border: none;
-  border-radius: 8px;
+  border-radius: 10px;
   padding: 10px 32px;
-  font-family: var(--admin-font);
+  font-family: var(--admin-font, 'Outfit', 'Plus Jakarta Sans', sans-serif);
   font-size: 14px;
-  font-weight: 700;
+  font-weight: 600;
   cursor: pointer;
-  transition: background-color 0.2s;
+  box-shadow: 0 4px 12px rgba(139, 92, 246, 0.25);
+  transition: background-color 0.2s, box-shadow 0.2s, transform 0.15s;
 }
 
-.offer-btn-submit:hover {
-  background-color: #92be5d;
+.offer-btn-submit:hover:not(:disabled) {
+  background-color: var(--primary-hover, #7c3aed);
+  box-shadow: 0 6px 16px rgba(124, 58, 237, 0.3);
+  transform: translateY(-1px);
+}
+
+.offer-btn-submit:disabled,
+.offer-btn-cancel:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 
 /* ── View Detail Sub-View ────────────────── */
@@ -1180,9 +1196,9 @@
 }
 
 .product-toast-banner.success {
-  background-color: #e8f5e9;
-  color: #1b5e20;
-  border: 1px solid #a5d6a7;
+  background-color: var(--primary-soft, #ede9fe);
+  color: var(--primary-dark, #6d28d9);
+  border: 1px solid var(--primary-light, #d8c2ff);
 }
 
 .product-toast-banner.error {

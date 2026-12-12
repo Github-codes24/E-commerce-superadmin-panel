@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react'
+import React, { useState, useEffect, useCallback, useRef } from 'react'
 import {
   Search,
   ChevronDown,
@@ -316,10 +316,85 @@ function ViewPaymentDetail({ payment, onBack }) {
 /* ─────────────────────────────────────────
    Main Component
 ───────────────────────────────────────── */
+const extractPaymentObject = (res) => {
+  if (!res || typeof res !== 'object') return null
+  if (res.data && typeof res.data === 'object' && !Array.isArray(res.data)) {
+    return res.data.data && typeof res.data.data === 'object' && !Array.isArray(res.data.data) ? res.data.data : res.data
+  }
+  if (res.message && typeof res.message === 'object' && !Array.isArray(res.message)) {
+    return res.message
+  }
+  return res
+}
+
+const extractPaymentsArray = (res) => {
+  const candidates = [
+    res?.data?.payments,
+    res?.data?.data?.payments,
+    res?.message?.payments,
+    res?.payments,
+    res?.data?.items,
+    res?.data,
+    res?.message,
+    res
+  ]
+  return candidates.find(Array.isArray) || []
+}
+
+const resolveOrderIdentifierText = (item, fallbackIndex) => {
+  const ordObj = typeof item.orderId === 'object' && item.orderId !== null
+    ? item.orderId
+    : (typeof item.order === 'object' && item.order !== null ? item.order : null)
+  const rawOrder =
+    item.orderNumber ||
+    ordObj?.orderNumber ||
+    ordObj?.orderId ||
+    ordObj?._id ||
+    ordObj?.id ||
+    (typeof item.orderId === 'string' && item.orderId) ||
+    (typeof item.order === 'string' && item.order) ||
+    ''
+  if (!rawOrder) return `Order#${fallbackIndex + 1}`
+  const s = String(rawOrder)
+  return s.startsWith('Order#') || s.startsWith('#') ? s : `Order#${s}`
+}
+
+const mapPaymentRecord = (item, srNo, forcedStatus = null, idPrefix = 'pay') => {
+  const rawStatus = forcedStatus || (item.status || 'Pending').toString()
+  const capitalizedStatus = rawStatus.charAt(0).toUpperCase() + rawStatus.slice(1).toLowerCase()
+  const createdDate = item.createdAt || item.paymentDate || item.date || item.updatedAt
+  const firstOrderItem = item.order?.items?.[0] || item.orderId?.items?.[0] || {}
+  return {
+    id: item._id || item.id || `${idPrefix}-${srNo}`,
+    _id: item._id || item.id,
+    srNo,
+    paymentId: item.paymentId || item.transactionId || item.transactionNo || item._id || `Pay_${srNo}`,
+    orderId: resolveOrderIdentifierText(item, srNo - 1),
+    customerName: item.customerName || item.customer?.fullName || item.customer?.name || item.user?.fullName || item.user?.name || item.userName || '—',
+    customerPhone: item.customerPhone || item.customer?.mobile || item.customer?.phone || item.user?.mobile || item.user?.phone || '—',
+    customerEmail: item.customerEmail || item.customer?.email || item.user?.email || '—',
+    method: item.method || item.paymentMethod || item.paymentMode || 'Online',
+    date: item.date ? item.date : formatDate(createdDate),
+    time: item.time ? item.time : formatTime(createdDate),
+    status: capitalizedStatus,
+    amount: formatCurrency(item.amount ?? item.totalAmount ?? 0),
+    productName: item.productName || item.product?.name || firstOrderItem?.name || firstOrderItem?.productName || '—',
+    productSize: item.productSize || item.size || '—',
+    productColor: item.productColor || item.color || '—',
+    qty: item.qty || item.quantity || 1,
+    productPrice: formatCurrency(item.productPrice ?? item.price ?? item.amount ?? 0),
+    totalAmount: formatCurrency(item.totalAmount ?? item.amount ?? 0),
+    avatar: item.avatar || item.customer?.avatar || item.customer?.profileImage || item.user?.avatar || '',
+    raw: item,
+  }
+}
+
 function PaymentMonitoring() {
-  const [paymentsList, setPaymentsList] = useState(INITIAL_PAYMENTS)
+  const [paymentsList, setPaymentsList] = useState([])
   const [searchQuery, setSearchQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState('')
+  const fetchSeqRef = useRef(0)
+  const viewSeqRef = useRef(0)
 
   // Sliced Pagination
   const [currentPage, setCurrentPage] = useState(1)
@@ -333,6 +408,7 @@ function PaymentMonitoring() {
   const [fetchError, setFetchError] = useState(null)
   const [toastMessage, setToastMessage] = useState(null)
   const [paymentStats, setPaymentStats] = useState(null)
+  const [paymentSummary, setPaymentSummary] = useState(null)
   const [pendingApiStats, setPendingApiStats] = useState(null)
   const [paymentRevenue, setPaymentRevenue] = useState(null)
 
@@ -345,74 +421,44 @@ function PaymentMonitoring() {
 
   // Fetch payments, stats, failed, pending payments, and revenue from API
   const fetchPayments = useCallback(async (showToastNotice = false) => {
+    const seq = ++fetchSeqRef.current
     setLoading(true)
     setFetchError(null)
     try {
       const [paymentsRes, statsRes, failedRes, pendingRes, revenueRes] = await Promise.allSettled([
-        getAllPayments(),
+        getAllPayments({ page: 1, limit: 1000 }),
         getPaymentStats(),
-        getFailedPayments(),
-        getPendingPayments(),
+        getFailedPayments({ page: 1, limit: 1000 }),
+        getPendingPayments({ page: 1, limit: 1000 }),
         getPaymentRevenue(),
       ])
 
+      if (seq !== fetchSeqRef.current) return
+
+      const allFailed = [paymentsRes, statsRes, failedRes, pendingRes, revenueRes].every(r => r.status === 'rejected')
+      if (allFailed) {
+        const firstErr = paymentsRes.reason || statsRes.reason
+        throw firstErr || new Error('Failed to fetch payments from server.')
+      }
+
       let response = null
       let allMappedPayments = []
+      let extractedSummary = null
 
       if (paymentsRes.status === 'fulfilled') {
         response = paymentsRes.value
-        const dataObj = response?.message || response?.data || response
-        
-        let rawPayments = []
-        if (dataObj && typeof dataObj === 'object') {
-          if (Array.isArray(dataObj.payments)) {
-            rawPayments = dataObj.payments
-          } else if (Array.isArray(response?.payments)) {
-            rawPayments = response.payments
-          } else if (Array.isArray(dataObj)) {
-            rawPayments = dataObj
-          }
-        }
-
-        if (rawPayments && rawPayments.length > 0) {
-          allMappedPayments = rawPayments.map((item, index) => {
-            const rawStatus = (item.status || 'Success').toString()
-            const capitalizedStatus = rawStatus.charAt(0).toUpperCase() + rawStatus.slice(1).toLowerCase()
-            const createdDate = item.createdAt || item.paymentDate || item.date || item.updatedAt
-            
-            return {
-              id: item._id || item.id || `pay-${index + 1}`,
-              _id: item._id,
-              srNo: index + 1,
-              paymentId: item.paymentId || item.transactionId || item.transactionNo || item._id || `Pay_${100 + index + 1}`,
-              orderId: item.orderId || item.order?.orderId || (item.order ? `Order#${item.order}` : `Order#2845687${index + 1}`),
-              customerName: item.customerName || item.customer?.fullName || item.customer?.name || item.user?.fullName || item.user?.name || item.userName || 'Customer',
-              customerPhone: item.customerPhone || item.customer?.mobile || item.customer?.phone || item.user?.mobile || item.user?.phone || '9875663201',
-              customerEmail: item.customerEmail || item.customer?.email || item.user?.email || 'customer@example.com',
-              method: item.method || item.paymentMethod || item.paymentMode || 'Online',
-              date: item.date ? item.date : formatDate(createdDate),
-              time: item.time ? item.time : formatTime(createdDate),
-              status: capitalizedStatus,
-              amount: formatCurrency(item.amount || item.totalAmount || 0),
-              productName: item.productName || item.product?.name || item.order?.items?.[0]?.name || 'Sony Camera',
-              productSize: item.productSize || item.size || 'Free Size',
-              productColor: item.productColor || item.color || 'Black',
-              qty: item.qty || item.quantity || 1,
-              productPrice: formatCurrency(item.productPrice || item.price || item.amount || 0),
-              totalAmount: formatCurrency(item.totalAmount || item.amount || 0),
-              avatar: item.avatar || item.customer?.avatar || item.user?.avatar || 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?auto=format&fit=crop&q=80&w=150&h=150',
-              raw: item,
-            }
-          })
-        }
+        const rawPayments = extractPaymentsArray(response)
+        allMappedPayments = rawPayments.map((item, index) => mapPaymentRecord(item, index + 1))
+        extractedSummary =
+          response?.data?.summary ||
+          response?.summary ||
+          response?.data?.data?.summary ||
+          null
       }
 
-      // If pending payments endpoint returned additional records, merge without duplicates
       if (pendingRes.status === 'fulfilled') {
-        const pendingDataObj = pendingRes.value?.message || pendingRes.value?.data || pendingRes.value
-        const rawPendingList = Array.isArray(pendingDataObj?.payments)
-          ? pendingDataObj.payments
-          : (Array.isArray(pendingRes.value?.payments) ? pendingRes.value.payments : (Array.isArray(pendingDataObj) ? pendingDataObj : []))
+        const pendingDataObj = extractPaymentObject(pendingRes.value)
+        const rawPendingList = extractPaymentsArray(pendingRes.value)
 
         if (pendingDataObj && typeof pendingDataObj === 'object' && pendingDataObj.count !== undefined) {
           setPendingApiStats({
@@ -425,119 +471,82 @@ function PaymentMonitoring() {
           const existingIds = new Set(allMappedPayments.map((p) => p._id || p.id || p.paymentId))
           const mappedPending = rawPendingList
             .filter((item) => !existingIds.has(item._id || item.id || item.paymentId))
-            .map((item, index) => {
-              const createdDate = item.createdAt || item.paymentDate || item.date || item.updatedAt
-              return {
-                id: item._id || item.id || `pay-pending-${index + 1}`,
-                _id: item._id,
-                srNo: allMappedPayments.length + index + 1,
-                paymentId: item.paymentId || item.transactionId || item.transactionNo || item._id || `Pay_P${100 + index + 1}`,
-                orderId: item.orderId || item.order?.orderId || (item.order ? `Order#${item.order}` : `Order#2845687${index + 1}`),
-                customerName: item.customerName || item.customer?.fullName || item.customer?.name || item.user?.fullName || item.user?.name || item.userName || 'Customer',
-                customerPhone: item.customerPhone || item.customer?.mobile || item.customer?.phone || item.user?.mobile || item.user?.phone || '9875663201',
-                customerEmail: item.customerEmail || item.customer?.email || item.user?.email || 'customer@example.com',
-                method: item.method || item.paymentMethod || item.paymentMode || 'Online',
-                date: item.date ? item.date : formatDate(createdDate),
-                time: item.time ? item.time : formatTime(createdDate),
-                status: 'Pending',
-                amount: formatCurrency(item.amount || item.totalAmount || 0),
-                productName: item.productName || item.product?.name || item.order?.items?.[0]?.name || 'Sony Camera',
-                productSize: item.productSize || item.size || 'Free Size',
-                productColor: item.productColor || item.color || 'Black',
-                qty: item.qty || item.quantity || 1,
-                productPrice: formatCurrency(item.productPrice || item.price || item.amount || 0),
-                totalAmount: formatCurrency(item.totalAmount || item.amount || 0),
-                avatar: item.avatar || item.customer?.avatar || item.user?.avatar || 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?auto=format&fit=crop&q=80&w=150&h=150',
-                raw: item,
-              }
-            })
+            .map((item) => mapPaymentRecord(item, allMappedPayments.length + 1, 'Pending', 'pay-pending'))
           allMappedPayments = [...allMappedPayments, ...mappedPending]
         }
       }
 
-      // If failed payments endpoint returned additional records, merge without duplicates
       if (failedRes.status === 'fulfilled') {
-        const failedDataObj = failedRes.value?.message || failedRes.value?.data || failedRes.value
-        const rawFailedList = Array.isArray(failedDataObj?.payments)
-          ? failedDataObj.payments
-          : (Array.isArray(failedRes.value?.payments) ? failedRes.value.payments : (Array.isArray(failedDataObj) ? failedDataObj : []))
+        const rawFailedList = extractPaymentsArray(failedRes.value)
 
         if (rawFailedList.length > 0) {
           const existingIds = new Set(allMappedPayments.map((p) => p._id || p.id || p.paymentId))
           const mappedFailed = rawFailedList
             .filter((item) => !existingIds.has(item._id || item.id || item.paymentId))
-            .map((item, index) => {
-              const createdDate = item.createdAt || item.paymentDate || item.date || item.updatedAt
-              return {
-                id: item._id || item.id || `pay-failed-${index + 1}`,
-                _id: item._id,
-                srNo: allMappedPayments.length + index + 1,
-                paymentId: item.paymentId || item.transactionId || item.transactionNo || item._id || `Pay_F${100 + index + 1}`,
-                orderId: item.orderId || item.order?.orderId || (item.order ? `Order#${item.order}` : `Order#2845687${index + 1}`),
-                customerName: item.customerName || item.customer?.fullName || item.customer?.name || item.user?.fullName || item.user?.name || item.userName || 'Customer',
-                customerPhone: item.customerPhone || item.customer?.mobile || item.customer?.phone || item.user?.mobile || item.user?.phone || '9875663201',
-                customerEmail: item.customerEmail || item.customer?.email || item.user?.email || 'customer@example.com',
-                method: item.method || item.paymentMethod || item.paymentMode || 'Online',
-                date: item.date ? item.date : formatDate(createdDate),
-                time: item.time ? item.time : formatTime(createdDate),
-                status: 'Failed',
-                amount: formatCurrency(item.amount || item.totalAmount || 0),
-                productName: item.productName || item.product?.name || item.order?.items?.[0]?.name || 'Sony Camera',
-                productSize: item.productSize || item.size || 'Free Size',
-                productColor: item.productColor || item.color || 'Black',
-                qty: item.qty || item.quantity || 1,
-                productPrice: formatCurrency(item.productPrice || item.price || item.amount || 0),
-                totalAmount: formatCurrency(item.totalAmount || item.amount || 0),
-                avatar: item.avatar || item.customer?.avatar || item.user?.avatar || 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?auto=format&fit=crop&q=80&w=150&h=150',
-                raw: item,
-              }
-            })
+            .map((item) => mapPaymentRecord(item, allMappedPayments.length + 1, 'Failed', 'pay-failed'))
           allMappedPayments = [...allMappedPayments, ...mappedFailed]
         }
       }
 
-      // If revenue endpoint returned data
       if (revenueRes.status === 'fulfilled') {
-        const revData = revenueRes.value?.message || revenueRes.value?.data || revenueRes.value
-        if (revData && typeof revData === 'object' && (revData.totalRevenue !== undefined || revData.totalTransactions !== undefined)) {
+        const revData = extractPaymentObject(revenueRes.value)
+        if (revData && typeof revData === 'object') {
           setPaymentRevenue(revData)
+          if (!extractedSummary && revData.summary && typeof revData.summary === 'object') {
+            extractedSummary = revData.summary
+          }
         }
       }
 
-      if (allMappedPayments.length > 0) {
-        setPaymentsList(allMappedPayments)
-      } else if (paymentsRes.status === 'fulfilled' && Array.isArray(paymentsRes.value?.message?.payments)) {
-        setPaymentsList([])
-      }
+      // Re-index serial numbers sequentially after merging
+      const reindexed = allMappedPayments.map((p, idx) => ({ ...p, srNo: idx + 1 }))
+      setPaymentsList(reindexed)
 
       if (statsRes.status === 'fulfilled') {
-        const statsData = statsRes.value?.message || statsRes.value?.data || statsRes.value
+        const statsData = extractPaymentObject(statsRes.value)
         if (statsData && typeof statsData === 'object') {
+          const statsInnerSummary =
+            statsRes.value?.data?.summary ||
+            statsRes.value?.summary ||
+            statsData.summary ||
+            statsData
           setPaymentStats(statsData)
+          if (!extractedSummary && statsInnerSummary && typeof statsInnerSummary === 'object') {
+            extractedSummary = statsInnerSummary
+          }
         }
       }
+      setPaymentSummary(extractedSummary && typeof extractedSummary === 'object' ? extractedSummary : null)
 
       if (showToastNotice) {
-        const successMsg = typeof response?.data === 'string'
-          ? response.data
-          : (typeof statsRes.value?.data === 'string' ? statsRes.value.data : 'Payments data fetched successfully')
+        const successMsg = typeof response?.message === 'string'
+          ? response.message
+          : (typeof statsRes.value?.message === 'string' ? statsRes.value.message : 'Payments data fetched successfully')
         showToast(successMsg, 'success')
       }
     } catch (err) {
+      if (seq !== fetchSeqRef.current) return
       console.error('Error fetching payments:', err)
-      const errorMsg = err.response?.data?.message || err.message || 'Failed to fetch payments'
+      const errorMsg = err?.response?.data?.message || err?.message || 'Failed to fetch payments'
       setFetchError(errorMsg)
+      setPaymentsList([])
       if (showToastNotice) {
         showToast(errorMsg, 'error')
       }
     } finally {
-      setLoading(false)
+      if (seq === fetchSeqRef.current) {
+        setLoading(false)
+      }
     }
   }, [])
 
   useEffect(() => {
     fetchPayments(false)
   }, [fetchPayments])
+
+  useEffect(() => {
+    setCurrentPage(1)
+  }, [searchQuery, statusFilter])
 
   // Status check helper functions
   const isPaidPayment = (status) => {
@@ -601,95 +610,96 @@ function PaymentMonitoring() {
     return undefined
   }
 
-  const getApiAmount = (stats, keys) => {
+  const getApiAmount = (stats, amountKeys = [], nestedObjKeys = []) => {
     if (!stats || typeof stats !== 'object') return undefined
-    for (const k of keys) {
-      if (stats[k] !== undefined && stats[k] !== null) {
-        if (typeof stats[k] === 'number') return stats[k]
-        if (typeof stats[k]?.amount === 'number') return stats[k].amount
-        if (typeof stats[k]?.totalAmount === 'number') return stats[k].totalAmount
-        const n = parseFloat(String(stats[k]).replace(/[^0-9.-]+/g, ''))
+    for (const k of amountKeys) {
+      if (stats[k] !== undefined && stats[k] !== null && typeof stats[k] !== 'object') {
+        const n = typeof stats[k] === 'number' ? stats[k] : parseFloat(String(stats[k]).replace(/[^0-9.-]+/g, ''))
         if (!isNaN(n)) return n
+      }
+    }
+    for (const k of nestedObjKeys) {
+      const val = stats[k]
+      if (val && typeof val === 'object') {
+        const sub = val.amount ?? val.totalAmount
+        if (sub !== undefined && sub !== null) {
+          const n = Number(sub)
+          if (!isNaN(n)) return n
+        }
       }
     }
     return undefined
   }
 
-  const apiPaidCount = getApiCount(paymentStats, ['paid', 'success', 'successful', 'completed', 'paidPayments', 'successCount'])
-  const apiPaidAmount = getApiAmount(paymentStats, ['paid', 'success', 'paidAmount', 'successAmount'])
+  const resolvedStats = paymentSummary || paymentStats?.summary || paymentStats || null
 
-  const apiPendingCount = getApiCount(paymentStats, ['pending', 'pendingPayments', 'pendingCount']) ?? (pendingApiStats?.count !== undefined ? Number(pendingApiStats.count) : undefined)
-  const apiPendingAmount = getApiAmount(paymentStats, ['pending', 'pendingAmount']) ?? (pendingApiStats?.totalAmount !== undefined ? Number(pendingApiStats.totalAmount) : undefined)
+  const apiPaidCount = getApiCount(resolvedStats, ['paidPayments', 'paid', 'success', 'successful', 'completed', 'paidCount', 'successCount'])
+  const apiPaidAmount = getApiAmount(resolvedStats, ['paidAmount', 'successAmount', 'totalPaidAmount'], ['paid', 'success'])
 
-  const apiFailedCount = getApiCount(paymentStats, ['failed', 'refund', 'refunded', 'failedPayments', 'failedCount', 'refundCount'])
-  const apiFailedAmount = getApiAmount(paymentStats, ['failed', 'refund', 'failedAmount', 'refundAmount'])
+  const apiPendingCount =
+    getApiCount(resolvedStats, ['pendingPayments', 'pending', 'pendingCount']) ??
+    getApiCount(paymentStats, ['pendingPayments', 'pending', 'pendingCount']) ??
+    (pendingApiStats?.count !== undefined ? Number(pendingApiStats.count) : undefined)
+  const apiPendingAmount =
+    getApiAmount(resolvedStats, ['pendingAmount', 'totalPendingAmount'], ['pending']) ??
+    getApiAmount(paymentStats, ['pendingAmount', 'totalPendingAmount'], ['pending']) ??
+    (pendingApiStats?.totalAmount !== undefined ? Number(pendingApiStats.totalAmount) : undefined)
 
-  // Total Payments Count: take maximum of table length and API transaction count
-  const totalPaymentsCount = Math.max(
-    paymentsList.length,
-    paymentRevenue?.totalTransactions !== undefined ? Number(paymentRevenue.totalTransactions) : 0,
-    paymentStats?.totalPayments !== undefined ? Number(paymentStats.totalPayments) : 0
-  )
+  const apiFailedCount = getApiCount(resolvedStats, ['failedOrRefundCount', 'failedPayments', 'failed', 'refund', 'refunded', 'failedCount', 'refundCount'])
+  const apiFailedAmount = getApiAmount(resolvedStats, ['failedOrRefundAmount', 'failedAmount', 'refundAmount', 'totalFailedAmount'], ['failed', 'refund'])
 
-  // Total Revenue Amount:
-  const totalRevenueNumeric = (paymentRevenue?.totalRevenue !== undefined && Number(paymentRevenue.totalRevenue) > 0)
-    ? Number(paymentRevenue.totalRevenue)
-    : (paymentStats?.totalAmount !== undefined && Number(paymentStats.totalAmount) > 0
-        ? Number(paymentStats.totalAmount)
-        : tablePaidAmountSum)
+  // Total Payments Count: prefer authoritative summary/stats count over local table fallback
+  const apiTotalPayments = getApiCount(resolvedStats, ['totalPayments', 'totalTransactions'])
+  const totalPaymentsCount =
+    apiTotalPayments !== undefined && !isNaN(apiTotalPayments)
+      ? apiTotalPayments
+      : (paymentRevenue?.totalTransactions !== undefined
+          ? Number(paymentRevenue.totalTransactions)
+          : paymentsList.length)
 
-  const totalRevenueAmount = totalRevenueNumeric > 0 ? formatCurrency(totalRevenueNumeric) : '₹0'
+  // Total Revenue Amount: respect explicit 0 from summary/revenue/stats endpoints
+  const totalRevenueNumeric =
+    resolvedStats?.totalRevenue !== undefined && resolvedStats?.totalRevenue !== null
+      ? Number(resolvedStats.totalRevenue)
+      : (paymentRevenue?.totalRevenue !== undefined && paymentRevenue?.totalRevenue !== null
+          ? Number(paymentRevenue.totalRevenue)
+          : (paymentStats?.totalAmount !== undefined && paymentStats?.totalAmount !== null
+              ? Number(paymentStats.totalAmount)
+              : tablePaidAmountSum))
 
-  // Average Transaction Amount: calculate dynamic average if backend returns 0 or missing
-  const rawAvg = paymentRevenue?.averageTransaction !== undefined ? Number(paymentRevenue.averageTransaction) : 0
-  const averageTransactionAmount = rawAvg > 0
+  const totalRevenueAmount = formatCurrency(Number.isNaN(totalRevenueNumeric) ? 0 : totalRevenueNumeric)
+
+  // Average Transaction Amount
+  const rawAvg =
+    resolvedStats?.averagePaymentAmount !== undefined && resolvedStats?.averagePaymentAmount !== null
+      ? Number(resolvedStats.averagePaymentAmount)
+      : (paymentRevenue?.averageTransaction !== undefined ? Number(paymentRevenue.averageTransaction) : null)
+  const averageTransactionAmount = rawAvg !== null && !Number.isNaN(rawAvg)
     ? formatCurrency(rawAvg)
     : (totalPaymentsCount > 0 && totalRevenueNumeric > 0
         ? formatCurrency(Math.round(totalRevenueNumeric / totalPaymentsCount))
         : null)
 
-  // Paid Payments Count: ALWAYS ensure successful transactions in the table are counted!
-  // If the table contains successful transactions, show at least tablePaidCount (or API count if higher).
-  const totalPaidCount = Math.max(
-    tablePaidCount,
-    apiPaidCount !== undefined && !isNaN(apiPaidCount) ? apiPaidCount : 0
-  )
+  // Paid Payments Count & Amount
+  const totalPaidCount = apiPaidCount !== undefined && !isNaN(apiPaidCount) ? apiPaidCount : tablePaidCount
 
-  const paidAmountNumeric = (apiPaidAmount !== undefined && apiPaidAmount > 0)
-    ? apiPaidAmount
-    : tablePaidAmountSum
+  const paidAmountNumeric = apiPaidAmount !== undefined && !isNaN(apiPaidAmount) ? apiPaidAmount : tablePaidAmountSum
 
-  const totalPaidAmount = paidAmountNumeric > 0 ? formatCurrency(paidAmountNumeric) : null
+  const totalPaidAmount = formatCurrency(paidAmountNumeric)
 
-  // Failed / Refund Payments Count:
-  const totalFailedCount = Math.max(
-    tableFailedCount,
-    apiFailedCount !== undefined && !isNaN(apiFailedCount) ? apiFailedCount : 0
-  )
+  // Failed / Refund Payments Count & Amount
+  const totalFailedCount = apiFailedCount !== undefined && !isNaN(apiFailedCount) ? apiFailedCount : tableFailedCount
 
-  const failedAmountNumeric = (apiFailedAmount !== undefined && apiFailedAmount > 0)
-    ? apiFailedAmount
-    : tableFailedAmountSum
+  const failedAmountNumeric = apiFailedAmount !== undefined && !isNaN(apiFailedAmount) ? apiFailedAmount : tableFailedAmountSum
 
-  const totalFailedAmount = failedAmountNumeric > 0 ? formatCurrency(failedAmountNumeric) : null
+  const totalFailedAmount = formatCurrency(failedAmountNumeric)
 
-  // Pending Payments Count & Amount:
-  // Enforce mathematical consistency: Pending slots cannot exceed Total - Paid - Failed
-  const remainingPendingSlots = Math.max(0, totalPaymentsCount - totalPaidCount - totalFailedCount)
-  const totalPendingCount = tablePendingCount > 0
-    ? tablePendingCount
-    : (apiPendingCount !== undefined && !isNaN(apiPendingCount) && apiPendingCount <= remainingPendingSlots
-        ? apiPendingCount
-        : remainingPendingSlots)
+  // Pending Payments Count & Amount: prefer backend summary (e.g. excludes cancelled pending orders)
+  const totalPendingCount = apiPendingCount !== undefined && !isNaN(apiPendingCount) ? apiPendingCount : tablePendingCount
 
-  const remainingPendingAmount = Math.max(0, totalRevenueNumeric - paidAmountNumeric - failedAmountNumeric)
-  const pendingAmountNumeric = (tablePendingAmountSum > 0 && tablePendingAmountSum <= remainingPendingAmount)
-    ? tablePendingAmountSum
-    : (apiPendingAmount !== undefined && apiPendingAmount > 0 && apiPendingAmount <= remainingPendingAmount
-        ? apiPendingAmount
-        : remainingPendingAmount)
+  const pendingAmountNumeric = apiPendingAmount !== undefined && !isNaN(apiPendingAmount) ? apiPendingAmount : tablePendingAmountSum
 
-  const totalPendingAmount = pendingAmountNumeric > 0 ? formatCurrency(pendingAmountNumeric) : null
+  const totalPendingAmount = formatCurrency(pendingAmountNumeric)
 
   // Filter logic
   const filteredPayments = paymentsList.filter((p) => {
@@ -701,18 +711,21 @@ function PaymentMonitoring() {
       (p.orderId || '').toLowerCase().includes(q) ||
       (p.method || '').toLowerCase().includes(q) ||
       (p.amount || '').toLowerCase().includes(q)
-    
+
     let matchesStatus = true
     if (statusFilter) {
       const fStatus = statusFilter.toLowerCase().trim()
+      const pStatusLower = String(p.status || '').trim().toLowerCase()
       if (fStatus === 'success' || fStatus === 'paid') {
         matchesStatus = isPaidPayment(p.status)
       } else if (fStatus === 'pending') {
         matchesStatus = isPendingPayment(p.status)
-      } else if (fStatus === 'failed' || fStatus === 'refund') {
-        matchesStatus = isFailedPayment(p.status)
+      } else if (fStatus === 'refund' || fStatus === 'refunded') {
+        matchesStatus = pStatusLower === 'refund' || pStatusLower === 'refunded'
+      } else if (fStatus === 'failed') {
+        matchesStatus = pStatusLower === 'failed' || pStatusLower === 'declined' || pStatusLower === 'error' || pStatusLower === 'cancelled'
       } else {
-        matchesStatus = (p.status || '').toLowerCase() === fStatus
+        matchesStatus = pStatusLower === fStatus
       }
     }
     return matchesSearch && matchesStatus
@@ -733,46 +746,46 @@ function PaymentMonitoring() {
   }
 
   const handleViewPayment = async (paymentItem) => {
+    const viewSeq = ++viewSeqRef.current
     setViewedPayment(paymentItem)
+    const rawOrderField = paymentItem.raw?.orderId || paymentItem.raw?.order
     const orderIdentifier =
-      paymentItem.raw?.orderId ||
-      paymentItem.raw?.order?._id ||
-      paymentItem.raw?.order ||
-      paymentItem.orderId?.replace(/^Order#/, '') ||
-      paymentItem.orderId
+      (typeof rawOrderField === 'object' && rawOrderField !== null ? (rawOrderField._id || rawOrderField.id || rawOrderField.orderNumber) : rawOrderField) ||
+      (typeof paymentItem.orderId === 'string' ? paymentItem.orderId.replace(/^Order#/, '') : paymentItem.orderId)
 
-    if (orderIdentifier) {
+    if (orderIdentifier && /^[0-9a-fA-F]{24}$/.test(String(orderIdentifier))) {
       try {
         const res = await getPaymentByOrderId(orderIdentifier)
-        const data = res?.message || res?.data || res
+        if (viewSeq !== viewSeqRef.current) return
+        const data = extractPaymentObject(res)
         if (data && typeof data === 'object' && res?.success !== false && !res?.statusCode?.toString().startsWith('4')) {
-          const rawStatus = (data.status || paymentItem.status || 'Success').toString()
+          const rawStatus = (data.status || paymentItem.status || 'Pending').toString()
           const capitalizedStatus = rawStatus.charAt(0).toUpperCase() + rawStatus.slice(1).toLowerCase()
           const createdDate = data.createdAt || data.paymentDate || data.date || data.updatedAt
 
           setViewedPayment((prev) => ({
             ...prev,
             paymentId: data.paymentId || data.transactionId || data.transactionNo || prev.paymentId,
-            orderId: data.orderId || (data.order ? `Order#${data.order}` : prev.orderId),
+            orderId: resolveOrderIdentifierText(data, 0) || prev.orderId,
             customerName: data.customerName || data.customer?.fullName || data.customer?.name || data.user?.fullName || data.user?.name || prev.customerName,
             customerPhone: data.customerPhone || data.customer?.mobile || data.customer?.phone || data.user?.mobile || prev.customerPhone,
             customerEmail: data.customerEmail || data.customer?.email || data.user?.email || prev.customerEmail,
             method: data.method || data.paymentMethod || data.paymentMode || prev.method,
             status: capitalizedStatus,
-            amount: formatCurrency(data.amount || data.totalAmount || prev.amount),
+            amount: formatCurrency(data.amount ?? data.totalAmount ?? prev.amount),
             date: data.date ? data.date : (createdDate ? formatDate(createdDate) : prev.date),
             time: data.time ? data.time : (createdDate ? formatTime(createdDate) : prev.time),
             productName: data.productName || data.product?.name || prev.productName,
             productSize: data.productSize || data.size || prev.productSize,
             productColor: data.productColor || data.color || prev.productColor,
             qty: data.qty || data.quantity || prev.qty,
-            productPrice: data.productPrice ? formatCurrency(data.productPrice) : prev.productPrice,
-            totalAmount: data.totalAmount ? formatCurrency(data.totalAmount) : (data.amount ? formatCurrency(data.amount) : prev.totalAmount),
+            productPrice: data.productPrice !== undefined ? formatCurrency(data.productPrice) : prev.productPrice,
+            totalAmount: data.totalAmount !== undefined ? formatCurrency(data.totalAmount) : (data.amount !== undefined ? formatCurrency(data.amount) : prev.totalAmount),
             raw: { ...prev.raw, ...data },
           }))
         }
       } catch (err) {
-        // Fallback silently if single order record isn't found
+        if (viewSeq !== viewSeqRef.current) return
         console.log('Payment detail lookup notice:', err?.response?.data?.message || err.message)
       }
     }
@@ -828,7 +841,7 @@ function PaymentMonitoring() {
         <div 
           className={`payment-stat-card card-yellow clickable ${statusFilter === '' ? 'active-filter' : ''}`}
           onClick={() => { setStatusFilter(''); setCurrentPage(1); }}
-          style={{ cursor: 'pointer', color: '#3b82f6' }}
+          style={{ cursor: 'pointer' }}
         >
           <div className="payment-stat-icon icon-yellow">
             <DollarSign />
@@ -847,7 +860,7 @@ function PaymentMonitoring() {
         <div 
           className={`payment-stat-card card-green clickable ${statusFilter === 'Success' ? 'active-filter' : ''}`}
           onClick={() => { setStatusFilter(prev => prev === 'Success' ? '' : 'Success'); setCurrentPage(1); }}
-          style={{ cursor: 'pointer', color: '#2ecc71' }}
+          style={{ cursor: 'pointer' }}
         >
           <div className="payment-stat-icon icon-green">
             <CheckCircle2 />
@@ -862,9 +875,9 @@ function PaymentMonitoring() {
         <div 
           className={`payment-stat-card card-yellow clickable ${statusFilter === 'Pending' ? 'active-filter' : ''}`}
           onClick={() => { setStatusFilter(prev => prev === 'Pending' ? '' : 'Pending'); setCurrentPage(1); }}
-          style={{ cursor: 'pointer', color: '#f59e0b' }}
+          style={{ cursor: 'pointer' }}
         >
-          <div className="payment-stat-icon icon-yellow" style={{ backgroundColor: 'transparent' }}>
+          <div className="payment-stat-icon icon-yellow">
             <Clock />
           </div>
           <div className="payment-stat-value">{totalPendingCount}</div>
@@ -877,7 +890,7 @@ function PaymentMonitoring() {
         <div 
           className={`payment-stat-card card-pink clickable ${statusFilter === 'Refund' || statusFilter === 'Failed' ? 'active-filter' : ''}`}
           onClick={() => { setStatusFilter(prev => (prev === 'Refund' || prev === 'Failed') ? '' : 'Refund'); setCurrentPage(1); }}
-          style={{ cursor: 'pointer', color: '#f43f5e' }}
+          style={{ cursor: 'pointer' }}
         >
           <div className="payment-stat-icon icon-pink">
             <AlertTriangle />
@@ -959,7 +972,7 @@ function PaymentMonitoring() {
                 <tr>
                   <td colSpan="8" style={{ textAlign: 'center', padding: '40px', color: '#607d8b' }}>
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '10px' }}>
-                      <Loader2 className="btn-spinner" size={20} color="#2e7d32" />
+                      <Loader2 className="btn-spinner" size={20} color="var(--primary-color, #8b5cf6)" />
                       <span style={{ fontWeight: 500 }}>Loading payments...</span>
                     </div>
                   </td>
@@ -975,14 +988,14 @@ function PaymentMonitoring() {
                       <button
                         onClick={() => fetchPayments(true)}
                         style={{
-                          padding: '6px 14px',
-                          backgroundColor: '#2e7d32',
+                          padding: '8px 16px',
+                          backgroundColor: 'var(--primary-color, #8b5cf6)',
                           color: '#fff',
                           border: 'none',
-                          borderRadius: '6px',
+                          borderRadius: '8px',
                           cursor: 'pointer',
                           fontSize: '13px',
-                          fontWeight: 500,
+                          fontWeight: 600,
                           marginTop: '4px',
                         }}
                       >
@@ -1012,7 +1025,7 @@ function PaymentMonitoring() {
                           onClick={() => handleViewPayment(p)}
                           aria-label="View Payment Details"
                         >
-                          <Eye style={{ width: '16px', height: '16px', color: '#2196f3' }} />
+                          <Eye style={{ width: '16px', height: '16px', color: 'var(--primary-color, #8b5cf6)' }} />
                         </button>
                       </div>
                     </td>

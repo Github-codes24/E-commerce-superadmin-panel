@@ -18,16 +18,16 @@ function Profile({ profileData, setProfileData, onBack, onChangePassword }) {
       try {
         setLoading(true)
         const res = await getSuperAdminProfile()
-        const raw = res?.data || res?.admin || res?.profile || res
-        if (raw && (raw.name || raw.email || raw.fullName)) {
+        const raw = res?.data?.admin || res?.data?.profile || res?.data?.user || res?.data || res?.admin || res?.profile || res
+        if (isMounted && raw && (raw.name || raw.email || raw.fullName)) {
           setProfileData((prev) => {
             const updated = {
+              ...prev,
               name: raw.name || raw.fullName || prev.name || 'Super Admin',
               role: raw.role || prev.role || 'Super Admin',
               phone: raw.phone || raw.mobile || prev.phone || '',
               email: raw.email || prev.email || '',
-              password: raw.password || prev.password || '*************',
-              avatar: raw.avatar || raw.profileImage || prev.avatar || 'https://images.unsplash.com/photo-1539571696357-5a69c17a67c6?auto=format&fit=crop&q=80&w=256&h=256'
+              avatar: raw.avatar || raw.profileImage || prev.avatar || ''
             }
             localStorage.setItem('profileData', JSON.stringify(updated))
             localStorage.setItem('adminUser', JSON.stringify(updated))
@@ -49,10 +49,12 @@ function Profile({ profileData, setProfileData, onBack, onChangePassword }) {
     }
   }, [setProfileData])
 
-  // Keep tempData synchronized with profileData
+  // Keep tempData synchronized with profileData when not actively editing
   useEffect(() => {
-    setTempData({ ...profileData })
-  }, [profileData])
+    if (!isEditing) {
+      setTempData({ ...profileData })
+    }
+  }, [profileData, isEditing])
 
   const handleEditClick = () => {
     setTempData({ ...profileData })
@@ -94,7 +96,7 @@ function Profile({ profileData, setProfileData, onBack, onChangePassword }) {
     try {
       // Calls PUT /api/admin/profile (visible in Network tab)
       const res = await updateSuperAdminProfile(payload)
-      const raw = res?.data || res?.admin || res?.profile || res || {}
+      const raw = res?.data?.admin || res?.data?.profile || res?.data?.user || res?.data || res?.admin || res?.profile || res || {}
 
       const updated = {
         ...tempData,
@@ -113,23 +115,17 @@ function Profile({ profileData, setProfileData, onBack, onChangePassword }) {
 
       window.dispatchEvent(
         new CustomEvent('app:toast', {
-          detail: { text: 'Profile updated successfully.', type: 'success' }
+          detail: { text: res?.message || 'Profile updated successfully.', type: 'success' }
         })
       )
     } catch (err) {
       console.error('Failed to update profile via API:', err)
-      const errMsg = err.response?.data?.message || err.message || 'Failed to update profile'
-
-      // Persist changes locally so user does not lose input
-      const updated = { ...tempData }
-      setProfileData(updated)
-      localStorage.setItem('profileData', JSON.stringify(updated))
-      localStorage.setItem('adminUser', JSON.stringify(updated))
-      setIsEditing(false)
+      const errMsg = err.response?.data?.message || err.message || 'Failed to update profile.'
+      setSaveError(errMsg)
 
       window.dispatchEvent(
         new CustomEvent('app:toast', {
-          detail: { text: errMsg ? `Updated: ${errMsg}` : 'Profile updated successfully.', type: 'success' }
+          detail: { text: errMsg, type: 'error' }
         })
       )
     } finally {

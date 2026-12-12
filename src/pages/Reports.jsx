@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react'
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import {
   TrendingUp,
   FileText,
@@ -18,7 +18,15 @@ import {
   XCircle,
   Truck
 } from 'lucide-react'
-import { getSalesReport, getProductsReport, getOrdersReport } from '../services/superAdminService'
+import {
+  getSalesReport,
+  getProductsReport,
+  getOrdersReport,
+  getAllVendors,
+  getAllCustomers,
+  getAllCategories
+} from '../services/superAdminService'
+import { resolveCustomerStatus } from './CustomersManagement'
 
 const formatCurrency = (val) => {
   if (val === undefined || val === null || val === '') return '₹0'
@@ -27,6 +35,35 @@ const formatCurrency = (val) => {
   if (isNaN(num)) return `₹${val}`
   return `₹${num.toLocaleString('en-IN')}`
 }
+
+const extractReportPayload = (res) => {
+  if (!res || typeof res !== 'object') return null
+  if (res.data && typeof res.data === 'object' && !Array.isArray(res.data)) {
+    if (res.data.data && typeof res.data.data === 'object' && !Array.isArray(res.data.data)) {
+      return res.data.data
+    }
+    return res.data
+  }
+  if (res.message && typeof res.message === 'object' && !Array.isArray(res.message)) {
+    return res.message
+  }
+  return res
+}
+
+const extractList = (res, keys = []) => {
+  for (const key of keys) {
+    if (Array.isArray(res?.data?.[key])) return res.data[key]
+    if (Array.isArray(res?.message?.[key])) return res.message[key]
+    if (Array.isArray(res?.[key])) return res[key]
+  }
+  if (Array.isArray(res?.data)) return res.data
+  if (Array.isArray(res?.message)) return res.message
+  if (Array.isArray(res)) return res
+  return []
+}
+
+const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+const CATEGORY_COLORS = ['#ff2d55', '#00c7b1', '#ffcc00', '#00b0ff', '#5e5ff5']
 
 function Reports() {
   const [hoveredMonth, setHoveredMonth] = useState(null)
@@ -38,11 +75,19 @@ function Reports() {
   const [error, setError] = useState(null)
   const [startDate, setStartDate] = useState('')
   const [endDate, setEndDate] = useState('')
+  const [activeVendorsCount, setActiveVendorsCount] = useState(0)
+  const [activeCustomersCount, setActiveCustomersCount] = useState(0)
+  const [liveCategories, setLiveCategories] = useState([])
+  const fetchSeqRef = useRef(0)
+
   const [salesReport, setSalesReport] = useState({
     summary: {
-      totalSales: 0,
-      totalOrders: 0,
-      averageOrderValue: 0
+      totalRevenue: null,
+      totalSales: null,
+      totalOrders: null,
+      averageOrderValue: null,
+      activeVendors: null,
+      activeCustomers: null
     },
     salesByDate: [],
     salesByPaymentMethod: []
@@ -77,7 +122,8 @@ function Reports() {
     return () => clearTimeout(timer)
   }, [])
 
-  const fetchReportData = useCallback(async (start = startDate, end = endDate) => {
+  const fetchReportData = useCallback(async (start = '', end = '') => {
+    const seq = ++fetchSeqRef.current
     setLoading(true)
     setError(null)
     try {
@@ -85,75 +131,137 @@ function Reports() {
       if (start) params.startDate = start
       if (end) params.endDate = end
 
-      const [salesRes, productsRes, ordersRes] = await Promise.allSettled([
+      const results = await Promise.allSettled([
         getSalesReport(params),
         getProductsReport(params),
         getOrdersReport(params),
+        getAllVendors({ page: 1, limit: 1000 }),
+        getAllCustomers({ page: 1, limit: 1000 }),
+        getAllCategories({ page: 1, limit: 1000 })
       ])
 
+      if (seq !== fetchSeqRef.current) return
+
+      const [salesRes, productsRes, ordersRes, vendorsRes, customersRes, catsRes] = results
+
+      const reportErrors = []
       if (salesRes.status === 'fulfilled') {
-        const data = salesRes.value?.message || salesRes.value?.data || salesRes.value
+        const data = extractReportPayload(salesRes.value)
+        const summaryPayload =
+          (data?.summary && typeof data.summary === 'object' ? data.summary : null) ||
+          (salesRes.value?.data?.summary && typeof salesRes.value.data.summary === 'object' ? salesRes.value.data.summary : null) ||
+          (salesRes.value?.summary && typeof salesRes.value.summary === 'object' ? salesRes.value.summary : null)
         if (data && typeof data === 'object') {
           setSalesReport({
             filters: data.filters || { startDate: start || null, endDate: end || null },
-            summary: data.summary || {
-              totalSales: data.totalSales || 0,
-              totalOrders: data.totalOrders || 0,
-              averageOrderValue: data.averageOrderValue || 0,
+            summary: summaryPayload || {
+              totalRevenue: Number(data.totalRevenue ?? 0),
+              totalSales: Number(data.totalSales ?? 0),
+              totalOrders: Number(data.totalOrders ?? 0),
+              averageOrderValue: Number(data.averageOrderValue ?? 0),
+              activeVendors: data.activeVendors !== undefined ? Number(data.activeVendors) : null,
+              activeCustomers: data.activeCustomers !== undefined ? Number(data.activeCustomers) : null,
             },
             salesByDate: Array.isArray(data.salesByDate) ? data.salesByDate : [],
             salesByPaymentMethod: Array.isArray(data.salesByPaymentMethod) ? data.salesByPaymentMethod : []
           })
         }
+      } else {
+        reportErrors.push(salesRes.reason?.response?.data?.message || salesRes.reason?.message || 'Sales report unavailable')
       }
 
       if (productsRes.status === 'fulfilled') {
-        const pData = productsRes.value?.message || productsRes.value?.data || productsRes.value
+        const pData = extractReportPayload(productsRes.value)
         if (pData && typeof pData === 'object') {
           setProductsReport({
             filters: pData.filters || { startDate: start || null, endDate: end || null },
             summary: pData.summary || {
-              totalProducts: pData.totalProducts || 0,
-              activeProducts: pData.activeProducts || 0,
-              inactiveProducts: pData.inactiveProducts || 0,
-              outOfStockProducts: pData.outOfStockProducts || 0,
-              totalStock: pData.totalStock || 0,
+              totalProducts: Number(pData.totalProducts ?? 0),
+              activeProducts: Number(pData.activeProducts ?? 0),
+              inactiveProducts: Number(pData.inactiveProducts ?? 0),
+              outOfStockProducts: Number(pData.outOfStockProducts ?? 0),
+              totalStock: Number(pData.totalStock ?? 0),
             },
             topSellingProducts: Array.isArray(pData.topSellingProducts) ? pData.topSellingProducts : []
           })
         }
+      } else {
+        reportErrors.push(productsRes.reason?.response?.data?.message || productsRes.reason?.message || 'Products report unavailable')
       }
 
       if (ordersRes.status === 'fulfilled') {
-        const oData = ordersRes.value?.message || ordersRes.value?.data || ordersRes.value
+        const oData = extractReportPayload(ordersRes.value)
+        const oSummaryPayload =
+          (oData?.summary && typeof oData.summary === 'object' ? oData.summary : null) ||
+          (ordersRes.value?.data?.summary && typeof ordersRes.value.data.summary === 'object' ? ordersRes.value.data.summary : null) ||
+          (ordersRes.value?.summary && typeof ordersRes.value.summary === 'object' ? ordersRes.value.summary : null)
         if (oData && typeof oData === 'object') {
           setOrdersReport({
             filters: oData.filters || { startDate: start || null, endDate: end || null },
-            summary: oData.summary || {
-              totalOrders: oData.totalOrders || 0,
-              totalOrderValue: oData.totalOrderValue || 0,
-              averageOrderValue: oData.averageOrderValue || 0,
-              cancelledOrders: oData.cancelledOrders || 0,
-              paidOrders: oData.paidOrders || 0,
-              pendingPayments: oData.pendingPayments || 0,
-              failedPayments: oData.failedPayments || 0,
+            summary: oSummaryPayload || {
+              totalOrders: Number(oData.totalOrders ?? 0),
+              totalOrderValue: Number(oData.totalOrderValue ?? 0),
+              averageOrderValue: Number(oData.averageOrderValue ?? 0),
+              cancelledOrders: Number(oData.cancelledOrders ?? 0),
+              paidOrders: Number(oData.paidOrders ?? 0),
+              pendingPayments: Number(oData.pendingPayments ?? 0),
+              failedPayments: Number(oData.failedPayments ?? 0),
             },
             ordersByStatus: Array.isArray(oData.ordersByStatus) ? oData.ordersByStatus : [],
             ordersByPaymentStatus: Array.isArray(oData.ordersByPaymentStatus) ? oData.ordersByPaymentStatus : [],
             dailyOrders: Array.isArray(oData.dailyOrders) ? oData.dailyOrders : []
           })
         }
+      } else {
+        reportErrors.push(ordersRes.reason?.response?.data?.message || ordersRes.reason?.message || 'Orders report unavailable')
+      }
+
+      if (vendorsRes.status === 'fulfilled') {
+        const vendors = extractList(vendorsRes.value, ['vendors'])
+        const vSummary = vendorsRes.value?.data?.summary || vendorsRes.value?.summary
+        if (vSummary?.activeVendors !== undefined && vSummary?.activeVendors !== null) {
+          setActiveVendorsCount(Number(vSummary.activeVendors))
+        } else {
+          const active = vendors.filter((v) => {
+            const st = String(v.accountStatus || v.status || v.userId?.userStatus || '').toUpperCase()
+            const isActive = v.isActive ?? v.userId?.isActive
+            return !(isActive === false || st === 'INACTIVE' || st === 'SUSPENDED' || st === 'BLOCKED')
+          }).length
+          setActiveVendorsCount(active)
+        }
+      }
+
+      if (customersRes.status === 'fulfilled') {
+        const customers = extractList(customersRes.value, ['customers', 'users'])
+        const cSummary = customersRes.value?.data?.summary || customersRes.value?.summary
+        if (cSummary?.activeCustomers !== undefined && cSummary?.activeCustomers !== null) {
+          setActiveCustomersCount(Number(cSummary.activeCustomers))
+        } else {
+          const active = customers.filter((c) => resolveCustomerStatus(c, {}) === 'active').length
+          setActiveCustomersCount(active)
+        }
+      }
+
+      if (catsRes.status === 'fulfilled') {
+        setLiveCategories(extractList(catsRes.value, ['categories']))
+      }
+
+      if (reportErrors.length === 3) {
+        setError(reportErrors[0])
       }
     } catch (err) {
+      if (seq !== fetchSeqRef.current) return
       console.error('Failed to fetch reports:', err)
       setError(err?.response?.data?.message || err.message || 'Failed to load report data')
     } finally {
-      setLoading(false)
+      if (seq === fetchSeqRef.current) {
+        setLoading(false)
+      }
     }
-  }, [startDate, endDate])
+  }, [])
 
   useEffect(() => {
-    fetchReportData()
+    fetchReportData('', '')
   }, [fetchReportData])
 
   const handleFilterSubmit = (e) => {
@@ -167,17 +275,48 @@ function Reports() {
     fetchReportData('', '')
   }
 
-  const effectiveTotalOrders = ordersReport.summary?.totalOrders !== undefined && ordersReport.summary?.totalOrders !== 0
-    ? ordersReport.summary.totalOrders
-    : (salesReport.summary?.totalOrders !== undefined && salesReport.summary?.totalOrders !== 0 ? salesReport.summary.totalOrders : '506')
+  const pickMetric = (...candidates) => {
+    for (const val of candidates) {
+      if (val !== undefined && val !== null && val !== '') return val
+    }
+    return 0
+  }
 
-  const effectiveTotalRevenue = ordersReport.summary?.totalOrderValue
-    ? formatCurrency(ordersReport.summary.totalOrderValue)
-    : (salesReport.summary?.totalSales ? formatCurrency(salesReport.summary.totalSales) : '₹ 5,56,879')
+  const rawTotalRevenue = pickMetric(
+    salesReport.summary?.totalRevenue,
+    ordersReport.summary?.totalRevenue,
+    ordersReport.summary?.totalOrderValue,
+    salesReport.summary?.totalSales
+  )
+  const effectiveTotalRevenue = formatCurrency(rawTotalRevenue)
 
-  const effectiveAvgOrderValue = ordersReport.summary?.averageOrderValue
-    ? formatCurrency(ordersReport.summary.averageOrderValue)
-    : (salesReport.summary?.averageOrderValue ? formatCurrency(salesReport.summary.averageOrderValue) : '₹ 1,100')
+  const rawTotalSales = pickMetric(
+    salesReport.summary?.totalSales,
+    ordersReport.summary?.totalSales
+  )
+
+  const effectiveTotalOrders = pickMetric(
+    salesReport.summary?.totalOrders,
+    ordersReport.summary?.totalOrders
+  )
+
+  const rawAvgOrderValue = pickMetric(
+    salesReport.summary?.averageOrderValue,
+    ordersReport.summary?.averageOrderValue
+  )
+  const effectiveAvgOrderValue = formatCurrency(rawAvgOrderValue)
+
+  const effectiveActiveVendors = pickMetric(
+    salesReport.summary?.activeVendors,
+    ordersReport.summary?.activeVendors,
+    activeVendorsCount
+  )
+
+  const effectiveActiveCustomers = pickMetric(
+    salesReport.summary?.activeCustomers,
+    ordersReport.summary?.activeCustomers,
+    activeCustomersCount
+  )
 
   const stats = [
     {
@@ -190,14 +329,14 @@ function Reports() {
     {
       id: 'sales',
       label: 'Total Sales',
-      value: salesReport.summary?.totalSales ? formatCurrency(salesReport.summary.totalSales) : '₹ 1,88,879',
+      value: formatCurrency(rawTotalSales),
       icon: FileText,
       className: 'stat-sales span-2',
     },
     {
       id: 'orders',
       label: 'Total Orders',
-      value: effectiveTotalOrders,
+      value: Number(effectiveTotalOrders || 0).toLocaleString('en-IN'),
       icon: ShoppingBag,
       className: 'stat-order span-2',
     },
@@ -211,91 +350,108 @@ function Reports() {
     {
       id: 'vendors',
       label: 'Active Vendors',
-      value: '240',
+      value: Number(effectiveActiveVendors || 0).toLocaleString('en-IN'),
       icon: UserCheck,
       className: 'stat-vendors span-2',
     },
     {
       id: 'customers',
       label: 'Active Customers',
-      value: (() => {
-        try {
-          const c = JSON.parse(localStorage.getItem('customer_counts_summary') || '{}')
-          if (c.active !== undefined) return String(c.active)
-        } catch {}
-        return '16'
-      })(),
+      value: Number(effectiveActiveCustomers || 0).toLocaleString('en-IN'),
       icon: UserCheck,
       className: 'stat-users span-2',
     },
   ]
 
-  const [monthsData] = useState(() => {
-    // The visual scale on the Y axis has gridlines:
-    // y=200 is ₹0
-    // y=170 is ₹1K
-    // y=140 is ₹2K
-    // y=110 is ₹3K
-    // y=80 is ₹5K
-    // y=50 is ₹10K
-    // y=20 is ₹20K
+  const monthsData = useMemo(() => {
     const getValY = (val) => {
-      if (val <= 1000) {
-        return 200 - (val / 1000) * 30
-      } else if (val <= 2000) {
-        return 170 - ((val - 1000) / 1000) * 30
-      } else if (val <= 3000) {
-        return 140 - ((val - 2000) / 1000) * 30
-      } else if (val <= 5000) {
-        return 110 - ((val - 3000) / 2000) * 30
-      } else if (val <= 10000) {
-        return 80 - ((val - 5000) / 5000) * 30
+      const clamped = Math.max(0, Number(val || 0))
+      let y = 200
+      if (clamped <= 1000) {
+        y = 200 - (clamped / 1000) * 30
+      } else if (clamped <= 2000) {
+        y = 170 - ((clamped - 1000) / 1000) * 30
+      } else if (clamped <= 3000) {
+        y = 140 - ((clamped - 2000) / 1000) * 30
+      } else if (clamped <= 5000) {
+        y = 110 - ((clamped - 3000) / 2000) * 30
+      } else if (clamped <= 10000) {
+        y = 80 - ((clamped - 5000) / 5000) * 30
       } else {
-        return 50 - ((val - 10000) / 10000) * 30
+        y = 50 - ((clamped - 10000) / 10000) * 30
       }
+      return Math.max(20, Math.min(200, y))
     }
 
-    const dataValues = [
-      { name: 'Jan', thisYear: 1800, lastYear: 1200 },
-      { name: 'Feb', thisYear: 2000, lastYear: 2000 },
-      { name: 'Mar', thisYear: 1300, lastYear: 1950 },
-      { name: 'Apr', thisYear: 1500, lastYear: 1900 },
-      { name: 'May', thisYear: 1800, lastYear: 2800 },
-      { name: 'Jun', thisYear: 3200, lastYear: 1400 },
-      { name: 'Jul', thisYear: 3500, lastYear: 1300 },
-      { name: 'Aug', thisYear: 4400, lastYear: 2100 },
-      { name: 'Sep', thisYear: 2800, lastYear: 1800 },
-      { name: 'Oct', thisYear: 2600, lastYear: 3100 },
-      { name: 'Nov', thisYear: 3000, lastYear: 3300 },
-      { name: 'Dec', thisYear: 3100, lastYear: 4200 },
-    ]
+    const currentYear = new Date().getFullYear()
+    const monthlyThisYear = new Array(12).fill(0)
+    const monthlyLastYear = new Array(12).fill(0)
 
-    return dataValues.map((d, i) => {
-      const cx = 65 + i * 45
-      return {
-        name: d.name,
-        thisYear: d.thisYear,
-        lastYear: d.lastYear,
-        cx,
-        cyThis: getValY(d.thisYear),
-        cyLast: getValY(d.lastYear)
+    const series =
+      salesReport.salesByDate?.length > 0
+        ? salesReport.salesByDate
+        : (ordersReport.dailyOrders || [])
+
+    series.forEach((entry) => {
+      const rawDate = entry._id || entry.date || entry.month || entry.day
+      const amount = Number(entry.totalSales ?? entry.totalAmount ?? entry.totalValue ?? entry.revenue ?? entry.sales ?? 0)
+      if (!rawDate || Number.isNaN(amount)) return
+      const parsed = new Date(rawDate)
+      if (!Number.isNaN(parsed.getTime())) {
+        const m = parsed.getMonth()
+        const y = parsed.getFullYear()
+        if (y === currentYear - 1) monthlyLastYear[m] += amount
+        else monthlyThisYear[m] += amount
       }
     })
-  })
 
-  const [categoriesPaths] = useState(() => {
-    const categories = [
-      { name: 'Fashion', color: '#ff2d55', pct: 20 },
-      { name: 'Home', color: '#00c7b1', pct: 15 },
-      { name: 'Mobile', color: '#ffcc00', pct: 15 },
-      { name: 'Beauty', color: '#00b0ff', pct: 25 },
-      { name: 'Electronics', color: '#5e5ff5', pct: 25 }
-    ]
+    return MONTH_NAMES.map((name, i) => {
+      const cx = 65 + i * 45
+      const thisYear = Math.round(monthlyThisYear[i])
+      const lastYear = Math.round(monthlyLastYear[i])
+      return {
+        name,
+        thisYear,
+        lastYear,
+        cx,
+        cyThis: getValY(thisYear),
+        cyLast: getValY(lastYear)
+      }
+    })
+  }, [salesReport.salesByDate, ordersReport.dailyOrders])
+
+  const categoriesPaths = useMemo(() => {
+    const bucketMap = new Map()
+
+    if (Array.isArray(productsReport.topSellingProducts) && productsReport.topSellingProducts.length > 0) {
+      productsReport.topSellingProducts.forEach((p) => {
+        const name = p.categoryName || p.category?.name || p.category || p.productName || p.name || 'Other'
+        const weight = Number(p.totalRevenue ?? p.totalSold ?? p.soldQuantity ?? p.quantity ?? p.revenue ?? 1)
+        bucketMap.set(name, (bucketMap.get(name) || 0) + (Number.isNaN(weight) ? 1 : Math.max(0, weight)))
+      })
+    }
+
+    if (bucketMap.size === 0 && Array.isArray(liveCategories) && liveCategories.length > 0) {
+      liveCategories.forEach((c) => {
+        const name = c.name || c.categoryName || c.title || 'Category'
+        const count = Number(c.productCount ?? c.productsCount ?? c.subCategoryCount ?? 1)
+        bucketMap.set(name, (bucketMap.get(name) || 0) + (count > 0 ? count : 1))
+      })
+    }
+
+    const topFive = Array.from(bucketMap.entries())
+      .map(([name, val]) => ({ name, val }))
+      .sort((a, b) => b.val - a.val)
+      .slice(0, 5)
+
+    const totalWeight = topFive.reduce((sum, c) => sum + c.val, 0)
+    if (topFive.length === 0 || totalWeight <= 0) return []
 
     let currentAngle = Math.PI
-    return categories.map((cat, i) => {
-      const pct = cat.pct
-      const angleSize = (pct / 100) * Math.PI
+    return topFive.map((cat, i) => {
+      const pct = Math.max(1, Math.round((cat.val / totalWeight) * 100))
+      const fraction = cat.val / totalWeight
+      const angleSize = fraction * Math.PI
       const startAngle = currentAngle
       const endAngle = currentAngle - angleSize
       currentAngle = endAngle
@@ -312,14 +468,14 @@ function Reports() {
 
       return {
         name: cat.name,
-        color: cat.color,
+        color: CATEGORY_COLORS[i % CATEGORY_COLORS.length],
         value: `${pct}%`,
         d,
         badgeCx,
         badgeCy
       }
     })
-  })
+  }, [productsReport.topSellingProducts, liveCategories])
 
   const getPathD = (points, key) => {
     let path = `M ${points[0].cx},${points[0][key]}`
@@ -368,54 +524,30 @@ function Reports() {
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-            <Calendar size={15} color="#78909c" />
+            <Calendar size={15} color="var(--primary-color, #8b5cf6)" />
             <input 
               type="date" 
+              className="reports-date-input"
               value={startDate} 
               onChange={(e) => setStartDate(e.target.value)}
-              style={{
-                border: '1px solid #cfd8dc',
-                borderRadius: '6px',
-                padding: '5px 8px',
-                fontSize: '12px',
-                color: '#37474f',
-                outline: 'none'
-              }}
               title="Start Date"
             />
           </div>
-          <span style={{ color: '#90a4ae', fontSize: '12px' }}>to</span>
+          <span style={{ color: 'var(--text-muted, #64748b)', fontSize: '12px' }}>to</span>
           <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
             <input 
               type="date" 
+              className="reports-date-input"
               value={endDate} 
               onChange={(e) => setEndDate(e.target.value)}
-              style={{
-                border: '1px solid #cfd8dc',
-                borderRadius: '6px',
-                padding: '5px 8px',
-                fontSize: '12px',
-                color: '#37474f',
-                outline: 'none'
-              }}
               title="End Date"
             />
           </div>
 
           <button 
             type="submit"
+            className="reports-filter-btn"
             disabled={loading}
-            style={{
-              backgroundColor: '#2e7d32',
-              color: '#ffffff',
-              border: 'none',
-              borderRadius: '6px',
-              padding: '6px 12px',
-              fontSize: '12px',
-              fontWeight: 600,
-              cursor: 'pointer',
-              transition: 'background-color 0.2s'
-            }}
           >
             Filter
           </button>
@@ -423,16 +555,8 @@ function Reports() {
           {(startDate || endDate) && (
             <button 
               type="button"
+              className="reports-reset-btn"
               onClick={handleResetFilters}
-              style={{
-                backgroundColor: 'transparent',
-                color: '#78909c',
-                border: '1px solid #cfd8dc',
-                borderRadius: '6px',
-                padding: '5px 10px',
-                fontSize: '12px',
-                cursor: 'pointer'
-              }}
             >
               Reset
             </button>
@@ -440,18 +564,10 @@ function Reports() {
 
           <button 
             type="button"
-            onClick={() => fetchReportData()}
+            className="reports-refresh-btn"
+            onClick={() => fetchReportData(startDate, endDate)}
             disabled={loading}
             title="Refresh sales report"
-            style={{
-              backgroundColor: 'transparent',
-              border: 'none',
-              cursor: 'pointer',
-              padding: '4px',
-              color: '#546e7a',
-              display: 'flex',
-              alignItems: 'center'
-            }}
           >
             <RotateCw size={16} className={loading ? 'btn-spinner' : ''} />
           </button>
@@ -659,112 +775,117 @@ function Reports() {
           </div>
 
           {/* Semicircle Gauge SVG */}
-          <div className="gauge-container" style={{ position: 'relative', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
-            <div style={{ position: 'relative', width: '360px', height: '210px' }}>
-              <svg viewBox="0 0 300 160" style={{ width: '100%', height: '100%' }}>
-                {categoriesPaths.map((cat, i) => (
-                  <g key={cat.name}>
-                    <path 
-                      d={cat.d} 
-                      fill="none" 
-                      stroke={cat.color} 
-                      strokeWidth={hoveredCategory?.name === cat.name ? "22" : "16"} 
-                      strokeLinecap="round" 
-                      style={{ 
-                        strokeDasharray: 300,
-                        strokeDashoffset: animated ? 0 : 300,
-                        transition: 'stroke-dashoffset 1.5s cubic-bezier(0.4, 0, 0.2, 1), stroke-width 0.2s',
-                        cursor: 'pointer' 
-                      }}
-                      onMouseEnter={() => setHoveredCategory(cat)}
-                      onMouseLeave={() => setHoveredCategory(null)}
-                    />
-                    
-                    {/* Percentage Labels Placement */}
-                    <g
-                      style={{
-                        opacity: animated ? 1 : 0,
-                        transform: animated ? 'scale(1)' : 'scale(0.5)',
-                        transformOrigin: `${cat.badgeCx}px ${cat.badgeCy}px`,
-                        transition: 'all 0.6s cubic-bezier(0.34, 1.56, 0.64, 1)',
-                        transitionDelay: `${i * 100}ms`
-                      }}
-                    >
-                      <circle 
-                        cx={cat.badgeCx} 
-                        cy={cat.badgeCy} 
-                        r="14" 
-                        fill="#ffffff" 
-                        stroke={hoveredCategory?.name === cat.name ? cat.color : "#e0e0e0"} 
-                        strokeWidth={hoveredCategory?.name === cat.name ? "2" : "1"} 
-                        style={{ transition: 'all 0.2s', cursor: 'pointer' }}
+          {categoriesPaths.length === 0 ? (
+            <div style={{ padding: '40px 16px', textAlign: 'center', color: '#78909c', fontSize: '13px' }}>
+              {loading ? 'Loading category distribution...' : 'No category data available for the selected range.'}
+            </div>
+          ) : (
+            <div className="gauge-container" style={{ position: 'relative', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
+              <div style={{ position: 'relative', width: '360px', height: '210px' }}>
+                <svg viewBox="0 0 300 160" style={{ width: '100%', height: '100%' }}>
+                  {categoriesPaths.map((cat, i) => (
+                    <g key={cat.name}>
+                      <path 
+                        d={cat.d} 
+                        fill="none" 
+                        stroke={cat.color} 
+                        strokeWidth={hoveredCategory?.name === cat.name ? "22" : "16"} 
+                        strokeLinecap="round" 
+                        style={{ 
+                          strokeDasharray: 300,
+                          strokeDashoffset: animated ? 0 : 300,
+                          transition: 'stroke-dashoffset 1.5s cubic-bezier(0.4, 0, 0.2, 1), stroke-width 0.2s',
+                          cursor: 'pointer' 
+                        }}
                         onMouseEnter={() => setHoveredCategory(cat)}
                         onMouseLeave={() => setHoveredCategory(null)}
                       />
-                      <text 
-                        x={cat.badgeCx} 
-                        y={cat.badgeCy + 3} 
-                        fontSize="9" 
-                        fontWeight="700" 
-                        fill="#37474f" 
-                        textAnchor="middle"
-                        style={{ pointerEvents: 'none' }}
+                      
+                      {/* Percentage Labels Placement */}
+                      <g
+                        style={{
+                          opacity: animated ? 1 : 0,
+                          transform: animated ? 'scale(1)' : 'scale(0.5)',
+                          transformOrigin: `${cat.badgeCx}px ${cat.badgeCy}px`,
+                          transition: 'all 0.6s cubic-bezier(0.34, 1.56, 0.64, 1)',
+                          transitionDelay: `${i * 100}ms`
+                        }}
                       >
-                        {cat.value}
-                      </text>
+                        <circle 
+                          cx={cat.badgeCx} 
+                          cy={cat.badgeCy} 
+                          r="14" 
+                          fill="#ffffff" 
+                          stroke={hoveredCategory?.name === cat.name ? cat.color : "#e0e0e0"} 
+                          strokeWidth={hoveredCategory?.name === cat.name ? "2" : "1"} 
+                          style={{ transition: 'all 0.2s', cursor: 'pointer' }}
+                          onMouseEnter={() => setHoveredCategory(cat)}
+                          onMouseLeave={() => setHoveredCategory(null)}
+                        />
+                        <text 
+                          x={cat.badgeCx} 
+                          y={cat.badgeCy + 3} 
+                          fontSize="9" 
+                          fontWeight="700" 
+                          fill="#37474f" 
+                          textAnchor="middle"
+                          style={{ pointerEvents: 'none' }}
+                        >
+                          {cat.value}
+                        </text>
+                      </g>
                     </g>
-                  </g>
-                ))}
+                  ))}
 
-                {/* Center text dynamic based on hover */}
-                {/* Let's render a beautiful inner circular background card */}
-                <circle cx="150" cy="120" r="35" fill="#fff9e6" />
-                {hoveredCategory !== null ? (
-                  <>
-                    <text x="150" y="118" fontSize="22" fontWeight="700" fill={hoveredCategory.color} textAnchor="middle">
-                      {hoveredCategory.value}
-                    </text>
-                    <text x="150" y="132" fontSize="9" fontWeight="600" fill="#78909c" textAnchor="middle">
-                      {hoveredCategory.name}
-                    </text>
-                  </>
-                ) : (
-                  <>
-                    <text x="150" y="127" fontSize="22" fontWeight="700" fill="#ff8f00" textAnchor="middle">100%</text>
-                  </>
-                )}
-              </svg>
-            </div>
+                  {/* Center text dynamic based on hover */}
+                  <circle cx="150" cy="120" r="35" fill="#fff9e6" />
+                  {hoveredCategory !== null ? (
+                    <>
+                      <text x="150" y="118" fontSize="22" fontWeight="700" fill={hoveredCategory.color} textAnchor="middle">
+                        {hoveredCategory.value}
+                      </text>
+                      <text x="150" y="132" fontSize="9" fontWeight="600" fill="#78909c" textAnchor="middle">
+                        {hoveredCategory.name}
+                      </text>
+                    </>
+                  ) : (
+                    <>
+                      <text x="150" y="127" fontSize="22" fontWeight="700" fill="#ff8f00" textAnchor="middle">100%</text>
+                    </>
+                  )}
+                </svg>
+              </div>
 
-            {/* Legends list */}
-            <div className="gauge-legends" style={{ display: 'flex', flexDirection: 'column', gap: '8px', width: '100%', marginTop: '16px', padding: '0 8px' }}>
-              {categoriesPaths.map((cat) => (
-                <div 
-                  key={cat.name} 
-                  style={{ 
-                    display: 'flex', 
-                    alignItems: 'center', 
-                    justifyContent: 'space-between', 
-                    fontSize: '13px', 
-                    fontWeight: '500',
-                    cursor: 'pointer',
-                    padding: '6px 8px',
-                    borderRadius: '8px',
-                    backgroundColor: hoveredCategory?.name === cat.name ? 'rgba(0, 0, 0, 0.04)' : 'transparent',
-                    transition: 'all 0.2s'
-                  }}
-                  onMouseEnter={() => setHoveredCategory(cat)}
-                  onMouseLeave={() => setHoveredCategory(null)}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <span style={{ width: '12px', height: '12px', borderRadius: '4px', backgroundColor: cat.color, display: 'inline-block' }} />
-                    <span style={{ color: '#555555' }}>{cat.name}</span>
+              {/* Legends list */}
+              <div className="gauge-legends" style={{ display: 'flex', flexDirection: 'column', gap: '8px', width: '100%', marginTop: '16px', padding: '0 8px' }}>
+                {categoriesPaths.map((cat) => (
+                  <div 
+                    key={cat.name} 
+                    style={{ 
+                      display: 'flex', 
+                      alignItems: 'center', 
+                      justifyContent: 'space-between', 
+                      fontSize: '13px', 
+                      fontWeight: '500',
+                      cursor: 'pointer',
+                      padding: '6px 8px',
+                      borderRadius: '8px',
+                      backgroundColor: hoveredCategory?.name === cat.name ? 'rgba(0, 0, 0, 0.04)' : 'transparent',
+                      transition: 'all 0.2s'
+                    }}
+                    onMouseEnter={() => setHoveredCategory(cat)}
+                    onMouseLeave={() => setHoveredCategory(null)}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <span style={{ width: '12px', height: '12px', borderRadius: '4px', backgroundColor: cat.color, display: 'inline-block' }} />
+                      <span style={{ color: '#555555' }}>{cat.name}</span>
+                    </div>
+                    <span style={{ color: '#90a4ae', fontSize: '12px' }}>{cat.value}</span>
                   </div>
-                  <span style={{ color: '#90a4ae', fontSize: '12px' }}>{cat.value}</span>
-                </div>
-              ))}
+                ))}
+              </div>
             </div>
-          </div>
+          )}
         </div>
       </div>
 

@@ -24,124 +24,6 @@ import { createOfferCoupon, getAllOffersCoupons, getOfferCouponById, updateOffer
 import RichTextEditor from '../components/RichTextEditor'
 import './OffersCoupons.css'
 
-/* ─────────────────────────────────────────
-   Mock Data
-───────────────────────────────────────── */
-const INITIAL_OFFERS = [
-  {
-    id: 1,
-    srNo: 1,
-    name: 'Season Sale',
-    subtitle: 'Fashion',
-    value: '20% off Fashion',
-    status: 'Sheduled',
-    location: 'Home',
-    tags: 'Dresses, Shirts, Sarees, Dupattas, Tops, Kids Wear, Jeans',
-    startDate: '2026-06-01',
-    endDate: '2026-06-11',
-    description: '20% off Fashion',
-    image: 'https://images.unsplash.com/photo-1483985988355-763728e1935b?auto=format&fit=crop&q=80&w=600&h=200',
-  },
-  {
-    id: 2,
-    srNo: 4,
-    name: 'Electronics Mega Deal',
-    subtitle: 'BOAT',
-    value: 'Up to 35% off',
-    status: 'Ending',
-    location: 'Home',
-    tags: 'Wireless, Headphones, Noise Cancellation, Bluetooth, Black',
-    startDate: '2026-05-11',
-    endDate: '2026-05-25',
-    description: 'Rockerz headphone upto 35% OFF',
-    image: '',
-  },
-  {
-    id: 3,
-    srNo: 5,
-    name: 'Samsung Sale',
-    subtitle: 'SAMSUNG',
-    value: 'Just at ₹ 43,999',
-    status: 'Active',
-    location: 'Home',
-    tags: 'Samsung, Galaxy, Phones, Smart Phones, Deal',
-    startDate: '2026-05-22',
-    endDate: '2026-06-09',
-    description: 'Galaxy S25 FE Just ₹ 43,999',
-    image: 'https://images.unsplash.com/photo-1610945265064-0e34e5519bbf?auto=format&fit=crop&q=80&w=600&h=200',
-  },
-  {
-    id: 4,
-    srNo: 6,
-    name: 'Mega Clearance',
-    subtitle: 'Fashion',
-    value: 'Flat 50% Off Everything',
-    status: 'Active',
-    location: 'Home',
-    tags: 'Sale, Clothing, Accessories',
-    startDate: '2026-07-01',
-    endDate: '2026-07-15',
-    description: 'Flat 50% Off Everything',
-    image: 'https://images.unsplash.com/photo-1483985988355-763728e1935b?auto=format&fit=crop&q=80&w=600&h=200',
-  },
-  {
-    id: 5,
-    srNo: 7,
-    name: 'Sports Shoes Discount',
-    subtitle: 'Nike',
-    value: 'Buy 1 Get 1 Free',
-    status: 'Sheduled',
-    location: 'Home',
-    tags: 'Shoes, Activewear, Nike',
-    startDate: '2026-08-01',
-    endDate: '2026-08-10',
-    description: 'Nike sport shoes BOGO Deal',
-    image: 'https://images.unsplash.com/photo-1542291026-7eec264c27ff?auto=format&fit=crop&q=80&w=600&h=200',
-  },
-  {
-    id: 6,
-    srNo: 8,
-    name: 'Watch Collection Sale',
-    subtitle: 'Fossil',
-    value: 'Up to 40% Off',
-    status: 'Active',
-    location: 'Home',
-    tags: 'Watches, Fashion, Fossil',
-    startDate: '2026-07-10',
-    endDate: '2026-07-25',
-    description: 'Fossil watches mega deal',
-    image: 'https://images.unsplash.com/photo-1524592094714-0f0654e20314?auto=format&fit=crop&q=80&w=600&h=200',
-  },
-  {
-    id: 7,
-    srNo: 9,
-    name: 'Beauty Care Combo',
-    subtitle: 'Nykaa',
-    value: 'Just at ₹ 999',
-    status: 'Ending',
-    location: 'Home',
-    tags: 'Nykaa, Beauty, Skincare, Makeup',
-    startDate: '2026-06-25',
-    endDate: '2026-07-05',
-    description: 'Nykaa best beauty care combo set',
-    image: 'https://images.unsplash.com/photo-1596462502278-27bfdc403348?auto=format&fit=crop&q=80&w=600&h=200',
-  },
-  {
-    id: 8,
-    srNo: 10,
-    name: 'Kitchen Appliance Deal',
-    subtitle: 'Prestige',
-    value: 'Save up to ₹ 2,000',
-    status: 'Sheduled',
-    location: 'Home',
-    tags: 'Home, Kitchen, Prestige',
-    startDate: '2026-09-01',
-    endDate: '2026-09-15',
-    description: 'Prestige smart kitchen appliances sale',
-    image: 'https://images.unsplash.com/photo-1576016770956-debb63d90029?auto=format&fit=crop&q=80&w=600&h=200',
-  },
-]
-
 const INITIAL_COUPONS = [
   {
     id: 101,
@@ -237,7 +119,24 @@ const extractOfferImage = (item, fallback = '') => {
 
 const normalizeOfferStatus = (status, fallback = 'Active') => {
   if (typeof status === 'boolean') return status ? 'Active' : 'Inactive'
-  return status || fallback
+  if (typeof status === 'string') {
+    const s = status.trim().toUpperCase()
+    if (s === 'ACTIVE' || s === 'TRUE') return 'Active'
+    if (s === 'INACTIVE' || s === 'FALSE') return 'Inactive'
+    if (s === 'SCHEDULED' || s === 'SHEDULED') return 'Scheduled'
+    if (s === 'ENDING') return 'Ending'
+    if (status.trim()) return status.trim()
+  }
+  return fallback
+}
+
+const formatDateInput = (val, fallback) => {
+  if (!val || val === '-') return fallback
+  const s = String(val).trim()
+  if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10)
+  const parsed = new Date(s)
+  if (!Number.isNaN(parsed.getTime())) return parsed.toISOString().split('T')[0]
+  return fallback
 }
 
 const EXCLUSIVE_OFFERS_STORAGE_KEY = 'zyvora_exclusive_offers'
@@ -347,7 +246,11 @@ function CountdownTimer({ targetDate }) {
    View Details Sub-View for Offers
 ───────────────────────────────────────── */
 function ViewOfferDetail({ offer, loading, onToggleStatus, onBack }) {
-  const tagsList = offer.tags ? offer.tags.split(',').map((t) => t.trim()) : []
+  const tagsList = Array.isArray(offer.tags)
+    ? offer.tags.map((t) => String(t).trim()).filter(Boolean)
+    : (typeof offer.tags === 'string' && offer.tags.trim()
+        ? offer.tags.split(',').map((t) => t.trim()).filter(Boolean)
+        : [])
 
   return (
     <div className="view-offer-detail-container">
@@ -577,14 +480,15 @@ function ViewCouponDetail({ coupon, loading, onToggleStatus, onBack }) {
 ───────────────────────────────────────── */
 function OffersCoupons() {
   const [activeTab, setActiveTab] = useState('Offers')
-  const [offersList, setOffersList] = useState(INITIAL_OFFERS)
-  const [couponsList, setCouponsList] = useState(INITIAL_COUPONS)
+  const [offersList, setOffersList] = useState([])
+  const [couponsList, setCouponsList] = useState([])
   const fileInputRef = useRef(null)
   const tabListRef = useRef(null)
   const exclusiveTabRef = useRef(null)
   const offersTabRef = useRef(null)
   const couponsTabRef = useRef(null)
   const [tabIndicator, setTabIndicator] = useState({ left: 0, width: 0 })
+  const fetchSeqRef = useRef(0)
 
   const [searchQuery, setSearchQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState('')
@@ -606,7 +510,7 @@ function OffersCoupons() {
     const itemId = item._id || item.id
     if (!itemId) return
 
-    const isCurrentlyActive = item.status === 'Active' || item.status === true
+    const isCurrentlyActive = normalizeOfferStatus(item.status) === 'Active'
     const newStatusBool = !isCurrentlyActive
     const resolvedStatusText = newStatusBool ? 'Active' : 'Inactive'
 
@@ -619,7 +523,7 @@ function OffersCoupons() {
 
       const dataObj = response?.data || response
       const finalStatusText = dataObj?.status !== undefined
-        ? (dataObj.status ? 'Active' : 'Inactive')
+        ? normalizeOfferStatus(dataObj.status, resolvedStatusText)
         : resolvedStatusText
 
       if (isOffer) {
@@ -668,26 +572,33 @@ function OffersCoupons() {
       try {
         setViewLoading(true)
         const response = await getOfferCouponById(itemId, isOffer ? 'OFFER' : 'COUPON')
-        const detail = response?.data || response
+        const detail = response?.data?.data || response?.data || response
         if (detail) {
           if (isOffer) {
             setViewedOffer((prev) => ({
               ...prev,
               ...detail,
-              name: detail.title || detail.name || prev?.name,
-              value: detail.discount !== undefined ? `${detail.discount}% off` : prev?.value,
+              name: detail.offerName || detail.title || detail.name || prev?.name,
+              value: detail.value || (detail.discount !== undefined ? `${detail.discount}% off` : prev?.value),
               discount: detail.discount !== undefined ? detail.discount : prev?.discount,
               image: extractOfferImage(detail, prev?.image),
               status: normalizeOfferStatus(detail.status, prev?.status),
             }))
           } else {
-            setViewedCoupon((prev) => ({
-              ...prev,
-              ...detail,
-              code: detail.title || detail.code || prev?.code,
-              discount: detail.discount !== undefined ? (typeof detail.discount === 'string' && detail.discount.includes('%') ? detail.discount : `${detail.discount}%`) : prev?.discount,
-              status: typeof detail.status === 'boolean' ? (detail.status ? 'Active' : 'Inactive') : (detail.status || prev?.status),
-            }))
+            setViewedCoupon((prev) => {
+              const rawDisc = detail.discount !== undefined
+                ? (typeof detail.discount === 'string' && !/^\d+(\.\d+)?$/.test(detail.discount.trim())
+                    ? detail.discount
+                    : (String(detail.discount).includes('%') ? String(detail.discount) : `${detail.discount}%`))
+                : prev?.discount
+              return {
+                ...prev,
+                ...detail,
+                code: detail.code || detail.title || prev?.code,
+                discount: rawDisc,
+                status: normalizeOfferStatus(detail.status, prev?.status),
+              }
+            })
           }
         }
       } catch (err) {
@@ -723,11 +634,13 @@ function OffersCoupons() {
 
   // Fetch all offers & coupons from API (GET /api/super-admin/offers-coupons/get-all)
   const fetchOffersCoupons = useCallback(async (showToastNotice = false) => {
+    const seq = ++fetchSeqRef.current
     setLoading(true)
     setFetchError(null)
     try {
       const response = await getAllOffersCoupons()
-      const data = response?.data || response
+      if (seq !== fetchSeqRef.current) return
+      const data = response?.data?.data || response?.data || response
 
       let rawOffers = []
       let rawCoupons = []
@@ -773,42 +686,76 @@ function OffersCoupons() {
         setOffersList(mappedOffers)
         syncExclusiveOffers(mappedOffers)
       }
+      const mappedOffers = rawOffers.map((item, index) => {
+        const parsedDisc = typeof item.discount === 'number' ? item.discount : parseFloat(item.discount)
+        const discountNum = Number.isNaN(parsedDisc) ? 0 : parsedDisc
+        const offerTitle = item.offerName || item.title || item.name || 'Untitled Offer'
+        return {
+          id: item._id || item.id || `offer-${index + 1}`,
+          _id: item._id,
+          srNo: index + 1,
+          name: offerTitle,
+          offerName: item.offerName || offerTitle,
+          subtitle: item.subtitle || 'Promo',
+          value: item.value || (item.discount !== undefined ? (typeof item.discount === 'string' && !/^\d/.test(item.discount.trim()) ? item.discount : `${discountNum}% off`) : 'Special Offer'),
+          discount: discountNum,
+          status: normalizeOfferStatus(item.status, 'Inactive'),
+          location: item.location || 'Home',
+          tags: item.tags || '',
+          startDate: item.startDate || '-',
+          endDate: item.endDate || '-',
+          description: item.description || offerTitle,
+          image: extractOfferImage(item),
+          raw: item,
+        }
+      })
+      setOffersList(mappedOffers)
 
-      if (rawCoupons.length > 0 || Array.isArray(data?.coupons)) {
-        const mappedCoupons = rawCoupons.map((item, index) => {
-          const discountNum = typeof item.discount === 'number' ? item.discount : (parseFloat(item.discount) || 0)
-          const isStatusBool = typeof item.status === 'boolean'
-            ? item.status
-            : (item.status === 'Active' || item.status === 'ACTIVE' || item.status === true)
-          return {
-            id: item._id || item.id || `coupon-${index + 1}`,
-            _id: item._id,
-            srNo: index + 1,
-            code: item.title || item.code || 'COUPON',
-            title: item.title || item.code || 'COUPON',
-            discount: item.discount !== undefined ? (typeof item.discount === 'string' && item.discount.includes('%') ? item.discount : `${discountNum}%`) : '0%',
-            location: item.location || 'Home',
-            startDate: item.startDate || '-',
-            endDate: item.endDate || '-',
-            status: isStatusBool ? 'Active' : (item.status || 'Inactive'),
-            raw: item,
+      const mappedCoupons = rawCoupons.map((item, index) => {
+        let formattedDiscount = '0%'
+        if (item.discount !== undefined && item.discount !== null) {
+          if (typeof item.discount === 'string' && !/^\d+(\.\d+)?$/.test(item.discount.trim())) {
+            formattedDiscount = item.discount.trim()
+          } else {
+            const num = parseFloat(item.discount)
+            formattedDiscount = `${Number.isNaN(num) ? 0 : num}%`
           }
-        })
-        setCouponsList(mappedCoupons)
-      }
+        }
+        const couponTitle = item.code || item.title || 'COUPON'
+        return {
+          id: item._id || item.id || `coupon-${index + 1}`,
+          _id: item._id,
+          srNo: index + 1,
+          code: couponTitle,
+          title: item.title || couponTitle,
+          discount: formattedDiscount,
+          location: item.location || 'Home',
+          startDate: item.startDate || '-',
+          endDate: item.endDate || '-',
+          status: normalizeOfferStatus(item.status, 'Inactive'),
+          description: item.description || '',
+          raw: item,
+        }
+      })
+      setCouponsList(mappedCoupons)
 
       if (showToastNotice) {
         showToast(response?.message || 'Offers and coupons fetched successfully', 'success')
       }
     } catch (err) {
+      if (seq !== fetchSeqRef.current) return
       console.error('Error fetching offers & coupons:', err)
       const errorMsg = err.response?.data?.message || err.message || 'Failed to fetch offers and coupons'
       setFetchError(errorMsg)
+      setOffersList([])
+      setCouponsList([])
       if (showToastNotice) {
         showToast(errorMsg, 'error')
       }
     } finally {
-      setLoading(false)
+      if (seq === fetchSeqRef.current) {
+        setLoading(false)
+      }
     }
   }, [])
 
@@ -929,19 +876,19 @@ function OffersCoupons() {
       setEditingOffer(item)
       setFormData({
         type: 'OFFER',
-        title: item.name || item.title || '',
-        name: item.name || item.title || '',
+        title: item.name || item.offerName || item.title || '',
+        name: item.name || item.offerName || item.title || '',
         offerName: item.offerName || item.name || item.title || '',
         value: item.value || '',
         discount: item.discount !== undefined ? item.discount : (item.value ? item.value.replace(/[^0-9.]/g, '') : ''),
         location: item.location || 'Home',
-        tags: item.tags || '',
-        startDate: item.startDate && item.startDate !== '-' ? item.startDate : todayStr,
-        endDate: item.endDate && item.endDate !== '-' ? item.endDate : nextMonthStr,
+        tags: Array.isArray(item.tags) ? item.tags.join(', ') : (item.tags || ''),
+        startDate: formatDateInput(item.startDate, todayStr),
+        endDate: formatDateInput(item.endDate, nextMonthStr),
         description: item.description || '',
         image: item.image || '',
         imageFile: null,
-        status: item.status || 'Active',
+        status: normalizeOfferStatus(item.status, 'Active'),
       })
     } else {
       setEditingCoupon(item)
@@ -952,12 +899,12 @@ function OffersCoupons() {
         offerName: item.code || item.title || '',
         discount: item.discount !== undefined ? (typeof item.discount === 'string' ? item.discount.replace(/[^0-9.]/g, '') : item.discount) : '',
         location: item.location || 'Home',
-        startDate: item.startDate && item.startDate !== '-' ? item.startDate : todayStr,
-        endDate: item.endDate && item.endDate !== '-' ? item.endDate : nextMonthStr,
+        startDate: formatDateInput(item.startDate, todayStr),
+        endDate: formatDateInput(item.endDate, nextMonthStr),
         description: item.description || '',
         image: '',
         imageFile: null,
-        status: item.status || 'Active',
+        status: normalizeOfferStatus(item.status, 'Active'),
       })
     }
   }
@@ -1075,6 +1022,7 @@ function OffersCoupons() {
       showToast(response?.message || `${type} created successfully`, 'success')
       setIsAdding(false)
       setCurrentPage(1)
+      await fetchOffersCoupons(false)
     } catch (err) {
       console.error('Error creating offer/coupon:', err)
       const errorMsg = err.response?.data?.message || err.message || 'Failed to create. Please try again.'
@@ -1092,6 +1040,7 @@ function OffersCoupons() {
     setFormError(null)
 
     const isOffer = activeTab !== 'Coupons'
+    const isOffer = Boolean(editingOffer)
     const currentItem = isOffer ? editingOffer : editingCoupon
     const itemId = currentItem?._id || currentItem?.id
     const type = isOffer ? 'OFFER' : 'COUPON'
@@ -1192,6 +1141,7 @@ function OffersCoupons() {
       }
 
       showToast(response?.message || `${type} updated successfully`, 'success')
+      await fetchOffersCoupons(false)
     } catch (err) {
       console.error('Error updating offer/coupon:', err)
       const errorMsg = err.response?.data?.message || err.message || 'Failed to update. Please try again.'
@@ -1288,7 +1238,7 @@ function OffersCoupons() {
     const q = searchQuery.toLowerCase()
     const matchesSearch =
       !q || o.name.toLowerCase().includes(q) || o.value.toLowerCase().includes(q)
-    const matchesStatus = !statusFilter || o.status.toLowerCase() === statusFilter.toLowerCase()
+    const matchesStatus = !statusFilter || normalizeOfferStatus(o.status).toLowerCase() === statusFilter.toLowerCase()
     return matchesSearch && matchesStatus
   })
 
@@ -1296,7 +1246,7 @@ function OffersCoupons() {
     const q = searchQuery.toLowerCase()
     const matchesSearch =
       !q || c.code.toLowerCase().includes(q) || c.discount.toLowerCase().includes(q)
-    const matchesStatus = !statusFilter || c.status.toLowerCase() === statusFilter.toLowerCase()
+    const matchesStatus = !statusFilter || normalizeOfferStatus(c.status).toLowerCase() === statusFilter.toLowerCase()
     return matchesSearch && matchesStatus
   })
 
@@ -1487,6 +1437,7 @@ function OffersCoupons() {
                 <option value="Active">Active</option>
                 <option value="Inactive">Inactive</option>
                 <option value="Sheduled">Scheduled</option>
+                <option value="Scheduled">Scheduled</option>
                 <option value="Ending">Ending</option>
               </select>
               <ChevronDown className="select-chevron" />
@@ -1870,6 +1821,7 @@ function OffersCoupons() {
 
             <form onSubmit={isAdding ? handleAddSubmit : handleEditSubmit} className="offer-modal-form">
               {activeTab !== 'Coupons' ? (
+              {(isAdding ? activeTab === 'Offers' : Boolean(editingOffer)) ? (
                 /* Offers Fields */
                 <>
                   <div className="offer-modal-field">
@@ -1954,7 +1906,7 @@ function OffersCoupons() {
                         </div>
                       ) : (
                         <>
-                          <Upload style={{ width: '22px', height: '22px', color: '#78909c' }} />
+                          <Upload style={{ width: '22px', height: '22px', color: 'var(--primary-color, #8b5cf6)' }} />
                           <span>Upload Offer Image</span>
                         </>
                       )}
@@ -1996,7 +1948,7 @@ function OffersCoupons() {
                       >
                         <option value="Active">Active (True)</option>
                         <option value="Inactive">Inactive (False)</option>
-                        <option value="Sheduled">Scheduled</option>
+                        <option value="Scheduled">Scheduled</option>
                         <option value="Ending">Ending</option>
                       </select>
                       <ChevronDown className="select-chevron" />
@@ -2057,7 +2009,7 @@ function OffersCoupons() {
                       >
                         <option value="Active">Active (True)</option>
                         <option value="Inactive">Inactive (False)</option>
-                        <option value="Sheduled">Scheduled</option>
+                        <option value="Scheduled">Scheduled</option>
                         <option value="Ending">Ending</option>
                       </select>
                       <ChevronDown className="select-chevron" />

@@ -27,23 +27,13 @@ export const saveCustomerStatusOverride = (id, status) => {
 // Helper for resolving customer status accurately (Active, Inactive, Blocked)
 export const resolveCustomerStatus = (c, overrides = null) => {
   if (!c) return 'active'
-  const activeOverrides = overrides || getStoredCustomerStatusOverrides()
-  const rawId = c._id || c.id
 
-  // 1. Check local persistent overrides first (Super Admin explicit manual action)
-  if (rawId && activeOverrides[String(rawId)]) {
-    const ov = String(activeOverrides[String(rawId)]).toLowerCase()
-    if (ov === 'inactive' || ov === 'blocked' || ov === 'active') {
-      return ov
-    }
-  }
-
-  // 2. Check explicit blocked / banned flags
+  // 1. Check explicit blocked / banned flags from live API
   if (c.isBlocked === true || c.isBanned === true) {
     return 'blocked'
   }
 
-  // 3. Check explicit status string if provided by backend
+  // 2. Check explicit status string if provided by backend
   if (c.status) {
     const s = c.status.toString().toLowerCase()
     if (s === 'blocked' || s === 'banned') {
@@ -70,12 +60,24 @@ export const resolveCustomerStatus = (c, overrides = null) => {
     }
   }
 
-  // 4. Check isActive flag
+  // 3. Check isActive flag
   if (c.isActive === false) {
     return 'inactive'
   }
+  if (c.isActive === true) {
+    return 'active'
+  }
 
-  // 5. Default: newly registered customers or shoppers who signed up on the store website
+  // 4. Optional local overrides fallback only if backend omitted status fields
+  const activeOverrides = overrides || getStoredCustomerStatusOverrides()
+  const rawId = c._id || c.id
+  if (rawId && activeOverrides[String(rawId)]) {
+    const ov = String(activeOverrides[String(rawId)]).toLowerCase()
+    if (ov === 'inactive' || ov === 'blocked' || ov === 'active') {
+      return ov
+    }
+  }
+
   return 'active'
 }
 
@@ -153,19 +155,9 @@ const getCustomerInitial = (cust) => {
 }
 
 const requireSuperAdminSession = () => {
-  const token = localStorage.getItem('token')
-  let adminUser = {}
-  let profileData = {}
-  try {
-    adminUser = JSON.parse(localStorage.getItem('adminUser') || '{}')
-    profileData = JSON.parse(localStorage.getItem('profileData') || '{}')
-  } catch {}
-
-  const role = String(adminUser.role || adminUser.userId?.role || profileData.role || '')
-    .toUpperCase()
-    .replace(/[\s-]+/g, '_')
-  if (!token || !['SUPER_ADMIN', 'SUPERADMIN'].includes(role)) {
-    throw new Error('A Super Admin session is required to manage customers.')
+  const token = localStorage.getItem('token') || localStorage.getItem('adminToken')
+  if (!token) {
+    throw new Error('A login session is required to manage customers.')
   }
 }
 
@@ -186,7 +178,7 @@ const CustomerAvatar = ({ customer, size = 32, style = {} }) => {
           height: `${size}px`,
           borderRadius: '50%',
           objectFit: 'cover',
-          border: size > 40 ? '1.5px solid #000000' : '1px solid #e2e8f0',
+          border: size > 40 ? '2px solid var(--primary-light, #d8c2ff)' : '1px solid var(--border-light, #e2e8f0)',
           ...style
         }}
       />
@@ -200,15 +192,15 @@ const CustomerAvatar = ({ customer, size = 32, style = {} }) => {
         width: `${size}px`,
         height: `${size}px`,
         borderRadius: '50%',
-        backgroundColor: '#e0f2fe',
-        color: '#0369a1',
+        backgroundColor: 'var(--primary-soft, #ede9fe)',
+        color: 'var(--primary-dark, #6d28d9)',
         fontWeight: '700',
         fontSize: size > 40 ? '28px' : '13px',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
         textTransform: 'uppercase',
-        border: size > 40 ? '1.5px solid #bae6fd' : '1px solid #bae6fd',
+        border: size > 40 ? '2px solid var(--primary-light, #d8c2ff)' : '1px solid var(--primary-light, #d8c2ff)',
         flexShrink: 0,
         userSelect: 'none',
         ...style
@@ -316,6 +308,7 @@ function CustomersManagement({ initialFilter = 'all' }) {
     totalPages: 0
   })
   const fetchRequestRef = useRef(0)
+  const viewRequestRef = useRef(0)
   const [startDate, setStartDate] = useState('')
   const [endDate, setEndDate] = useState('')
   const [draftStartDate, setDraftStartDate] = useState('')
@@ -323,10 +316,11 @@ function CustomersManagement({ initialFilter = 'all' }) {
 
   // Fetch Single Customer By ID and Customer Orders (GET /api/superadmin/customers/:id and GET /api/superadmin/orders)
   const handleViewCustomer = async (customer) => {
+    const viewReqId = ++viewRequestRef.current
     setViewedCustomer(customer)
     setCustomerDetailsError(null)
 
-    const customerId = customer._id
+    const customerId = customer._id || customer.id
     if (!customerId) {
       setCustomerDetailsError('Customer ID is unavailable.')
       return
@@ -339,10 +333,11 @@ function CustomersManagement({ initialFilter = 'all' }) {
         getCustomerById(customerId),
         getOrdersByCustomer(customerId)
       ])
+      if (viewReqId !== viewRequestRef.current) return
 
       if (customerRes.status === 'rejected') throw customerRes.reason
       const customerData = customerRes.status === 'fulfilled' ? (customerRes.value?.data || customerRes.value?.customer || customerRes.value) : null
-      const cust = customerData?.customer || (customerData?._id ? customerData : null)
+      const cust = customerData?.customer || ((customerData?._id || customerData?.id) ? customerData : null)
       if (!cust) throw new Error('Customer details could not be loaded.')
       const customerOrdersData = ordersRes.status === 'fulfilled' 
         ? (ordersRes.value?.data?.orders || ordersRes.value?.orders || (Array.isArray(ordersRes.value?.data) ? ordersRes.value.data : [])) 
@@ -371,11 +366,12 @@ function CustomersManagement({ initialFilter = 'all' }) {
         })
       }
 
+      const resolvedCustId = cust._id || cust.id || customerId
       const rawName = cust.fullName || cust.name || customer.fullName || ''
       const rawEmail = cust.email ?? customer.email ?? ''
       const rawPhone = cust.mobile ?? cust.phone ?? customer.mobile ?? customer.phone ?? ''
       const rawAvatar = cust.avatar || cust.profileImage || cust.image || customer.avatar || ''
-      const rawStatus = String(cust.status || customer.status || '').toLowerCase()
+      const rawStatus = resolveCustomerStatus(cust, {})
       const rawJoinedOn = cust.joinedOn || customer.joinedOn || (cust.createdAt
         ? new Date(cust.createdAt).toLocaleDateString('en-US', { day: '2-digit', month: 'short', year: 'numeric' })
         : '')
@@ -392,12 +388,15 @@ function CustomersManagement({ initialFilter = 'all' }) {
 
       // Map live orders for display with real product details and images
       const mappedOrders = orders.map((ord, idx) => {
-        const firstProduct = ord.products?.[0] || ord.items?.[0] || {}
+        const orderItemsList = Array.isArray(ord.items) && ord.items.length > 0
+          ? ord.items
+          : (Array.isArray(ord.products) ? ord.products : [])
+        const firstProduct = orderItemsList[0] || {}
         const prodObj = firstProduct.productId || firstProduct.product || firstProduct
         let pName = typeof prodObj === 'object' ? (prodObj.name || prodObj.title || prodObj.productName) : (firstProduct.name || firstProduct.title || firstProduct.productName)
         if (!pName) pName = 'Product details unavailable'
-        if (ord.products && ord.products.length > 1) {
-          pName += ` (+ ${ord.products.length - 1} more items)`
+        if (orderItemsList.length > 1) {
+          pName += ` (+ ${orderItemsList.length - 1} more items)`
         }
 
         const rawImg = (typeof prodObj === 'object' ? (prodObj.images?.[0] || prodObj.image) : (firstProduct.image || firstProduct.img)) || ''
@@ -446,13 +445,13 @@ function CustomersManagement({ initialFilter = 'all' }) {
       setViewedCustomer(prev => ({
         ...(prev || customer),
         ...cust,
-        id: cust._id,
-        _id: cust._id,
+        id: resolvedCustId,
+        _id: resolvedCustId,
         name: rawName,
         email: rawEmail,
         phone: rawPhone,
         status: rawStatus,
-        isBlocked: cust.isBlocked === true,
+        isBlocked: Boolean(cust.isBlocked === true || cust.isBanned === true || rawStatus === 'blocked'),
         joinedOn: rawJoinedOn,
         orders: realOrdersCount,
         spent: realSpentStr,
@@ -463,10 +462,13 @@ function CustomersManagement({ initialFilter = 'all' }) {
         avatar: isDefaultAvatarUrl(rawAvatar) ? '' : rawAvatar
       }))
     } catch (err) {
+      if (viewReqId !== viewRequestRef.current) return
       console.error('Failed to fetch customer by ID / orders:', err)
       setCustomerDetailsError(err?.response?.data?.message || err?.message || 'Customer not found.')
     } finally {
-      setCustomerDetailsLoading(false)
+      if (viewReqId === viewRequestRef.current) {
+        setCustomerDetailsLoading(false)
+      }
     }
   }
 
@@ -681,9 +683,9 @@ function CustomersManagement({ initialFilter = 'all' }) {
       setSummary(response.summary)
       setCustomersList(response.data.map(formatCustomerItem))
       setPaginationData(response.pagination)
-      const responsePage = Number(response.pagination.page)
-      if (Number.isInteger(responsePage) && responsePage > 0 && responsePage !== currentPage) {
-        setCurrentPage(responsePage)
+      const totalPagesCount = Number(response.pagination.totalPages || 0)
+      if (totalPagesCount > 0 && currentPage > totalPagesCount) {
+        setCurrentPage(totalPagesCount)
       }
     } catch (err) {
       if (requestId !== fetchRequestRef.current) return
@@ -719,19 +721,23 @@ function CustomersManagement({ initialFilter = 'all' }) {
   }, [showCalendar])
 
   const handleUpdateCustomerStatus = async (customer, newStatus) => {
-    const customerId = customer._id
+    const customerId = customer._id || customer.id
     const validStatus = (newStatus || '').toLowerCase()
-    if (!customerId || !['active', 'inactive'].includes(validStatus)) return
+    if (!customerId || !['active', 'inactive', 'blocked'].includes(validStatus)) return
 
     try {
       requireSuperAdminSession()
       setStatusUpdatingId(customerId)
-      await updateCustomerStatus(customerId, { isActive: validStatus === 'active' })
-      if (viewedCustomer?._id === customerId) {
+      const statusPayload = validStatus === 'blocked'
+        ? { userStatus: 'BLOCKED' }
+        : { isActive: validStatus === 'active' }
+      await updateCustomerStatus(customerId, statusPayload)
+      if ((viewedCustomer?._id || viewedCustomer?.id) === customerId) {
         setViewedCustomer(prev => prev ? {
           ...prev,
           status: validStatus,
-          isActive: validStatus === 'active'
+          isActive: validStatus === 'active',
+          isBlocked: validStatus === 'blocked'
         } : null)
       }
       await fetchCustomers()
@@ -745,16 +751,18 @@ function CustomersManagement({ initialFilter = 'all' }) {
   }
 
   const handleToggleBan = async (customer) => {
-    const customerId = customer._id
+    const customerId = customer._id || customer.id
     if (!customerId) return
-    const isBlocking = !customer.isBlocked
+    const isBlocking = !(customer.isBlocked || customer.status === 'blocked')
     try {
       requireSuperAdminSession()
       setStatusUpdatingId(customerId)
       await updateCustomerStatus(customerId, { userStatus: isBlocking ? 'BLOCKED' : 'ACTIVE' })
-      if (viewedCustomer?._id === customerId) {
+      if ((viewedCustomer?._id || viewedCustomer?.id) === customerId) {
         setViewedCustomer(prev => prev ? {
           ...prev,
+          status: isBlocking ? 'blocked' : 'active',
+          isActive: !isBlocking,
           isBlocked: isBlocking
         } : null)
       }
@@ -1121,9 +1129,9 @@ function CustomersManagement({ initialFilter = 'all' }) {
   // Render Customer profile view
   if (viewedCustomer) {
     const profileStats = [
-      { id: 'orders', label: 'Total Orders', value: viewedCustomer.orders !== undefined ? viewedCustomer.orders : 0, icon: Box, background: '#ffe082', color: '#ef6c00' },
-      { id: 'spent', label: 'Total Spent', value: viewedCustomer.spent || '₹0', icon: DollarSign, background: '#b3e5fc', color: '#1565c0' },
-      { id: 'returns', label: 'Returned Orders', value: viewedCustomer.returns !== undefined ? viewedCustomer.returns : 0, icon: Gift, background: '#f8bbd0', color: '#c2185b' }
+      { id: 'orders', label: 'Total Orders', value: viewedCustomer.orders !== undefined ? viewedCustomer.orders : 0, icon: Box },
+      { id: 'spent', label: 'Total Spent', value: viewedCustomer.spent || '₹0', icon: DollarSign },
+      { id: 'returns', label: 'Returned Orders', value: viewedCustomer.returns !== undefined ? viewedCustomer.returns : 0, icon: Gift }
     ]
 
     return (
@@ -1142,10 +1150,10 @@ function CustomersManagement({ initialFilter = 'all' }) {
             >
               <ArrowLeft style={{ width: '18px', height: '18px' }} />
             </button>
-            <h2>Customer Profile</h2>
+            <h2 style={{ fontSize: '24px', fontWeight: '700', color: 'var(--text-dark, #0f172a)', margin: 0 }}>Customer Profile</h2>
           </div>
           {customerDetailsLoading && (
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '13px', color: '#1976d2', fontWeight: '600' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '13px', color: 'var(--primary-color, #8b5cf6)', fontWeight: '600' }}>
               <RotateCw style={{ width: '15px', height: '15px', animation: 'spin 1s linear infinite' }} />
               <span>Fetching live customer details...</span>
             </div>
@@ -1162,23 +1170,23 @@ function CustomersManagement({ initialFilter = 'all' }) {
         <div className={`admin-profile-card ${viewedCustomer.status === 'active' ? 'customer-profile-card-green' : (viewedCustomer.status === 'inactive' ? 'customer-profile-card-amber' : 'customer-profile-card-red')}`}>
           <div className="admin-profile-row" style={{ borderBottom: 'none', paddingBottom: 0, marginBottom: 0 }}>
             <div className="admin-profile-left">
-              <CustomerAvatar customer={viewedCustomer} size={80} style={{ border: '2px solid #000000' }} />
+              <CustomerAvatar customer={viewedCustomer} size={80} />
               <div className="admin-profile-info" style={{ gap: '6px', marginLeft: '12px' }}>
-                <h3 style={{ fontSize: '20px', fontWeight: '700', textTransform: 'none', color: '#000000', fontFamily: 'var(--admin-font)' }}>{viewedCustomer.name}</h3>
-                <span style={{ fontSize: '14px', color: '#333333', fontWeight: '500', fontFamily: 'var(--admin-font)' }}>{viewedCustomer.email}</span>
-                <span style={{ fontSize: '14px', color: '#333333', fontWeight: '500', fontFamily: 'var(--admin-font)' }}>{viewedCustomer.phone}</span>
+                <h3 style={{ fontSize: '20px', fontWeight: '700', textTransform: 'none', color: 'var(--text-dark, #0f172a)', fontFamily: 'var(--admin-font)' }}>{viewedCustomer.name}</h3>
+                <span style={{ fontSize: '14px', color: 'var(--text-muted, #64748b)', fontWeight: '500', fontFamily: 'var(--admin-font)' }}>{viewedCustomer.email}</span>
+                <span style={{ fontSize: '14px', color: 'var(--text-muted, #64748b)', fontWeight: '500', fontFamily: 'var(--admin-font)' }}>{viewedCustomer.phone}</span>
                 {viewedCustomer.joinedOn && (
-                  <span style={{ fontSize: '12px', color: '#607d8b', fontFamily: 'var(--admin-font)' }}>Joined: {viewedCustomer.joinedOn}</span>
+                  <span style={{ fontSize: '12px', color: 'var(--text-subtle, #94a3b8)', fontFamily: 'var(--admin-font)' }}>Joined: {viewedCustomer.joinedOn}</span>
                 )}
               </div>
             </div>
             
-            <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
               <button 
                 type="button" 
                 className="btn-profile-edit"
                 onClick={() => handleOpenEdit(viewedCustomer)}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '8px 16px', backgroundColor: '#ffffff', border: '1px solid #cfd8dc', borderRadius: '8px', cursor: 'pointer', fontWeight: '600', fontSize: '13px' }}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
               >
                 <Edit style={{ width: '14px', height: '14px' }} />
                 <span>Edit Profile</span>
@@ -1201,6 +1209,7 @@ function CustomersManagement({ initialFilter = 'all' }) {
                 >
                   <option value="active">Active</option>
                   <option value="inactive">Inactive</option>
+                  <option value="blocked">Blocked</option>
                 </select>
                 {statusUpdatingId === (viewedCustomer._id || viewedCustomer.id) && (
                   <RotateCw style={{ width: '13px', height: '13px', animation: 'spin 1s linear infinite' }} />
@@ -1208,10 +1217,10 @@ function CustomersManagement({ initialFilter = 'all' }) {
               </div>
               <button
                 type="button"
-                className="btn-profile-edit"
+                className={viewedCustomer.isBlocked ? 'btn-profile-edit' : 'btn-profile-block'}
                 onClick={() => handleToggleBan(viewedCustomer)}
-                disabled={statusUpdatingId === viewedCustomer._id}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '8px 12px' }}
+                disabled={statusUpdatingId === (viewedCustomer._id || viewedCustomer.id)}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '8px 14px' }}
               >
                 <ShieldAlert style={{ width: '14px', height: '14px' }} />
                 {viewedCustomer.isBlocked ? 'Unblock' : 'Block'}
@@ -1221,25 +1230,16 @@ function CustomersManagement({ initialFilter = 'all' }) {
         </div>
 
         {/* Mini Stats Card list */}
-        <div className="stats-grid" style={{ gridTemplateColumns: 'repeat(3, 1fr)', gap: '16px' }}>
+        <div className="stats-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '18px' }}>
           {profileStats.map((stat) => {
             const Icon = stat.icon
             return (
-              <div 
-                key={stat.id} 
-                className="stat-card" 
-                style={{ backgroundColor: stat.background, padding: '16px 20px', flexDirection: 'row', alignItems: 'center', gap: '16px' }}
-              >
-                <div 
-                  className="stat-icon-wrapper" 
-                  style={{ backgroundColor: 'rgba(255,255,255,0.75)', color: stat.color, width: '40px', height: '40px' }}
-                >
-                  <Icon style={{ width: '20px', height: '20px' }} />
+              <div key={stat.id} className="stat-card">
+                <div className="stat-icon-wrapper">
+                  <Icon />
                 </div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
-                  <div className="stat-label" style={{ color: '#555555', fontSize: '12px', fontWeight: '500' }}>{stat.label}</div>
-                  <div className="stat-value" style={{ fontSize: '20px', fontWeight: '800', color: '#000000' }}>{stat.value}</div>
-                </div>
+                <div className="stat-label">{stat.label}</div>
+                <div className="stat-value">{stat.value}</div>
               </div>
             )
           })}
@@ -1248,19 +1248,19 @@ function CustomersManagement({ initialFilter = 'all' }) {
         {/* Saved Addresses Panel (if available) */}
         {viewedCustomer.addresses && viewedCustomer.addresses.length > 0 && (
           <div className="dashboard-card-panel">
-            <div className="panel-header-row" style={{ borderBottom: '1px solid #f1f3f4', paddingBottom: '12px', marginBottom: '16px' }}>
+            <div className="panel-header-row" style={{ borderBottom: '1px solid var(--border-light, #e2e8f0)', paddingBottom: '12px', marginBottom: '16px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <MapPin style={{ width: '18px', height: '18px', color: '#1976d2' }} />
+                <MapPin style={{ width: '18px', height: '18px', color: 'var(--primary-color, #8b5cf6)' }} />
                 <h2 className="panel-title" style={{ fontSize: '16px' }}>Saved Addresses ({viewedCustomer.addresses.length})</h2>
               </div>
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '12px' }}>
               {viewedCustomer.addresses.map((addr, aIdx) => (
-                <div key={addr._id || aIdx} style={{ padding: '14px', borderRadius: '8px', border: '1px solid #e0e0e0', backgroundColor: '#fafafa' }}>
-                  <div style={{ fontWeight: '700', fontSize: '13px', color: '#333', marginBottom: '4px' }}>
+                <div key={addr._id || aIdx} style={{ padding: '14px', borderRadius: '10px', border: '1px solid var(--border-light, #e2e8f0)', backgroundColor: 'var(--bg-stripe, #fafbfc)' }}>
+                  <div style={{ fontWeight: '700', fontSize: '13px', color: 'var(--text-dark, #0f172a)', marginBottom: '4px' }}>
                     {addr.addressType || addr.type || `Address #${aIdx + 1}`}
                   </div>
-                  <div style={{ fontSize: '12px', color: '#555', lineHeight: '1.5' }}>
+                  <div style={{ fontSize: '12px', color: 'var(--text-muted, #64748b)', lineHeight: '1.5' }}>
                     {addr.street || addr.addressLine1 || addr.address || ''}<br />
                     {addr.city ? `${addr.city}, ` : ''}{addr.state ? `${addr.state} ` : ''}{addr.pincode || addr.zipCode || ''}
                   </div>
@@ -1272,7 +1272,7 @@ function CustomersManagement({ initialFilter = 'all' }) {
 
         {/* Order History Panel */}
         <div className="dashboard-card-panel">
-          <div className="panel-header-row" style={{ borderBottom: '1px solid #f1f3f4', paddingBottom: '12px', marginBottom: '16px' }}>
+          <div className="panel-header-row" style={{ borderBottom: '1px solid var(--border-light, #e2e8f0)', paddingBottom: '12px', marginBottom: '16px' }}>
             <h2 className="panel-title" style={{ fontSize: '16px' }}>
               Order History {viewedCustomer.ordersList && viewedCustomer.ordersList.length > 0 ? `(${viewedCustomer.ordersList.length})` : ''}
             </h2>
@@ -1718,14 +1718,14 @@ function CustomersManagement({ initialFilter = 'all' }) {
                             borderRadius: '20px',
                             fontSize: '11px',
                             fontWeight: 700,
-                            backgroundColor: customer.status === 'active' ? '#e8f5e9' : '#fff3e0',
-                            color: customer.status === 'active' ? '#2e7d32' : '#b45309',
-                            border: `1px solid ${customer.status === 'active' ? '#c8e6c9' : '#fde68a'}`
+                            backgroundColor: customer.status === 'active' ? '#e8f5e9' : customer.status === 'blocked' ? '#ffebee' : '#fff3e0',
+                            color: customer.status === 'active' ? '#2e7d32' : customer.status === 'blocked' ? '#c62828' : '#b45309',
+                            border: `1px solid ${customer.status === 'active' ? '#c8e6c9' : customer.status === 'blocked' ? '#ffcdd2' : '#fde68a'}`
                           }}
                         >
-                          {customer.status === 'active' ? 'Active' : customer.status === 'inactive' ? 'Inactive' : '—'}
+                          {customer.status === 'active' ? 'Active' : customer.status === 'inactive' ? 'Inactive' : customer.status === 'blocked' ? 'Blocked' : '—'}
                         </span>
-                        {customer.isBlocked && (
+                        {customer.isBlocked && customer.status !== 'blocked' && (
                           <span
                             className="admin-status-badge blocked"
                             style={{
@@ -1767,8 +1767,8 @@ function CustomersManagement({ initialFilter = 'all' }) {
                           title={customer.isBlocked ? 'Unblock Customer' : 'Block Customer'}
                           aria-label={customer.isBlocked ? 'Unblock Customer' : 'Block Customer'}
                           onClick={() => handleToggleBan(customer)}
-                          disabled={statusUpdatingId === customer._id}
-                          style={{ opacity: statusUpdatingId === customer._id ? 0.6 : 1 }}
+                          disabled={statusUpdatingId === (customer._id || customer.id)}
+                          style={{ opacity: statusUpdatingId === (customer._id || customer.id) ? 0.6 : 1 }}
                         >
                           <ShieldAlert style={{ width: '16px', height: '16px' }} />
                         </button>

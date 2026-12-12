@@ -11,6 +11,8 @@ import {
   ClipboardList,
   Key,
   Percent,
+  Image,
+  Megaphone,
   Coins,
   CreditCard,
   Search,
@@ -35,15 +37,30 @@ import BusinessPlansManagement from './BusinessPlansManagement'
 import CustomersManagement from './CustomersManagement'
 import ProductManagement from './ProductManagement'
 import CategoryManagement from './CategoryManagement'
+import BrandManagement from './BrandManagement'
 import OrdersManagement from './OrdersManagement'
 import PermissionsManagement from './PermissionsManagement'
 import OffersCoupons from './OffersCoupons'
+import HomepageOffersManagement from './HomepageOffersManagement'
+import BannerManagement from './BannerManagement'
+import CouponBannerManagement from './CouponBannerManagement'
 import CommissionManagement from './CommissionManagement'
 import PaymentMonitoring from './PaymentMonitoring'
 import ShopnowShoppingGuide from './ShopnowShoppingGuide'
 import logoImg from '../assets/Updated logo.png'
 import logoIcon from '../assets/Updated logo icon.png'
 import { ADMIN_ROUTES, UTILITY_ADMIN_PATHS, resolveAdminPath } from '../routes/routeConfig'
+import { getSuperAdminProfile } from '../services/superAdminService'
+
+const normalizeProfilePayload = (raw = {}, fallback = {}) => ({
+  ...fallback,
+  ...raw,
+  name: raw.name || raw.fullName || fallback.name || 'Super Admin',
+  role: raw.role || fallback.role || 'Super Admin',
+  phone: raw.phone || raw.mobile || fallback.phone || '',
+  email: raw.email || fallback.email || '',
+  avatar: raw.avatar || raw.profileImage || fallback.avatar || ''
+})
 
 function AdminLayout({ onLogout }) {
   const location = useLocation()
@@ -56,35 +73,50 @@ function AdminLayout({ onLogout }) {
 
   const [profileData, setProfileData] = useState(() => {
     try {
-      const saved = localStorage.getItem('profileData')
-      return saved ? JSON.parse(saved) : {
-        name: 'Michael Dell',
+      const savedProfile = localStorage.getItem('profileData')
+      const savedUser = localStorage.getItem('adminUser')
+      const parsed = savedProfile ? JSON.parse(savedProfile) : (savedUser ? JSON.parse(savedUser) : {})
+      return normalizeProfilePayload(parsed, {
+        name: 'Super Admin',
         role: 'Super Admin',
-        phone: '9876543210',
-        email: 'example@123@gmail.com',
-        password: '*************',
-        avatar: 'https://images.unsplash.com/photo-1539571696357-5a69c17a67c6?auto=format&fit=crop&q=80&w=256&h=256'
-      }
+        phone: '',
+        email: '',
+        avatar: ''
+      })
     } catch {
       return {
-        name: 'Michael Dell',
+        name: 'Super Admin',
         role: 'Super Admin',
-        phone: '9876543210',
-        email: 'example@123@gmail.com',
-        password: '*************',
-        avatar: 'https://images.unsplash.com/photo-1539571696357-5a69c17a67c6?auto=format&fit=crop&q=80&w=256&h=256'
+        phone: '',
+        email: '',
+        avatar: ''
       }
     }
   })
 
-  // Sync profile data when updated locally or via events
+  // Fetch live profile from API on mount and sync across storage events
   useEffect(() => {
+    let mounted = true
+    const loadServerProfile = async () => {
+      try {
+        const res = await getSuperAdminProfile()
+        const raw = res?.data?.admin || res?.data?.profile || res?.data?.user || res?.data || res?.admin || res?.profile || res
+        if (mounted && raw && typeof raw === 'object' && (raw.name || raw.fullName || raw.email)) {
+          setProfileData(prev => normalizeProfilePayload(raw, prev))
+        }
+      } catch (err) {
+        console.warn('Could not fetch live admin profile:', err?.message || err)
+      }
+    }
+    loadServerProfile()
+
     const handleProfileSync = () => {
       try {
-        const saved = localStorage.getItem('profileData') || localStorage.getItem('adminUser')
-        if (saved) {
-          const parsed = JSON.parse(saved)
-          setProfileData(prev => ({ ...prev, ...parsed }))
+        const savedProfile = localStorage.getItem('profileData')
+        const savedUser = localStorage.getItem('adminUser')
+        const raw = savedProfile ? JSON.parse(savedProfile) : (savedUser ? JSON.parse(savedUser) : null)
+        if (raw && typeof raw === 'object') {
+          setProfileData(prev => normalizeProfilePayload(raw, prev))
         }
       } catch (err) {
         console.warn('Could not sync admin profile from storage:', err)
@@ -93,6 +125,7 @@ function AdminLayout({ onLogout }) {
     window.addEventListener('profile:updated', handleProfileSync)
     window.addEventListener('storage', handleProfileSync)
     return () => {
+      mounted = false
       window.removeEventListener('profile:updated', handleProfileSync)
       window.removeEventListener('storage', handleProfileSync)
     }
@@ -119,9 +152,13 @@ function AdminLayout({ onLogout }) {
     { name: 'Customer Management', path: ADMIN_ROUTES.customers, icon: Users },
     { name: 'Product Management', path: ADMIN_ROUTES.products, icon: Package },
     { name: 'Category Management', path: ADMIN_ROUTES.categories, icon: Layers },
+    { name: 'Brand Management', path: ADMIN_ROUTES.brands, icon: Store },
     { name: 'Order Management', path: ADMIN_ROUTES.orders, icon: ClipboardList },
     { name: 'Permission Management', path: ADMIN_ROUTES.permissions, icon: Key },
     { name: 'Offers & Coupons', path: ADMIN_ROUTES.offersCoupons, icon: Percent },
+    { name: 'Homepage Offers', path: ADMIN_ROUTES.homepageOffers, icon: Percent },
+    { name: 'Banner Management', path: ADMIN_ROUTES.banners, icon: Image },
+    { name: 'Coupon Banner Management', path: ADMIN_ROUTES.couponBanners, icon: Megaphone },
     { name: 'Commission Management', path: ADMIN_ROUTES.commissions, icon: Coins },
     { name: 'Payment Monitoring', path: ADMIN_ROUTES.payments, icon: CreditCard },
     { name: 'Shopnow4u Shopping Guide', path: ADMIN_ROUTES.shoppingGuide, icon: BookOpen }
@@ -131,6 +168,9 @@ function AdminLayout({ onLogout }) {
     if (pageContainerRef.current) {
       pageContainerRef.current.scrollTo({ top: 0, left: 0, behavior: 'instant' })
     }
+  }, [location.pathname])
+
+  useEffect(() => {
     const isKnownRoute = Object.values(ADMIN_ROUTES).includes(location.pathname)
     if (isKnownRoute && !UTILITY_ADMIN_PATHS.has(location.pathname)) {
       lastNonUtilityPathRef.current = location.pathname
@@ -208,7 +248,7 @@ function AdminLayout({ onLogout }) {
             >
               <Menu size={22} />
             </button>
-            <h2>Welcome Super Admin</h2>
+            <h2>Welcome {profileData.name || profileData.role || 'Super Admin'}</h2>
           </div>
 
           <div className="header-search-section">
@@ -341,11 +381,17 @@ function AdminLayout({ onLogout }) {
             <Route path="product-management" element={<Navigate to={ADMIN_ROUTES.products} replace />} />
             <Route path="categories" element={<CategoryManagement />} />
             <Route path="category-management" element={<Navigate to={ADMIN_ROUTES.categories} replace />} />
+            <Route path="brands" element={<BrandManagement />} />
             <Route path="orders" element={<OrdersManagement initialSearchQuery={searchQuery} />} />
             <Route path="order-management" element={<Navigate to={ADMIN_ROUTES.orders} replace />} />
             <Route path="permissions" element={<PermissionsManagement />} />
             <Route path="permission-management" element={<Navigate to={ADMIN_ROUTES.permissions} replace />} />
             <Route path="offers-coupons" element={<OffersCoupons />} />
+            <Route path="homepage-offers" element={<HomepageOffersManagement />} />
+            <Route path="banners" element={<BannerManagement />} />
+            <Route path="banner-management" element={<Navigate to={ADMIN_ROUTES.banners} replace />} />
+            <Route path="coupon-banners" element={<CouponBannerManagement />} />
+            <Route path="coupon-banner-management" element={<Navigate to={ADMIN_ROUTES.couponBanners} replace />} />
             <Route path="commissions" element={<CommissionManagement />} />
             <Route path="commission-management" element={<Navigate to={ADMIN_ROUTES.commissions} replace />} />
             <Route path="payments" element={<PaymentMonitoring />} />
