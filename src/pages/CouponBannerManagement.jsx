@@ -1,8 +1,10 @@
-import React, { useEffect, useRef, useState } from 'react'
-import { CheckCircle2, AlertCircle, Megaphone, Pencil, Save, X } from 'lucide-react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
+import { CheckCircle2, AlertCircle, LoaderCircle, Megaphone, Pencil, RefreshCw, Save, X } from 'lucide-react'
+import { getCouponBanner, saveCouponBanner } from '../services/superAdminService'
 import './CouponBannerManagement.css'
 
 const STORAGE_KEY = 'zyvora_coupon_banner_promotions'
+const MAX_PROMOTION_LENGTH = 200
 
 const EMPTY_PROMOTIONS = {
   promotion1: '',
@@ -28,42 +30,81 @@ const PROMOTION_FIELDS = [
   },
 ]
 
-const loadSavedPromotions = () => {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY)
-    if (!raw) return null
-    const parsed = JSON.parse(raw)
-    if (
-      parsed &&
-      typeof parsed === 'object' &&
-      String(parsed.promotion1 || '').trim() &&
-      String(parsed.promotion2 || '').trim() &&
-      String(parsed.promotion3 || '').trim()
-    ) {
-      return {
-        promotion1: String(parsed.promotion1).trim(),
-        promotion2: String(parsed.promotion2).trim(),
-        promotion3: String(parsed.promotion3).trim(),
-      }
-    }
-  } catch {
-    // Ignore invalid storage payload and start with empty editable state
-  }
-  return null
-}
+const extractErrorMessage = (error, fallback) =>
+  error?.response?.data?.message ||
+  error?.response?.data?.error ||
+  error?.message ||
+  fallback
+
+const normalizePromotionsPayload = (payload = {}) => ({
+  promotion1: String(payload?.promotion1 || '').trim(),
+  promotion2: String(payload?.promotion2 || '').trim(),
+  promotion3: String(payload?.promotion3 || '').trim(),
+})
+
+const hasAllPromotions = (data) =>
+  Boolean(data?.promotion1 && data?.promotion2 && data?.promotion3)
 
 /**
  * Super Admin page for managing the three customer announcement bar messages.
  */
 export default function CouponBannerManagement() {
-  const initialSaved = loadSavedPromotions()
-  const [promotions, setPromotions] = useState(() => initialSaved || EMPTY_PROMOTIONS)
-  const [isEditing, setIsEditing] = useState(() => !initialSaved)
-  const [hasSaved, setHasSaved] = useState(() => Boolean(initialSaved))
+  const [promotions, setPromotions] = useState(EMPTY_PROMOTIONS)
+  const [isEditing, setIsEditing] = useState(true)
+  const [hasSaved, setHasSaved] = useState(false)
+  const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
+  const [loadFailed, setLoadFailed] = useState(false)
   const [fieldErrors, setFieldErrors] = useState({})
   const [errorMessage, setErrorMessage] = useState('')
   const [successMessage, setSuccessMessage] = useState('')
+  const hasTypedRef = useRef(false)
   const firstInputRef = useRef(null)
+
+  const loadCouponBanner = useCallback(async (forceReset = false) => {
+    if (forceReset) {
+      hasTypedRef.current = false
+    }
+    setLoading(true)
+    setLoadFailed(false)
+    setErrorMessage('')
+    try {
+      const response = await getCouponBanner()
+      if (response?.success === false) {
+        throw new Error(response?.message || 'Failed to load coupon banner messages.')
+      }
+
+      const rawData = response?.data?.data ?? response?.data ?? response ?? {}
+      const normalized = normalizePromotionsPayload(rawData)
+      const configured = hasAllPromotions(normalized)
+
+      if (!hasTypedRef.current) {
+        setPromotions(normalized)
+        setHasSaved(configured)
+        setIsEditing(!configured)
+      }
+
+      try {
+        if (configured) {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(normalized))
+        } else {
+          localStorage.removeItem(STORAGE_KEY)
+        }
+      } catch {
+        // Ignore storage access errors
+      }
+    } catch (err) {
+      setLoadFailed(true)
+      setErrorMessage(extractErrorMessage(err, 'Could not fetch saved coupon banner messages.'))
+      setIsEditing(true)
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    loadCouponBanner()
+  }, [loadCouponBanner])
 
   useEffect(() => {
     if (!successMessage) return undefined
@@ -72,7 +113,8 @@ export default function CouponBannerManagement() {
   }, [successMessage])
 
   const handleFieldChange = (key, value) => {
-    if (!isEditing) return
+    if (!isEditing || saving) return
+    hasTypedRef.current = true
     setPromotions((prev) => ({ ...prev, [key]: value }))
     if (fieldErrors[key]) {
       setFieldErrors((prev) => ({ ...prev, [key]: '' }))
@@ -80,19 +122,18 @@ export default function CouponBannerManagement() {
     if (errorMessage) setErrorMessage('')
   }
 
-  const handleSave = (event) => {
+  const handleSave = async (event) => {
     event.preventDefault()
+    if (saving || !isEditing) return
 
-    const trimmed = {
-      promotion1: promotions.promotion1.trim(),
-      promotion2: promotions.promotion2.trim(),
-      promotion3: promotions.promotion3.trim(),
-    }
+    const trimmed = normalizePromotionsPayload(promotions)
 
     const nextErrors = {}
     PROMOTION_FIELDS.forEach(({ key, label }) => {
       if (!trimmed[key]) {
         nextErrors[key] = `${label} is required.`
+      } else if (trimmed[key].length > MAX_PROMOTION_LENGTH) {
+        nextErrors[key] = `${label} must be ${MAX_PROMOTION_LENGTH} characters or fewer.`
       }
     })
 
@@ -103,26 +144,47 @@ export default function CouponBannerManagement() {
       return
     }
 
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(trimmed))
-    } catch {
-      // Storage unavailable; keep saved state in component memory
-    }
-
-    setPromotions(trimmed)
-    setFieldErrors({})
+    setSaving(true)
     setErrorMessage('')
-    setIsEditing(false)
-    setHasSaved(true)
+    setSuccessMessage('')
+    try {
+      const response = await saveCouponBanner(trimmed)
+      if (response?.success === false) {
+        throw new Error(response?.message || 'Failed to save promotional messages.')
+      }
 
-    const notice = hasSaved
-      ? 'Promotional messages updated successfully.'
-      : 'Promotional messages saved successfully.'
-    setSuccessMessage(notice)
-    window.dispatchEvent(new CustomEvent('app:toast', { detail: { text: notice, type: 'success' } }))
+      const savedData = normalizePromotionsPayload(
+        response?.data?.data ?? response?.data ?? trimmed
+      )
+      const finalSaved = hasAllPromotions(savedData) ? savedData : trimmed
+
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(finalSaved))
+      } catch {
+        // Ignore storage access errors
+      }
+
+      setPromotions(finalSaved)
+      setFieldErrors({})
+      setIsEditing(false)
+      setHasSaved(true)
+
+      const notice =
+        response?.message ||
+        (hasSaved
+          ? 'Promotional messages updated successfully.'
+          : 'Promotional messages saved successfully.')
+      setSuccessMessage(notice)
+      window.dispatchEvent(new CustomEvent('app:toast', { detail: { text: notice, type: 'success' } }))
+    } catch (err) {
+      setErrorMessage(extractErrorMessage(err, 'Failed to save promotional messages.'))
+    } finally {
+      setSaving(false)
+    }
   }
 
   const handleEnableEdit = () => {
+    if (saving || loading) return
     setIsEditing(true)
     setErrorMessage('')
     setSuccessMessage('')
@@ -148,7 +210,7 @@ export default function CouponBannerManagement() {
         </div>
 
         <span className={`coupon-banner-mode-badge ${isEditing ? 'editing' : 'readonly'}`}>
-          {isEditing ? 'Editable Mode' : 'Read-Only Mode'}
+          {loading ? 'Loading…' : isEditing ? 'Editable Mode' : 'Read-Only Mode'}
         </span>
       </header>
 
@@ -158,9 +220,22 @@ export default function CouponBannerManagement() {
             <AlertCircle size={17} />
             <span>{errorMessage}</span>
           </div>
-          <button type="button" onClick={() => setErrorMessage('')} aria-label="Dismiss error">
-            <X size={15} />
-          </button>
+          <div className="coupon-banner-alert-actions">
+            {loadFailed && (
+              <button
+                type="button"
+                className="coupon-banner-retry-btn"
+                onClick={() => loadCouponBanner(true)}
+                disabled={loading}
+              >
+                <RefreshCw size={13} />
+                <span>Retry</span>
+              </button>
+            )}
+            <button type="button" onClick={() => setErrorMessage('')} aria-label="Dismiss error">
+              <X size={15} />
+            </button>
+          </div>
         </div>
       )}
 
@@ -185,12 +260,20 @@ export default function CouponBannerManagement() {
             <div>
               <h2>Promotional Announcement Messages</h2>
               <p>
-                {isEditing
-                  ? 'Enter all three promotional messages below and click Save.'
-                  : 'Saved messages are currently locked in read-only mode. Click Edit to make changes.'}
+                {loading
+                  ? 'Fetching saved promotional messages…'
+                  : isEditing
+                    ? 'Enter all three promotional messages below and click Save.'
+                    : 'Saved messages are currently locked in read-only mode. Click Edit to make changes.'}
               </p>
             </div>
           </div>
+          {loading && (
+            <span className="coupon-banner-sync-pill" role="status">
+              <LoaderCircle size={14} className="coupon-banner-spinner" />
+              <span>Loading…</span>
+            </span>
+          )}
         </div>
 
         <form className="coupon-banner-form" onSubmit={handleSave} noValidate>
@@ -211,11 +294,11 @@ export default function CouponBannerManagement() {
                     value={promotions[field.key]}
                     onChange={(e) => handleFieldChange(field.key, e.target.value)}
                     placeholder={field.placeholder}
-                    readOnly={!isEditing}
+                    readOnly={!isEditing || saving}
                     aria-readonly={!isEditing}
                     aria-invalid={hasError}
                     className={`coupon-banner-input${!isEditing ? ' is-readonly' : ''}${hasError ? ' has-error' : ''}`}
-                    maxLength={180}
+                    maxLength={MAX_PROMOTION_LENGTH}
                   />
                   {hasError && (
                     <span className="coupon-banner-field-error" role="alert">
@@ -228,21 +311,35 @@ export default function CouponBannerManagement() {
           </div>
 
           <div className="coupon-banner-actions">
-            {isEditing ? (
-              <button type="submit" className="coupon-banner-primary-btn">
-                <Save size={16} />
-                <span>Save</span>
-              </button>
-            ) : (
+            {!isEditing && (
               <button
                 type="button"
                 className="coupon-banner-edit-btn"
                 onClick={handleEnableEdit}
+                disabled={saving}
               >
                 <Pencil size={16} />
                 <span>Edit</span>
               </button>
             )}
+            <button
+              type="submit"
+              className="coupon-banner-primary-btn"
+              disabled={!isEditing || saving}
+              title={!isEditing ? 'Click Edit to modify and save changes' : 'Save promotional messages'}
+            >
+              {saving ? (
+                <>
+                  <LoaderCircle size={16} className="coupon-banner-spinner" />
+                  <span>Saving…</span>
+                </>
+              ) : (
+                <>
+                  <Save size={16} />
+                  <span>Save</span>
+                </>
+              )}
+            </button>
           </div>
         </form>
       </section>

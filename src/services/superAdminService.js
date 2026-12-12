@@ -2650,6 +2650,31 @@ export const getNotifications = async (params = {}) => {
   throw lastError || new Error('Notifications endpoint not available');
 };
 
+// Coupon Banner Management (GET/PUT/POST /api/super-admin/coupon-banner)
+export const getCouponBanner = async () => {
+  const response = await api.get('/super-admin/coupon-banner');
+  return response.data;
+};
+
+export const saveCouponBanner = async ({ promotion1, promotion2, promotion3 }) => {
+  const payload = {
+    promotion1: String(promotion1 || '').trim(),
+    promotion2: String(promotion2 || '').trim(),
+    promotion3: String(promotion3 || '').trim(),
+  };
+  try {
+    const response = await api.put('/super-admin/coupon-banner', payload);
+    return response.data;
+  } catch (err) {
+    const status = err?.response?.status;
+    if (status === 404 || status === 405) {
+      const fallbackResponse = await api.post('/super-admin/coupon-banner', payload);
+      return fallbackResponse.data;
+    }
+    throw err;
+  }
+};
+
 export default {
   createSuperAdmin,
   loginSuperAdmin,
@@ -2780,6 +2805,8 @@ export default {
   updateBlogStatus,
   deleteBlog,
   extractBlogCoverImage,
+  getCouponBanner,
+  saveCouponBanner,
 };
 
 
