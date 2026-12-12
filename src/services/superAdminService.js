@@ -2678,8 +2678,6 @@ export default {
   updateProduct,
   deleteProduct,
   updateProductStatus,
-  approveProduct,
-  rejectProduct,
   getAllCustomers,
   getCustomerById,
   updateCustomer,

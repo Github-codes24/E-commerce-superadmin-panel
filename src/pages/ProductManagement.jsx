@@ -1,4 +1,6 @@
 import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react'
+import { LayoutGrid, Eye, Edit, Trash2, Search, ArrowLeft, Upload, Plus, X, ChevronLeft, ChevronRight, ChevronDown, Palette, Calendar, Layers, Tag, Package, CheckCircle2, RotateCw, Mail, Phone, AlertCircle, Check, Maximize2, ZoomIn, ZoomOut, Star, ThumbsUp, MessageSquare, Filter, Sparkles, Truck, Clock, DollarSign, EyeOff } from 'lucide-react'
+import { getAllProducts, getProductById, approveProduct, rejectProduct, createProduct, updateProduct, deleteProduct, updateProductStatus, getAllCategories, createCategory, getAllVendors } from '../services/superAdminService'
 import { LayoutGrid, Users, UserCheck, ShieldAlert, Eye, Edit, Trash2, Search, ArrowLeft, Upload, Plus, X, ChevronLeft, ChevronRight, ChevronDown, Palette, Calendar, Layers, Tag, Package, CheckCircle2, RotateCw, Mail, Phone, AlertCircle, ToggleLeft, ToggleRight, Check, Maximize2, ZoomIn, ZoomOut, Star, ThumbsUp, MessageSquare, Filter, Sparkles, PackageX, Truck, Clock, DollarSign, EyeOff, Share2, Copy, Link2, ExternalLink } from 'lucide-react'
 import { getAllProducts, getProductById, createProduct, updateProduct, deleteProduct, updateProductStatus, approveProduct, rejectProduct, getAllCategories, createCategory, getAllVendors } from '../services/superAdminService'
 import { uploadFileToS3 } from '../services/s3Service'
@@ -1863,7 +1865,6 @@ function ProductManagement() {
   const [editingProduct, setEditingProduct] = useState(null)
   const [deletingProductId, setDeletingProductId] = useState(null)
   const [rejectingProduct, setRejectingProduct] = useState(null)
-  const [rejectionReason, setRejectionReason] = useState('')
   const [rejectionError, setRejectionError] = useState('')
   const [approvalLoadingId, setApprovalLoadingId] = useState(null)
   const [viewedProduct, setViewedProduct] = useState(null) // customer in details profile view
@@ -3296,6 +3297,7 @@ function ProductManagement() {
   const pageLimit = Number(paginationData.limit) || itemsPerPage
   const displayedPage = Number(paginationData.currentPage) || currentPage
   const startIndex = (displayedPage - 1) * pageLimit
+  const paginatedProducts = productsList
   // Filter & sort products list
   const filteredProducts = useMemo(() => {
     const filtered = productsList.filter((product) => {
@@ -5286,6 +5288,9 @@ function ProductManagement() {
                 title="Filter by Approval Status"
               >
                 <option value="all">All Approvals</option>
+                <option value="PENDING">Pending</option>
+                <option value="APPROVED">Approved</option>
+                <option value="REJECTED">Rejected</option>
                 <option value="all">All approvals</option>
                 <option value="pending">Pending</option>
                 <option value="approved">Approved</option>
@@ -5549,6 +5554,40 @@ function ProductManagement() {
                       >
                         {product.approvalStatus === 'PENDING' ? 'Pending' : product.approvalStatus === 'APPROVED' ? 'Approved' : product.approvalStatus === 'REJECTED' ? 'Rejected' : '—'}
                       </span>
+                    </td>
+                    <td style={{ textAlign: 'center' }}>
+                      <div className="action-icon-group">
+                        {product.approvalStatus === 'PENDING' && (
+                          <>
+                            <button
+                              className="btn-action-icon"
+                              title="Approve Product"
+                              aria-label="Approve Product"
+                              disabled={approvalLoadingId === product._id}
+                              onClick={() => handleApproveProduct(product)}
+                              style={{ color: '#2e7d32' }}
+                            >
+                              {approvalLoadingId === product._id
+                                ? <RotateCw style={{ width: '16px', height: '16px', animation: 'spin 1s linear infinite' }} />
+                                : <Check style={{ width: '16px', height: '16px' }} />}
+                            </button>
+                            <button
+                              className="btn-action-icon"
+                              title="Reject Product"
+                              aria-label="Reject Product"
+                              disabled={approvalLoadingId === product._id}
+                              onClick={() => {
+                                setRejectingProduct(product)
+                                setRejectionReason('')
+                                setRejectionError('')
+                              }}
+                              style={{ color: '#c62828' }}
+                            >
+                              <X style={{ width: '16px', height: '16px' }} />
+                            </button>
+                          </>
+                        )}
+                      </div>
                     </td>
                     <td style={{ textAlign: 'center' }}>
                       <div className="action-icon-group">

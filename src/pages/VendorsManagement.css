@@ -1402,3 +1402,34 @@
   border-top: 1px solid #e2e8f0;
 }
 
+.bulk-action-btn {
+  min-height: 32px;
+  border: 1px solid #bfdbfe;
+  border-radius: 7px;
+  background: #ffffff;
+  color: #1d4ed8;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 6px 10px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.bulk-action-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.bulk-action-btn.danger {
+  border-color: #fecaca;
+  color: #dc2626;
+}
+
+.bulk-action-btn.clear {
+  border-color: #cbd5e1;
+  color: #475569;
+}
+

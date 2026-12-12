@@ -70,6 +70,30 @@ const DEFAULT_FORM_STATE = {
 }
 
 export default function BusinessPlansManagement({ onNavigate }) {
+  const [plans, setPlans] = useState(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY) || localStorage.getItem(VENDOR_PANEL_CACHE_KEY)
+      if (saved) {
+        const parsed = JSON.parse(saved)
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          // Remove old mock plan like 'Standard Growth Plan'
+          const cleaned = parsed.filter(p => p.name !== 'Standard Growth Plan' && p._id !== '6adf717761a7bc89ec6ade41')
+          if (cleaned.length > 0) {
+            const map = new Map()
+            BECOME_VENDOR_PLANS.forEach(p => map.set(p._id || p.name, p))
+            cleaned.forEach(p => map.set(p._id || p.name, p))
+            const merged = Array.from(map.values())
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(merged))
+            localStorage.setItem(VENDOR_PANEL_CACHE_KEY, JSON.stringify(merged))
+            return merged
+          }
+        }
+      }
+    } catch (e) {
+      console.warn('Could not read cached business plans:', e)
+    }
+    return BECOME_VENDOR_PLANS
+  })
   const [plans, setPlans] = useState([])
   const [summary, setSummary] = useState(null)
   const [pagination, setPagination] = useState({ page: 1, limit: 10, total: 0, totalPages: 0 })
@@ -139,6 +163,10 @@ export default function BusinessPlansManagement({ onNavigate }) {
 
       if (!Array.isArray(plansList)) {
         throw new Error('The Vendor Business Plans API returned an unexpected response.')
+      }
+
+      if (!searchQuery && cycleFilter === 'ALL' && statusFilter === 'ALL') {
+        setSummary(response.summary)
       }
 
       if (requestId !== fetchRequestRef.current) return
@@ -355,6 +383,7 @@ export default function BusinessPlansManagement({ onNavigate }) {
     let editingPlanIndex = -1
     try {
       if (editingPlan) {
+        // UPDATE Existing Plan
         const planId = editingPlan._id || editingPlan.id
         editingPlanIndex = plans.findIndex(plan => String(plan._id || plan.id) === String(planId))
         const optimisticPlan = { ...editingPlan, ...payload, updatedAt: new Date().toISOString() }

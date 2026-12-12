@@ -378,6 +378,17 @@ function CategoryManagement() {
 
   // Helper function to format API categories
   const formatCategoryItem = (cat, idx, productCountsMap = {}) => {
+    if (!cat || typeof cat !== 'object') return null
+
+    let status = 'active'
+    if (typeof cat.status === 'boolean') {
+      status = cat.status ? 'active' : 'inactive'
+    } else if (typeof cat.isActive === 'boolean') {
+      status = cat.isActive ? 'active' : 'inactive'
+    } else if (typeof cat.status === 'string') {
+      status = cat.status.toLowerCase() === 'inactive' ? 'inactive' : 'active'
+    }
+
     const rawIdVal = cat._id || cat.id || `cat-${idx + 1}`
     const catId = toSafeString(rawIdVal)
     const catName = normalizeCategoryName(toSafeString(cat.name || cat.categoryName, 'Unnamed Category'))
@@ -407,6 +418,10 @@ function CategoryManagement() {
     const mappedByName = productCountsMap[catName.toLowerCase()]
     const mappedByCanonical = productCountsMap[getCanonicalCategoryKey(catName)]
     const mappedById = productCountsMap[catId.toLowerCase()]
+    const liveCalculatedCount = mappedByCanonical !== undefined ? mappedByCanonical : (mappedByName !== undefined ? mappedByName : (mappedById !== undefined ? mappedById : undefined))
+    const productsCount = liveCalculatedCount !== undefined
+      ? toSafeNumber(liveCalculatedCount, 0)
+      : toSafeNumber(cat.productCount ?? cat.productsCount, 0)
     const liveCalculatedCount = mappedByCanonical !== undefined ? mappedByCanonical : (mappedByName !== undefined ? mappedByName : mappedById)
     const explicitProductCount = cat.productCount ?? cat.productsCount
     const productsCount = explicitProductCount !== undefined && explicitProductCount !== null
@@ -416,6 +431,18 @@ function CategoryManagement() {
     return {
       ...cat,
       id: catId,
+      rawId: cat._id || cat.id,
+      _id: cat._id || cat.id,
+      serialNumber: cat.serialNumber,
+      name: effectiveName,
+      slug: catSlug,
+      subcategories: Array.isArray(cat.subcategories) ? cat.subcategories : [],
+      description: effectiveDesc,
+      subcatsCount: typeof subcatsCount === 'number' ? subcatsCount : 0,
+      productsCount: typeof productsCount === 'number' ? productsCount : 0,
+      status: effectiveStatus,
+      isActive: effectiveIsActive,
+      image: image,
       rawId: rawIdVal,
       _id: rawIdVal,
       serialNumber: cat.serialNumber,
@@ -486,6 +513,8 @@ function CategoryManagement() {
         })
       }
 
+      const response = await getAllCategories(params)
+      let categoriesData = response?.data?.categories
       if (catResult.status === 'rejected') {
         throw catResult.reason
       }
