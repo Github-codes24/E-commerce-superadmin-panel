@@ -443,7 +443,6 @@ function ViewCouponDetail({ coupon, loading, onToggleStatus, onBack }) {
 function OffersCoupons() {
   const [activeTab, setActiveTab] = useState('Offers')
   const [offersList, setOffersList] = useState([])
-  const [couponsList, setCouponsList] = useState(INITIAL_COUPONS)
   const [couponsList, setCouponsList] = useState([])
   const fileInputRef = useRef(null)
   const fetchSeqRef = useRef(0)
