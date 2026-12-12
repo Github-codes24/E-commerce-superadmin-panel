@@ -488,7 +488,24 @@ Endpoints for promotional discount codes and banner offers.
 
 ---
 
-## 12. Commission Management
+## 12. Homepage Brands & Offers (Backend Contract Required)
+The following APIs are required for the new Brand Management and Homepage Offers screens. They are not yet implemented in the backend.
+
+* **GET/POST** `/api/superadmin/brands`
+* **PUT/DELETE** `/api/superadmin/brands/:id`
+* **PATCH** `/api/superadmin/brands/:id/status`
+* **GET/POST** `/api/superadmin/homepage-offers`
+* **PUT/DELETE** `/api/superadmin/homepage-offers/:id`
+* **PATCH** `/api/superadmin/homepage-offers/:id/status`
+* **GET** `/api/customer/products/brands` returns active brand objects with `logoUrl`, `searchTerm`, and `displayOrder`.
+* **GET** `/api/customer/home/offers` returns only active, date-valid homepage offers.
+* **GET** `/api/customer/products?offerId=:id` returns only eligible products, echoes `data.offerId`, and reports backend-calculated prices matching `data.discountPercentage`.
+
+See `APIs.md`, “Homepage Brand Marquee and Exclusive Offers,” for model fields, multipart upload requirements, and validation rules.
+
+---
+
+## 13. Commission Management
 Endpoints for vendor billing and super admin payouts.
 
 * **GET** `http://localhost:5000/api/commissions`
@@ -500,7 +517,7 @@ Endpoints for vendor billing and super admin payouts.
 
 ---
 
-## 13. Payment Monitoring
+## 14. Payment Monitoring
 Endpoints for tracking customer transactions.
 
 * **GET** `http://localhost:5000/api/super-admin/payments`

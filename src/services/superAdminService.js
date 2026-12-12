@@ -953,6 +953,56 @@ export const deleteSuperAdminBanner = async (id) => {
   return response.data;
 };
 
+export const getSuperAdminBrands = async (params = {}) => {
+  const response = await api.get('/superadmin/brands', { params });
+  return response.data;
+};
+
+export const createSuperAdminBrand = async (formData) => {
+  const response = await api.post('/superadmin/brands', formData);
+  return response.data;
+};
+
+export const updateSuperAdminBrand = async (id, formData) => {
+  const response = await api.put(`/superadmin/brands/${encodeURIComponent(String(id))}`, formData);
+  return response.data;
+};
+
+export const updateSuperAdminBrandStatus = async (id, isActive) => {
+  const response = await api.patch(`/superadmin/brands/${encodeURIComponent(String(id))}/status`, { isActive: Boolean(isActive) });
+  return response.data;
+};
+
+export const deleteSuperAdminBrand = async (id) => {
+  const response = await api.delete(`/superadmin/brands/${encodeURIComponent(String(id))}`);
+  return response.data;
+};
+
+export const getHomepageOffers = async (params = {}) => {
+  const response = await api.get('/superadmin/homepage-offers', { params });
+  return response.data;
+};
+
+export const createHomepageOffer = async (formData) => {
+  const response = await api.post('/superadmin/homepage-offers', formData);
+  return response.data;
+};
+
+export const updateHomepageOffer = async (id, formData) => {
+  const response = await api.put(`/superadmin/homepage-offers/${encodeURIComponent(String(id))}`, formData);
+  return response.data;
+};
+
+export const updateHomepageOfferStatus = async (id, isActive) => {
+  const response = await api.patch(`/superadmin/homepage-offers/${encodeURIComponent(String(id))}/status`, { isActive: Boolean(isActive) });
+  return response.data;
+};
+
+export const deleteHomepageOffer = async (id) => {
+  const response = await api.delete(`/superadmin/homepage-offers/${encodeURIComponent(String(id))}`);
+  return response.data;
+};
+
 // 34. Create Main Category
 export const createCategory = async (categoryData) => {
   const isFormData = typeof FormData !== 'undefined' && categoryData instanceof FormData;
