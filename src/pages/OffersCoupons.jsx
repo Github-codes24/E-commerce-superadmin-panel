@@ -1039,7 +1039,6 @@ function OffersCoupons() {
     setIsSubmitting(true)
     setFormError(null)
 
-    const isOffer = activeTab !== 'Coupons'
     const isOffer = Boolean(editingOffer)
     const currentItem = isOffer ? editingOffer : editingCoupon
     const itemId = currentItem?._id || currentItem?.id
@@ -1821,7 +1820,6 @@ function OffersCoupons() {
 
             <form onSubmit={isAdding ? handleAddSubmit : handleEditSubmit} className="offer-modal-form">
               {activeTab !== 'Coupons' ? (
-              {(isAdding ? activeTab === 'Offers' : Boolean(editingOffer)) ? (
                 /* Offers Fields */
                 <>
                   <div className="offer-modal-field">
