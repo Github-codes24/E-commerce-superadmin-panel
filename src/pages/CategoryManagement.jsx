@@ -419,10 +419,6 @@ function CategoryManagement() {
     const mappedByCanonical = productCountsMap[getCanonicalCategoryKey(catName)]
     const mappedById = productCountsMap[catId.toLowerCase()]
     const liveCalculatedCount = mappedByCanonical !== undefined ? mappedByCanonical : (mappedByName !== undefined ? mappedByName : (mappedById !== undefined ? mappedById : undefined))
-    const productsCount = liveCalculatedCount !== undefined
-      ? toSafeNumber(liveCalculatedCount, 0)
-      : toSafeNumber(cat.productCount ?? cat.productsCount, 0)
-    const liveCalculatedCount = mappedByCanonical !== undefined ? mappedByCanonical : (mappedByName !== undefined ? mappedByName : mappedById)
     const explicitProductCount = cat.productCount ?? cat.productsCount
     const productsCount = explicitProductCount !== undefined && explicitProductCount !== null
       ? toSafeNumber(explicitProductCount, 0)
@@ -513,8 +509,6 @@ function CategoryManagement() {
         })
       }
 
-      const response = await getAllCategories(params)
-      let categoriesData = response?.data?.categories
       if (catResult.status === 'rejected') {
         throw catResult.reason
       }

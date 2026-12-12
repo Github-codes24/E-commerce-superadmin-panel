@@ -1,8 +1,6 @@
 import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react'
 import { LayoutGrid, Eye, Edit, Trash2, Search, ArrowLeft, Upload, Plus, X, ChevronLeft, ChevronRight, ChevronDown, Palette, Calendar, Layers, Tag, Package, CheckCircle2, RotateCw, Mail, Phone, AlertCircle, Check, Maximize2, ZoomIn, ZoomOut, Star, ThumbsUp, MessageSquare, Filter, Sparkles, Truck, Clock, DollarSign, EyeOff } from 'lucide-react'
 import { getAllProducts, getProductById, approveProduct, rejectProduct, createProduct, updateProduct, deleteProduct, updateProductStatus, getAllCategories, createCategory, getAllVendors } from '../services/superAdminService'
-import { LayoutGrid, Users, UserCheck, ShieldAlert, Eye, Edit, Trash2, Search, ArrowLeft, Upload, Plus, X, ChevronLeft, ChevronRight, ChevronDown, Palette, Calendar, Layers, Tag, Package, CheckCircle2, RotateCw, Mail, Phone, AlertCircle, ToggleLeft, ToggleRight, Check, Maximize2, ZoomIn, ZoomOut, Star, ThumbsUp, MessageSquare, Filter, Sparkles, PackageX, Truck, Clock, DollarSign, EyeOff, Share2, Copy, Link2, ExternalLink } from 'lucide-react'
-import { getAllProducts, getProductById, createProduct, updateProduct, deleteProduct, updateProductStatus, approveProduct, rejectProduct, getAllCategories, createCategory, getAllVendors } from '../services/superAdminService'
 import { uploadFileToS3 } from '../services/s3Service'
 import './ProductManagement.css'
 
@@ -3297,7 +3295,6 @@ function ProductManagement() {
   const pageLimit = Number(paginationData.limit) || itemsPerPage
   const displayedPage = Number(paginationData.currentPage) || currentPage
   const startIndex = (displayedPage - 1) * pageLimit
-  const paginatedProducts = productsList
   // Filter & sort products list
   const filteredProducts = useMemo(() => {
     const filtered = productsList.filter((product) => {

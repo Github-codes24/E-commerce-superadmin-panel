@@ -1261,8 +1261,6 @@ function VendorsManagement({ onNavigateToPlans }) {
       ? vendor.ordersList
       : (isApiLoaded ? [] : DEFAULT_DEMO_ORDERS)
     const viewReqId = ++vendorViewRequestRef.current
-    const initialProducts = Array.isArray(vendor.productsList) ? vendor.productsList : []
-    const initialOrders = Array.isArray(vendor.ordersList) ? vendor.ordersList : []
 
     const initialProductCount = vendor.hasBackendProductCount
       ? Number(vendor.productCount ?? vendor.products ?? 0)
@@ -1338,7 +1336,6 @@ function VendorsManagement({ onNavigateToPlans }) {
         : (Array.isArray(initialProducts) && initialProducts.length > 0
             ? initialProducts
             : ((isApiLoaded || data) ? [] : DEFAULT_DEMO_PRODUCTS))
-        : (Array.isArray(initialProducts) ? initialProducts : [])
 
       const sanitizedProducts = rawProductsList.map((p, idx) => {
         const catName = typeof p.category === 'object' && p.category !== null
@@ -1386,7 +1383,6 @@ function VendorsManagement({ onNavigateToPlans }) {
         : (Array.isArray(initialOrders) && initialOrders.length > 0
             ? initialOrders
             : ((isApiLoaded || data) ? [] : DEFAULT_DEMO_ORDERS))
-        : (Array.isArray(initialOrders) ? initialOrders : [])
 
       const sanitizedOrders = rawOrdersList.map((o, idx) => {
         const oId = typeof o.orderNumber === 'string'
@@ -1455,7 +1451,6 @@ function VendorsManagement({ onNavigateToPlans }) {
         : (data?.revenue && !data.revenue.includes('96,780')
           ? data.revenue
           : (vendor.revenue && !vendor.revenue.includes('96,780') ? vendor.revenue : '₹0'))
-      const finalRevenueStr = `₹${realRevenue.toLocaleString('en-IN')}`
 
       const formattedAddress =
         typeof formatted.address === 'string' && formatted.address !== 'N/A'

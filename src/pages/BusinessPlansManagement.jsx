@@ -94,7 +94,6 @@ export default function BusinessPlansManagement({ onNavigate }) {
     }
     return BECOME_VENDOR_PLANS
   })
-  const [plans, setPlans] = useState([])
   const [summary, setSummary] = useState(null)
   const [pagination, setPagination] = useState({ page: 1, limit: 10, total: 0, totalPages: 0 })
   const [currentPage, setCurrentPage] = useState(1)
