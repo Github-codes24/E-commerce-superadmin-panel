@@ -7,6 +7,53 @@
 }
 
 /* View Category Banner Card */
+.view-category-details {
+  font-family: var(--admin-font, 'Outfit', 'Plus Jakarta Sans', sans-serif);
+}
+
+.view-category-details .back-circle-btn {
+  border: 1px solid var(--border-light, #e2e8f0);
+  background-color: var(--bg-card, #ffffff);
+  color: var(--text-dark, #0f172a);
+  transition: all 0.2s ease;
+}
+
+.view-category-details .back-circle-btn:hover {
+  background-color: var(--primary-soft, #ede9fe);
+  border-color: var(--primary-light, #d8c2ff);
+  color: var(--primary-dark, #6d28d9);
+}
+
+.view-category-details .form-workspace-header .edit-profile-btn {
+  background-color: var(--primary-color, #8b5cf6) !important;
+  border: 1px solid var(--primary-color, #8b5cf6) !important;
+  color: #ffffff !important;
+  border-radius: 10px !important;
+  font-weight: 600;
+  box-shadow: 0 4px 12px rgba(139, 92, 246, 0.25);
+  transition: all 0.2s ease;
+}
+
+.view-category-details .form-workspace-header .edit-profile-btn:hover {
+  background-color: var(--primary-hover, #7c3aed) !important;
+  border-color: var(--primary-hover, #7c3aed) !important;
+}
+
+.view-category-details .dashboard-card-panel .edit-profile-btn {
+  background-color: var(--primary-soft, #ede9fe) !important;
+  border: 1px solid var(--primary-light, #d8c2ff) !important;
+  color: var(--primary-dark, #6d28d9) !important;
+  border-radius: 10px !important;
+  font-weight: 600;
+  transition: all 0.2s ease;
+}
+
+.view-category-details .dashboard-card-panel .edit-profile-btn:hover {
+  background-color: #e2d9fe !important;
+  border-color: var(--primary-color, #8b5cf6) !important;
+  color: var(--primary-hover, #7c3aed) !important;
+}
+
 .category-banner-card {
   padding: 24px;
   border-radius: 16px;
@@ -18,13 +65,13 @@
 }
 
 .category-banner-card.active {
-  background-color: #f1f8e9;
-  border-color: #d4e157;
+  background-color: #faf8ff;
+  border-color: var(--primary-light, #d8c2ff);
 }
 
 .category-banner-card.inactive {
-  background-color: #fffde7;
-  border-color: #ffe082;
+  background-color: #fffbeb;
+  border-color: #fde68a;
 }
 
 .category-banner-img {
@@ -51,7 +98,7 @@
 .category-banner-subcats {
   font-size: 13px;
   font-weight: 600;
-  color: #555555;
+  color: var(--text-muted, #64748b);
 }
 
 /* Sub-categories Grid */
@@ -246,5 +293,38 @@
   color: #64748b;
   font-size: 10px;
   font-weight: 600;
+}
+
+/* Parent category table "Add Subcategory" button matching admin purple theme */
+.btn-outline-purple {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  background-color: var(--primary-soft, #ede9fe);
+  color: var(--primary-dark, #6d28d9);
+  border: 1px solid var(--primary-light, #d8c2ff);
+  border-radius: 8px;
+  font-family: var(--admin-font);
+  font-weight: 600;
+  font-size: 12px;
+  padding: 6px 10px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.2s ease, color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease, transform 0.15s ease;
+}
+
+.btn-outline-purple:hover {
+  background-color: var(--primary-color, #8b5cf6);
+  color: #ffffff;
+  border-color: var(--primary-color, #8b5cf6);
+  box-shadow: 0 3px 10px rgba(139, 92, 246, 0.25);
+  transform: translateY(-1px);
+}
+
+.btn-outline-purple:active {
+  background-color: var(--primary-hover, #7c3aed);
+  border-color: var(--primary-hover, #7c3aed);
+  transform: translateY(0);
 }
 

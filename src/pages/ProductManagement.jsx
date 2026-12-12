@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react'
-import { LayoutGrid, Users, UserCheck, ShieldAlert, Eye, Edit, Trash2, Search, ArrowLeft, Upload, Plus, X, ChevronLeft, ChevronRight, ChevronDown, Palette, Calendar, Layers, Tag, Package, CheckCircle2, RotateCw, Mail, Phone, AlertCircle, ToggleLeft, ToggleRight, Check, Maximize2, ZoomIn, ZoomOut, Star, ThumbsUp, MessageSquare, Filter, Sparkles, PackageX, Truck, Clock, DollarSign, EyeOff } from 'lucide-react'
+import { LayoutGrid, Users, UserCheck, ShieldAlert, Eye, Edit, Trash2, Search, ArrowLeft, Upload, Plus, X, ChevronLeft, ChevronRight, ChevronDown, Palette, Calendar, Layers, Tag, Package, CheckCircle2, RotateCw, Mail, Phone, AlertCircle, ToggleLeft, ToggleRight, Check, Maximize2, ZoomIn, ZoomOut, Star, ThumbsUp, MessageSquare, Filter, Sparkles, PackageX, Truck, Clock, DollarSign, EyeOff, Share2, Copy, Link2, ExternalLink } from 'lucide-react'
 import { getAllProducts, getProductById, createProduct, updateProduct, deleteProduct, updateProductStatus, approveProduct, rejectProduct, getAllCategories, createCategory, getAllVendors } from '../services/superAdminService'
 import { uploadFileToS3 } from '../services/s3Service'
 import './ProductManagement.css'
@@ -1100,20 +1100,10 @@ export const getStoredProductReviews = (productId, product) => {
       } catch { }
     }
 
-    // 3. Generate fresh category-specific default reviews
-    const defaults = getDefaultReviewsForProduct(product)
-    const combinedList = [...userCustomReviews, ...defaults]
-
-    try {
-      localStorage.setItem(v4Key, JSON.stringify(combinedList))
-      // Clean legacy key to avoid old data lingering
-      localStorage.removeItem(legacyKey)
-    } catch { }
-
-    return combinedList
+    return userCustomReviews
   } catch (e) {
     console.warn('Error reading stored product reviews:', e)
-    return getDefaultReviewsForProduct(product)
+    return []
   }
 }
 
@@ -1446,6 +1436,50 @@ export const getCanonicalCategoryKey = (catName) => {
   return cleaned
 }
 
+const getProductPricingSummary = (product) => {
+  const actualRaw = product?.price ?? product?.actualPrice ?? product?.mrp ?? product?.regularPrice ?? ''
+  const actualNum = actualRaw !== '' && actualRaw !== null && actualRaw !== undefined ? Number(actualRaw) : Number.NaN
+  const hasActual = Number.isFinite(actualNum) && actualNum >= 0
+
+  const discPriceRaw = product?.discountPrice ?? product?.discountedPrice ?? product?.sellingPrice ?? null
+  const discPriceNum = discPriceRaw !== '' && discPriceRaw !== null && discPriceRaw !== undefined ? Number(discPriceRaw) : Number.NaN
+  const discPctRaw = product?.discountPercent ?? product?.discount ?? null
+  const discPctNum = discPctRaw !== '' && discPctRaw !== null && discPctRaw !== undefined ? Number(discPctRaw) : Number.NaN
+
+  let discountPercent = 0
+  let discountPrice = hasActual ? actualNum : Number.NaN
+
+  if (hasActual && Number.isFinite(discPriceNum) && discPriceNum >= 0 && discPriceNum <= actualNum) {
+    discountPrice = discPriceNum
+    discountPercent = Number.isFinite(discPctNum) && discPctNum >= 0
+      ? Math.round(discPctNum)
+      : (actualNum > 0 ? Math.round(((actualNum - discPriceNum) / actualNum) * 100) : 0)
+  } else if (hasActual && Number.isFinite(discPctNum) && discPctNum > 0) {
+    discountPercent = Math.round(discPctNum)
+    discountPrice = Math.round(actualNum * (1 - discountPercent / 100))
+  }
+
+  return {
+    hasActual,
+    actualPrice: hasActual ? actualNum : null,
+    discountPercent,
+    discountPrice: Number.isFinite(discountPrice) ? discountPrice : null
+  }
+}
+
+const getProductTimestamp = (product) => {
+  const rawDate = product?.createdAt || product?.updatedAt || product?.joinedOn
+  if (rawDate) {
+    const parsed = new Date(rawDate).getTime()
+    if (!Number.isNaN(parsed)) return parsed
+  }
+  const oid = String(product?._id || product?.id || '')
+  if (/^[0-9a-fA-F]{24}$/.test(oid)) {
+    return parseInt(oid.slice(0, 8), 16) * 1000
+  }
+  return 0
+}
+
 function ProductManagement() {
   const [productsList, setProductsList] = useState([])
   const [summary, setSummary] = useState(null)
@@ -1461,6 +1495,7 @@ function ProductManagement() {
   })
   const productsRequestRef = useRef(0)
   const productStatsRequestRef = useRef(0)
+  const productViewRequestRef = useRef(0)
 
   // Helper to get backend base URL for relative image paths
   // Helper to get backend base URL for relative image paths
@@ -1592,54 +1627,83 @@ function ProductManagement() {
     if (!product || typeof product !== 'object') return null
 
     const joinedOnValue = product.joinedOn || product.createdAt
-    const status = String(product.status || '').toLowerCase().replace(/_/g, '-')
-    const categoryName = product.categoryId?.name || product.category?.name || ''
-    const vendorName = product.vendorId?.fullName || ''
+    const rawStockVal = product.stock ?? product.quantity ?? product.stockQuantity ?? product.countInStock
+    const stockNum = rawStockVal !== undefined && rawStockVal !== null && rawStockVal !== '' ? Number(rawStockVal) : Number.NaN
+    let status = String(product.status || '').toLowerCase().replace(/_/g, '-')
+    if (!status) {
+      status = product.isActive === false ? 'inactive' : (!Number.isNaN(stockNum) && stockNum === 0 ? 'out-of-stock' : 'active')
+    } else if (status === 'active' && !Number.isNaN(stockNum) && stockNum === 0) {
+      status = 'out-of-stock'
+    }
+
+    const categoryObj = typeof product.categoryId === 'object' && product.categoryId !== null
+      ? product.categoryId
+      : (typeof product.category === 'object' && product.category !== null ? product.category : null)
+    const resolvedCatId = categoryObj?._id || categoryObj?.id || (typeof product.categoryId === 'string' ? product.categoryId : '')
+    const categoryName =
+      categoryObj?.name ||
+      categoryObj?.categoryName ||
+      (typeof product.category === 'string' ? product.category : '') ||
+      product.categoryName ||
+      ''
+    const vendorObj = typeof product.vendorId === 'object' && product.vendorId !== null
+      ? product.vendorId
+      : (typeof product.vendor === 'object' && product.vendor !== null ? product.vendor : null)
+    const vendorName =
+      vendorObj?.storeName ||
+      vendorObj?.shopName ||
+      vendorObj?.fullName ||
+      vendorObj?.name ||
+      product.vendorName ||
+      (typeof product.vendor === 'string' ? product.vendor : '') ||
+      ''
+    const productTitle = product.productName || product.name || product.title || ''
     const brandName = product.brandName || product.brand || ''
     const productImages = Array.isArray(product.images) ? product.images : []
     const firstImage = productImages[0]
-    const image = typeof firstImage === 'string'
+    const imageFromArr = typeof firstImage === 'string'
       ? firstImage
       : (typeof firstImage?.url === 'string' ? firstImage.url : '')
+    const directImage = imageFromArr || (typeof product.image === 'string' ? product.image : '') || (typeof product.imageUrl === 'string' ? product.imageUrl : '') || (typeof product.thumbnail === 'string' ? product.thumbnail : '')
     const fallbackImage = getProductFallbackImage({
-      productName: product.productName,
+      productName: productTitle,
       category: categoryName
     })
 
     return {
       ...product,
-      id: product._id,
-      _id: product._id,
+      id: product._id || product.id,
+      _id: product._id || product.id,
       serialNumber: (currentPage - 1) * pageLimit + index + 1,
-      name: product.productName || '',
-      productName: product.productName || '',
+      name: productTitle,
+      productName: productTitle,
       brand: brandName,
       brandName,
-      price: product.price ?? product.regularPrice ?? '',
-      discountPrice: product.discountPrice ?? product.discountedPrice ?? null,
-      stock: product.stock ?? product.quantity ?? product.countInStock ?? '',
+      price: product.price ?? product.actualPrice ?? product.mrp ?? product.regularPrice ?? '',
+      discountPrice: product.discountPrice ?? product.discountedPrice ?? product.sellingPrice ?? null,
+      discountPercent: product.discountPercent ?? product.discount ?? null,
+      stock: rawStockVal ?? '',
+      createdAt: product.createdAt || product.updatedAt || null,
       sku: product.sku || product.productSku || product.code || '',
       color: product.color || product.colour || '',
       category: categoryName,
       categoryName,
+      categoryRefId: resolvedCatId,
       vendor: vendorName,
       vendorName,
       status,
       apiStatus: product.status,
-      approvalStatus: product.approvalStatus,
+      approvalStatus: String(product.approvalStatus || product.adminApprovalStatus || '').trim().toUpperCase(),
       tag: Array.isArray(product.tags) ? product.tags.join(', ') : (product.tag || ''),
       returnPolicy: product.returnPolicy || '',
       deliveryTime: product.deliveryTime || product.estimatedDelivery || '',
       desc: product.description || product.desc || product.details || '',
-      image: image || fallbackImage,
-      images: productImages.length > 0 ? productImages : [fallbackImage],
+      image: directImage || fallbackImage,
+      images: productImages.length > 0 ? productImages : (directImage ? [directImage] : [fallbackImage]),
       joinedOn: joinedOnValue
         ? new Date(joinedOnValue).toLocaleDateString('en-US', { day: '2-digit', month: 'long', year: 'numeric' })
         : '',
       sales: product.sales ?? product.totalSales ?? 0,
-      /*
-      deliveryTime: p.deliveryTime || p.estimatedDelivery || (rawCategory.toLowerCase().includes('furniture') ? 'Delivery within 5–7 business days' : rawCategory.toLowerCase().includes('jewel') ? 'Delivery within 2–3 business days' : 'Delivery within 3–5 business days'),
-      */
       checked: false
     }
   }
@@ -1710,7 +1774,7 @@ function ProductManagement() {
   // Fetch all categories from backend API
   const fetchCategories = async () => {
     try {
-      const res = await getAllCategories()
+      const res = await getAllCategories({ page: 1, limit: 1000 })
       let cats = []
       let categoriesFound = false
       if (res?.message && typeof res.message === 'object') {
@@ -1763,7 +1827,7 @@ function ProductManagement() {
   // Fetch all vendors from backend API
   const fetchVendorsList = async () => {
     try {
-      const res = await getAllVendors()
+      const res = await getAllVendors({ page: 1, limit: 1000 })
       let vends = []
       if (res?.data && Array.isArray(res.data)) vends = res.data
       else if (res?.vendors && Array.isArray(res.vendors)) vends = res.vendors
@@ -1865,12 +1929,13 @@ function ProductManagement() {
       const result = action === 'rejected'
         ? await actionRequest(productId, reason)
         : await actionRequest(productId)
-      const approvalStatus = action
+      const approvalStatus = action.toUpperCase()
       setProductsList(prev => prev.map(item =>
         String(item._id || item.id) === String(productId) ? { ...item, approvalStatus } : item
       ))
-      showToast(result?.message || `Product ${approvalStatus} successfully.`, 'success')
+      showToast(result?.message || `Product ${action} successfully.`, 'success')
       await fetchProducts()
+      await fetchUnfilteredProductStats()
       return true
     } catch (err) {
       console.error(`Failed to set product review status to ${action}:`, err)
@@ -1979,11 +2044,12 @@ function ProductManagement() {
 
   // Fetch Single Product By ID (/api/superadmin/products/:id)
   const handleViewProduct = async (product) => {
+    const viewReqId = ++productViewRequestRef.current
     setViewedProduct(product)
     setActiveSlideIndex(0)
     setProductDetailsError(null)
 
-    const productId = product._id
+    const productId = product._id || product.id
     // Initialize reviews immediately for the product
     const initialReviews = getStoredProductReviews(productId, product)
     setProductReviews(initialReviews)
@@ -2001,36 +2067,42 @@ function ProductManagement() {
       requireSuperAdminSession()
       setProductDetailsLoading(true)
       const res = await getProductById(productId)
-      const data = res?.data || res?.product || res
+      if (viewReqId !== productViewRequestRef.current) return
+      const data = res?.data?.product || res?.product || res?.data || res
 
-      if (data) {
+      if (data && typeof data === 'object') {
         const rawId = data._id || data.id || product.id
-        const rawName = data.productName || data.name || product.name
+        const rawName = data.productName || data.name || data.title || product.name
         const rawBrand = data.brandName || data.brand || product.brand
         const rawDesc = data.description || data.desc || product.desc
         const rawPrice = data.price !== undefined ? data.price : product.price
         const rawDiscountPrice = data.discountPrice !== undefined ? data.discountPrice : product.discountPrice
-        const rawStock = data.stock !== undefined ? Number(data.stock) : product.stock
+        const rawStock = data.stock !== undefined ? Number(data.stock) : (data.quantity !== undefined ? Number(data.quantity) : product.stock)
         const rawSku = data.sku || product.sku
         const rawColor = data.color || product.color
         const rawStatus = (data.status || product.status || 'active').toString().toLowerCase() === 'active'
-          ? (rawStock === 0 ? 'out-of-stock' : 'active')
-          : (data.status?.toLowerCase() || product.status)
+          ? (Number(rawStock) === 0 ? 'out-of-stock' : 'active')
+          : (data.status?.toLowerCase().replace(/_/g, '-') || product.status)
 
-        let rawCategory = data.categoryId?.name || data.category?.name || (typeof data.category === 'string' ? data.category : product.category)
-        const lowerDetailName = (rawName || '').toLowerCase()
-        if (lowerDetailName.includes('chair') || lowerDetailName.includes('table') || lowerDetailName.includes('sofa') || lowerDetailName.includes('bed') || lowerDetailName.includes('furniture')) {
-          rawCategory = 'Furniture'
-        } else if ((lowerDetailName.includes('iphone') || lowerDetailName.includes('phone') || lowerDetailName.includes('mobile')) && (!rawCategory || rawCategory.toLowerCase() === 'general')) {
-          rawCategory = 'Mobiles'
-        } else if (lowerDetailName.includes('laptop') && (!rawCategory || rawCategory.toLowerCase() === 'general')) {
-          rawCategory = 'Electronics Items'
-        } else {
-          rawCategory = normalizeCategoryName(rawCategory)
-        }
+        const rawCategory = normalizeCategoryName(
+          data.categoryId?.name ||
+          data.categoryId?.categoryName ||
+          data.category?.name ||
+          (typeof data.category === 'string' ? data.category : '') ||
+          data.categoryName ||
+          product.category ||
+          ''
+        )
         const rawCategorySlug = data.categoryId?.slug || ''
 
-        const rawVendorName = data.vendorId?.fullName || data.vendorId?.name || data.vendor?.name || (typeof data.vendor === 'string' ? data.vendor : product.vendor)
+        const rawVendorName =
+          data.vendorId?.storeName ||
+          data.vendorId?.shopName ||
+          data.vendorId?.fullName ||
+          data.vendorId?.name ||
+          data.vendor?.storeName ||
+          data.vendor?.name ||
+          (typeof data.vendor === 'string' ? data.vendor : product.vendor)
         const rawVendorEmail = data.vendorId?.email || ''
         const rawVendorPhone = data.vendorId?.mobile || data.vendorId?.phone || ''
 
@@ -2039,7 +2111,7 @@ function ProductManagement() {
           ? data.images
           : (data.image ? [data.image] : (product.images || [smartFallback]))
 
-        const formattedImages = rawImagesList.map(img => getFullImageUrl(img)).filter(Boolean)
+        const formattedImages = rawImagesList.map(img => getFullImageUrl(typeof img === 'string' ? img : img?.url)).filter(Boolean)
         const imagesList = formattedImages.length > 0 ? formattedImages : [smartFallback]
 
         // Load fresh reviews matching backend data
@@ -2059,6 +2131,7 @@ function ProductManagement() {
           price: rawPrice,
           discountPrice: rawDiscountPrice,
           stock: rawStock,
+          sales: data.sales ?? data.totalSales ?? product.sales ?? 0,
           sku: rawSku,
           color: rawColor,
           status: rawStatus,
@@ -2069,17 +2142,20 @@ function ProductManagement() {
           vendorPhone: rawVendorPhone,
           vendorId: data.vendorId,
           categoryId: data.categoryId,
-          deliveryTime: data.deliveryTime || data.estimatedDelivery || product.deliveryTime || (rawCategory.toLowerCase().includes('furniture') ? 'Delivery within 5–7 business days' : rawCategory.toLowerCase().includes('jewel') ? 'Delivery within 2–3 business days' : 'Delivery within 3–5 business days'),
-          returnPolicy: data.returnPolicy || product.returnPolicy || '7 Days Replacement',
+          deliveryTime: data.deliveryTime || data.estimatedDelivery || product.deliveryTime || '',
+          returnPolicy: data.returnPolicy || product.returnPolicy || '',
           images: imagesList,
           image: imagesList[0] || product.image,
         }))
       }
     } catch (err) {
+      if (viewReqId !== productViewRequestRef.current) return
       console.error('Failed to fetch product by ID:', err)
       setProductDetailsError(err?.response?.data?.message || err?.message || 'Failed to fetch product details')
     } finally {
-      setProductDetailsLoading(false)
+      if (viewReqId === productViewRequestRef.current) {
+        setProductDetailsLoading(false)
+      }
     }
   }
 
@@ -2087,6 +2163,14 @@ function ProductManagement() {
   const [searchQuery, setSearchQuery] = useState('')
   const [categoryFilter, setCategoryFilter] = useState('all')
   const [approvalFilter, setApprovalFilter] = useState('all')
+  const [sortBy, setSortBy] = useState('newest')
+  const [datePreset, setDatePreset] = useState('all')
+  const [dateStart, setDateStart] = useState('')
+  const [dateEnd, setDateEnd] = useState('')
+  const [showDatePopover, setShowDatePopover] = useState(false)
+  const dateRangeRef = useRef(null)
+  const [sharingProduct, setSharingProduct] = useState(null)
+  const [shareCopied, setShareCopied] = useState(false)
   const [statusFilter, setStatusFilter] = useState(() => {
     try {
       const initial = sessionStorage.getItem('products_initial_filter')
@@ -2109,6 +2193,94 @@ function ProductManagement() {
       }
     } catch { }
   }, [])
+
+  useEffect(() => {
+    const handleOutsideDateClick = (e) => {
+      if (dateRangeRef.current && !dateRangeRef.current.contains(e.target)) {
+        setShowDatePopover(false)
+      }
+    }
+    if (showDatePopover) {
+      document.addEventListener('mousedown', handleOutsideDateClick)
+    }
+    return () => document.removeEventListener('mousedown', handleOutsideDateClick)
+  }, [showDatePopover])
+
+  const handleProductDatePreset = (preset) => {
+    setDatePreset(preset)
+    const now = new Date()
+    const pad = (n) => String(n).padStart(2, '0')
+    const todayStr = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
+    if (preset === 'all') {
+      setDateStart('')
+      setDateEnd('')
+    } else if (preset === 'today') {
+      setDateStart(todayStr)
+      setDateEnd(todayStr)
+    } else if (preset === 'last7') {
+      const d7 = new Date()
+      d7.setDate(d7.getDate() - 6)
+      setDateStart(`${d7.getFullYear()}-${pad(d7.getMonth() + 1)}-${pad(d7.getDate())}`)
+      setDateEnd(todayStr)
+    } else if (preset === 'thisMonth') {
+      setDateStart(`${now.getFullYear()}-${pad(now.getMonth() + 1)}-01`)
+      setDateEnd(todayStr)
+    }
+    setCurrentPage(1)
+  }
+
+  const getProductDateRangeLabel = () => {
+    if (datePreset === 'today') return 'Today'
+    if (datePreset === 'last7') return 'Last 7 Days'
+    if (datePreset === 'thisMonth') return 'This Month'
+    if (dateStart && dateEnd) return `${dateStart} - ${dateEnd}`
+    if (dateStart) return `From ${dateStart}`
+    if (dateEnd) return `Until ${dateEnd}`
+    return 'Date Range'
+  }
+
+  const isDateRangeActive = Boolean(dateStart || dateEnd || datePreset !== 'all')
+
+  const getShareUrl = (product) => {
+    const pid = product?._id || product?.id || ''
+    return `${window.location.origin}/product/${encodeURIComponent(String(pid))}`
+  }
+
+  const handleOpenShare = (product) => {
+    setShareCopied(false)
+    setSharingProduct(product)
+  }
+
+  const handleCopyShareLink = async (product) => {
+    const url = getShareUrl(product)
+    try {
+      await navigator.clipboard.writeText(url)
+      setShareCopied(true)
+      showToast('Product link copied to clipboard!', 'success')
+      setTimeout(() => setShareCopied(false), 2000)
+    } catch {
+      showToast('Could not copy link automatically. Copy from the input box.', 'error')
+    }
+  }
+
+  const handleNativeShare = async (product) => {
+    const url = getShareUrl(product)
+    const pricing = getProductPricingSummary(product)
+    const priceLabel = pricing.discountPrice !== null ? `₹${pricing.discountPrice.toLocaleString('en-IN')}` : ''
+    if (navigator.share) {
+      try {
+        await navigator.share({
+          title: product.productName || 'Product',
+          text: `${product.productName || 'Check out this product'}${priceLabel ? ` - ${priceLabel}` : ''}`,
+          url
+        })
+      } catch {
+        // User dismissed share sheet
+      }
+    } else {
+      handleCopyShareLink(product)
+    }
+  }
 
   // Keep the dashboard cache aligned with the API's unfiltered summary.
   useEffect(() => {
@@ -2141,7 +2313,10 @@ function ProductManagement() {
         ...(statusFilter !== 'all'
           ? { status: statusFilter === 'out-of-stock' ? 'OUT_OF_STOCK' : statusFilter.toUpperCase() }
           : {}),
-        ...(approvalFilter !== 'all' ? { approvalStatus: approvalFilter } : {})
+        ...(approvalFilter !== 'all' ? { approvalStatus: approvalFilter } : {}),
+        ...(sortBy && sortBy !== 'newest' ? { sortBy } : {}),
+        ...(dateStart ? { startDate: dateStart } : {}),
+        ...(dateEnd ? { endDate: dateEnd } : {})
       })
 
       const { products: productsData, pagination, summary } = extractProductsResponse(res)
@@ -2190,7 +2365,7 @@ function ProductManagement() {
     } finally {
       if (requestId === productsRequestRef.current) setLoading(false)
     }
-  }, [approvalFilter, categoryFilter, currentPage, itemsPerPage, searchQuery, statusFilter])
+  }, [approvalFilter, categoryFilter, currentPage, dateEnd, dateStart, itemsPerPage, searchQuery, sortBy, statusFilter])
 
   const fetchUnfilteredProductStats = useCallback(async () => {
     const requestId = ++productStatsRequestRef.current
@@ -2198,32 +2373,22 @@ function ProductManagement() {
       requireSuperAdminSession()
       const limit = 100
       const firstResponse = await getAllProducts({ page: 1, limit })
-      const firstProducts = firstResponse?.data?.products
-      const firstPagination = firstResponse?.data?.pagination
+      const { products: firstProducts, pagination: firstPagination } = extractProductsResponse(firstResponse)
       if (!Array.isArray(firstProducts) || !firstPagination || typeof firstPagination !== 'object') {
         throw new Error('The Products API returned an unexpected response for unfiltered statistics.')
       }
-      const rawTotal = firstPagination.totalProducts
+      const rawTotal = firstPagination.totalProducts ?? firstPagination.total ?? firstProducts.length
       const totalProducts = Number(rawTotal)
-      const totalPages = Number(firstPagination.totalPages)
-      if (
-        rawTotal === null ||
-        rawTotal === undefined ||
-        rawTotal === '' ||
-        !Number.isFinite(totalProducts) ||
-        totalProducts < 0 ||
-        !Number.isFinite(totalPages) ||
-        totalPages < 0
-      ) {
+      const totalPages = Number(firstPagination.totalPages ?? 1)
+      if (!Number.isFinite(totalProducts) || totalProducts < 0 || !Number.isFinite(totalPages) || totalPages < 0) {
         throw new Error('The Products API did not return valid unfiltered pagination totals.')
       }
 
       const allProducts = [...firstProducts]
       for (let page = 2; page <= totalPages; page += 1) {
         const response = await getAllProducts({ page, limit })
-        const products = response?.data?.products
-        const pagination = response?.data?.pagination
-        if (!Array.isArray(products) || !pagination || typeof pagination !== 'object') {
+        const { products } = extractProductsResponse(response)
+        if (!Array.isArray(products)) {
           throw new Error(`The Products API returned an unexpected response for page ${page}.`)
         }
         allProducts.push(...products)
@@ -2649,8 +2814,11 @@ function ProductManagement() {
         const prodId = editingProduct._id || editingProduct.id
         const updatePayload = {
           productName: formData.name.trim(),
+          name: formData.name.trim(),
           price: Number(formData.price),
           stock: Number(formData.stock) || 0,
+          status: nextStatus === 'active' ? 'ACTIVE' : (nextStatus === 'out-of-stock' ? 'OUT_OF_STOCK' : 'INACTIVE'),
+          isActive: Boolean(formData.isActive)
         }
         if (formData.sku) {
           updatePayload.sku = formData.sku.trim()
@@ -2670,15 +2838,34 @@ function ProductManagement() {
         if (formData.returnPolicy) {
           updatePayload.returnPolicy = formData.returnPolicy.trim()
         }
+        if (formData.deliveryTime) {
+          updatePayload.deliveryTime = formData.deliveryTime.trim()
+        }
+        if (formData.tag) {
+          updatePayload.tag = formData.tag.trim()
+          updatePayload.tags = formData.tag.split(',').map(t => t.trim()).filter(Boolean)
+        }
+        if (formData.categoryId) {
+          updatePayload.categoryId = formData.categoryId
+        }
+        if (formData.category) {
+          updatePayload.category = formData.category
+        }
+        if (formData.vendorId) {
+          updatePayload.vendorId = formData.vendorId
+        }
+        if (formData.vendor) {
+          updatePayload.vendor = formData.vendor
+        }
+        if (imagesToSave.length > 0) {
+          updatePayload.images = imagesToSave
+          updatePayload.image = primaryImage
+        }
 
         // Call PUT /api/superadmin/products/:id if it's a valid 24-character hex MongoDB ID
         const isValidMongoId = typeof prodId === 'string' && /^[0-9a-fA-F]{24}$/.test(prodId)
         if (isValidMongoId) {
-          try {
-            await updateProduct(prodId, updatePayload)
-          } catch (apiErr) {
-            console.warn('Update product API note (persisting update locally):', apiErr?.response?.data?.message || apiErr?.message)
-          }
+          await updateProduct(prodId, updatePayload)
         }
 
         // Update local products state
@@ -2701,8 +2888,8 @@ function ProductManagement() {
               desc: formData.desc.trim(),
               description: formData.desc.trim(),
               tag: formData.tag.trim(),
-              returnPolicy: formData.returnPolicy.trim() || '7 Days Replacement',
-              deliveryTime: formData.deliveryTime ? formData.deliveryTime.trim() : (p.deliveryTime || 'Delivery within 3–5 business days'),
+              returnPolicy: formData.returnPolicy.trim() || '',
+              deliveryTime: formData.deliveryTime ? formData.deliveryTime.trim() : (p.deliveryTime || ''),
               status: nextStatus,
               image: primaryImage,
               images: imagesToSave
@@ -2717,40 +2904,8 @@ function ProductManagement() {
         })
         setProductsList(updatedProducts)
 
-        // Save in custom products storage (guaranteeing that SKU and custom product details are always persisted)
-        const storedCustom = getStoredCustomProducts()
-        const existsInCustom = storedCustom.some(p => p.id === editingProduct.id || p._id === prodId)
-        let updatedCustom = []
-        if (existsInCustom) {
-          updatedCustom = storedCustom.map(p => (p.id === editingProduct.id || p._id === prodId) ? (targetUpdatedProduct || {
-            ...p,
-            name: formData.name.trim(),
-            productName: formData.name.trim(),
-            brand: formData.brand.trim(),
-            brandName: formData.brand.trim(),
-            color: formData.color.trim() || 'N/A',
-            price: formData.price,
-            discountPrice: formData.discountPrice ? Number(formData.discountPrice) : null,
-            stock: parseInt(formData.stock) || 0,
-            sku: formData.sku.trim() || p.sku,
-            category: formData.category,
-            vendor: formData.vendor || p.vendor,
-            desc: formData.desc.trim(),
-            description: formData.desc.trim(),
-            tag: formData.tag.trim(),
-            returnPolicy: formData.returnPolicy.trim() || '7 Days Replacement',
-            deliveryTime: formData.deliveryTime ? formData.deliveryTime.trim() : (p.deliveryTime || 'Delivery within 3–5 business days'),
-            status: nextStatus,
-            image: primaryImage,
-            images: imagesToSave
-          }) : p)
-        } else if (targetUpdatedProduct) {
-          updatedCustom = [targetUpdatedProduct, ...storedCustom]
-        } else {
-          updatedCustom = storedCustom
-        }
-        saveCustomProducts(updatedCustom)
         showToast('Product updated successfully.', 'success')
+        await fetchProducts()
         await fetchUnfilteredProductStats()
       } else {
         // =========================================================================
@@ -3141,26 +3296,80 @@ function ProductManagement() {
   const pageLimit = Number(paginationData.limit) || itemsPerPage
   const displayedPage = Number(paginationData.currentPage) || currentPage
   const startIndex = (displayedPage - 1) * pageLimit
-  // Filter products list
-  const filteredProducts = productsList.filter((product) => {
-    const matchesSearch =
-      (product.name || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (product.productName || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (product.vendor || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (product.sku || '').toLowerCase().includes(searchQuery.toLowerCase())
-    const matchesCategory =
-      categoryFilter === 'all'
-        ? true
-        : getCanonicalCategoryKey(product.category) === getCanonicalCategoryKey(categoryFilter)
-    const matchesStatus =
-      statusFilter === 'all' ? true : (product.status || '').trim().toLowerCase() === statusFilter.trim().toLowerCase()
-    const rawApproval = String(product.approvalStatus || product.adminApprovalStatus || '').trim().toLowerCase()
-    const approval = ['pending', 'approved', 'rejected'].includes(rawApproval)
-      ? rawApproval
-      : (['pending', 'approved', 'rejected'].includes(String(product.status || '').trim().toLowerCase()) ? String(product.status).trim().toLowerCase() : '')
-    const matchesApproval = approvalFilter === 'all' || approval === approvalFilter
-    return matchesSearch && matchesCategory && matchesStatus && matchesApproval
-  })
+  // Filter & sort products list
+  const filteredProducts = useMemo(() => {
+    const filtered = productsList.filter((product) => {
+      const matchesSearch =
+        (product.name || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
+        (product.productName || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
+        (product.vendor || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
+        (product.sku || '').toLowerCase().includes(searchQuery.toLowerCase())
+      const selectedCatOpt = categoryFilter !== 'all'
+        ? categoryFilterOptions.find(opt => String(opt.id) === String(categoryFilter))
+        : null
+      const matchesCategory =
+        categoryFilter === 'all'
+          ? true
+          : (
+              String(product.categoryRefId || product.categoryId?._id || product.categoryId || '') === String(categoryFilter) ||
+              getCanonicalCategoryKey(product.category) === getCanonicalCategoryKey(selectedCatOpt?.name || categoryFilter)
+            )
+      const matchesStatus =
+        statusFilter === 'all' ? true : (product.status || '').trim().toLowerCase() === statusFilter.trim().toLowerCase()
+      const rawApproval = String(product.approvalStatus || product.adminApprovalStatus || '').trim().toLowerCase()
+      const approval = ['pending', 'approved', 'rejected'].includes(rawApproval)
+        ? rawApproval
+        : (['pending', 'approved', 'rejected'].includes(String(product.status || '').trim().toLowerCase()) ? String(product.status).trim().toLowerCase() : '')
+      const matchesApproval = approvalFilter === 'all' || approval === approvalFilter
+
+      let matchesDate = true
+      if (isDateRangeActive) {
+        const ts = getProductTimestamp(product)
+        if (!ts) {
+          matchesDate = false
+        } else {
+          if (dateStart) {
+            const startMs = new Date(`${dateStart}T00:00:00`).getTime()
+            if (!Number.isNaN(startMs) && ts < startMs) matchesDate = false
+          }
+          if (dateEnd) {
+            const endMs = new Date(`${dateEnd}T23:59:59.999`).getTime()
+            if (!Number.isNaN(endMs) && ts > endMs) matchesDate = false
+          }
+        }
+      }
+
+      return matchesSearch && matchesCategory && matchesStatus && matchesApproval && matchesDate
+    })
+
+    const sorted = [...filtered]
+    sorted.sort((a, b) => {
+      if (sortBy === 'oldest') {
+        return getProductTimestamp(a) - getProductTimestamp(b)
+      }
+      if (sortBy === 'price_asc') {
+        const pa = getProductPricingSummary(a).discountPrice ?? 0
+        const pb = getProductPricingSummary(b).discountPrice ?? 0
+        return pa - pb
+      }
+      if (sortBy === 'price_desc') {
+        const pa = getProductPricingSummary(a).discountPrice ?? 0
+        const pb = getProductPricingSummary(b).discountPrice ?? 0
+        return pb - pa
+      }
+      if (sortBy === 'discount_desc') {
+        return getProductPricingSummary(b).discountPercent - getProductPricingSummary(a).discountPercent
+      }
+      if (sortBy === 'stock_asc') {
+        return (Number(a.stock) || 0) - (Number(b.stock) || 0)
+      }
+      if (sortBy === 'name_asc') {
+        return (a.productName || '').localeCompare(b.productName || '')
+      }
+      return getProductTimestamp(b) - getProductTimestamp(a)
+    })
+    return sorted
+  }, [productsList, searchQuery, categoryFilter, categoryFilterOptions, statusFilter, approvalFilter, isDateRangeActive, dateStart, dateEnd, sortBy])
 
   // Pagination index slicing
   const paginatedProducts = filteredProducts
@@ -3390,7 +3599,7 @@ function ProductManagement() {
             <h2>View Product</h2>
           </div>
           {productDetailsLoading && (
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '13px', color: '#1976d2', fontWeight: '600' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '13px', color: 'var(--primary-color, #8b5cf6)', fontWeight: '600' }}>
               <RotateCw style={{ width: '15px', height: '15px', animation: 'spin 1s linear infinite' }} />
               <span>Fetching live product details...</span>
             </div>
@@ -3662,10 +3871,10 @@ function ProductManagement() {
                 </div>
                 <div className="product-prop-row">
                   <span className="product-prop-left">
-                    <Truck style={{ width: '15px', height: '15px', color: '#16a34a' }} />
+                    <Truck style={{ width: '15px', height: '15px', color: 'var(--primary-color, #8b5cf6)' }} />
                     Expected Delivery
                   </span>
-                  <span className="product-prop-value" style={{ color: '#15803d', fontWeight: '700' }}>
+                  <span className="product-prop-value" style={{ color: 'var(--primary-dark, #6d28d9)', fontWeight: '700' }}>
                     {viewedProduct.deliveryTime || 'Delivery within 3–5 business days'}
                   </span>
                 </div>
@@ -3717,7 +3926,7 @@ function ProductManagement() {
                 </button>
               </div>
               <div style={{ display: 'flex', alignItems: 'baseline', gap: '12px' }}>
-                <div style={{ fontSize: '22px', fontWeight: '800', color: '#8e24aa', fontFamily: 'var(--admin-font)' }}>
+                <div style={{ fontSize: '22px', fontWeight: '800', color: 'var(--primary-color, #8b5cf6)', fontFamily: 'var(--admin-font)' }}>
                   ₹ {parseInt(viewedProduct.discountPrice !== null && viewedProduct.discountPrice !== undefined ? viewedProduct.discountPrice : viewedProduct.price).toLocaleString()}
                 </div>
                 {viewedProduct.discountPrice !== null && viewedProduct.discountPrice !== undefined && Number(viewedProduct.discountPrice) < Number(viewedProduct.price) && (
@@ -3762,7 +3971,7 @@ function ProductManagement() {
                 <span style={{ fontSize: '12px', color: '#64748b', fontFamily: 'var(--admin-font)' }}>
                   ({reviewsStats.totalReviews} {reviewsStats.totalReviews === 1 ? 'review' : 'reviews'})
                 </span>
-                <span style={{ fontSize: '11px', color: '#8e24aa', fontWeight: '700', marginLeft: '4px', fontFamily: 'var(--admin-font)' }}>
+                <span style={{ fontSize: '11px', color: 'var(--primary-color, #8b5cf6)', fontWeight: '700', marginLeft: '4px', fontFamily: 'var(--admin-font)' }}>
                   • View Feedback ↓
                 </span>
               </div>
@@ -3775,8 +3984,8 @@ function ProductManagement() {
                   gap: '14px',
                   padding: '12px 16px',
                   borderRadius: '10px',
-                  backgroundColor: '#f0fdf4',
-                  border: '1px solid #bbf7d0',
+                  backgroundColor: 'var(--primary-soft, #ede9fe)',
+                  border: '1px solid var(--primary-light, #d8c2ff)',
                   marginTop: '4px'
                 }}
               >
@@ -3785,11 +3994,12 @@ function ProductManagement() {
                     width: '38px',
                     height: '38px',
                     borderRadius: '8px',
-                    backgroundColor: '#dcfce7',
+                    backgroundColor: '#ffffff',
+                    border: '1px solid var(--primary-light, #d8c2ff)',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
-                    color: '#16a34a',
+                    color: 'var(--primary-color, #8b5cf6)',
                     flexShrink: 0
                   }}
                 >
@@ -3797,15 +4007,16 @@ function ProductManagement() {
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', flex: 1 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                    <span style={{ fontSize: '14px', fontWeight: '800', color: '#15803d', fontFamily: 'var(--admin-font)' }}>
+                    <span style={{ fontSize: '14px', fontWeight: '800', color: 'var(--primary-dark, #6d28d9)', fontFamily: 'var(--admin-font)' }}>
                       {viewedProduct.deliveryTime || 'Delivery within 3–5 business days'}
                     </span>
                     <span
                       style={{
                         fontSize: '11px',
                         fontWeight: '700',
-                        color: '#16a34a',
-                        backgroundColor: '#dcfce7',
+                        color: 'var(--primary-dark, #6d28d9)',
+                        backgroundColor: '#ffffff',
+                        border: '1px solid var(--primary-light, #d8c2ff)',
                         padding: '2px 8px',
                         borderRadius: '12px',
                         display: 'inline-flex',
@@ -3816,7 +4027,7 @@ function ProductManagement() {
                       <Clock style={{ width: '10px', height: '10px' }} /> Fast Delivery
                     </span>
                   </div>
-                  <span style={{ fontSize: '12px', color: '#4b5563', fontFamily: 'var(--admin-font)' }}>
+                  <span style={{ fontSize: '12px', color: 'var(--text-muted, #64748b)', fontFamily: 'var(--admin-font)' }}>
                     Doorstep delivery with real-time courier tracking & live updates.
                   </span>
                 </div>
@@ -3836,7 +4047,7 @@ function ProductManagement() {
                 <span className="prod-stats-label">Stock</span>
               </div>
               <div className="prod-stats-card">
-                <span className="prod-stats-value">{viewedProduct.sales || 128}</span>
+                <span className="prod-stats-value">{viewedProduct.sales ?? 0}</span>
                 <span className="prod-stats-label">Sales</span>
               </div>
             </div>
@@ -3852,7 +4063,7 @@ function ProductManagement() {
                   <span style={{ fontSize: '12px', fontWeight: '600', color: 'var(--text-muted)', display: 'block', marginBottom: '8px', fontFamily: 'var(--admin-font)' }}>Tag</span>
                   <div className="tags-container" style={{ margin: 0 }}>
                     {tagPills.map((pill, idx) => (
-                      <span key={idx} className="tag-pill-badge" style={{ backgroundColor: '#e8f5e9', color: '#2e7d32', border: '1px solid #c8e6c9' }}>{pill}</span>
+                      <span key={idx} className="tag-pill-badge">{pill}</span>
                     ))}
                   </div>
                 </div>
@@ -3865,8 +4076,8 @@ function ProductManagement() {
                 <div>
                   <span style={{ fontSize: '12px', fontWeight: '600', color: 'var(--text-muted)', display: 'block', marginBottom: '4px', fontFamily: 'var(--admin-font)' }}>Expected Delivery Time</span>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <Truck style={{ width: '14px', height: '14px', color: '#16a34a' }} />
-                    <span style={{ fontSize: '13px', fontWeight: '700', color: '#15803d', fontFamily: 'var(--admin-font)' }}>
+                    <Truck style={{ width: '14px', height: '14px', color: 'var(--primary-color, #8b5cf6)' }} />
+                    <span style={{ fontSize: '13px', fontWeight: '700', color: 'var(--primary-dark, #6d28d9)', fontFamily: 'var(--admin-font)' }}>
                       {viewedProduct.deliveryTime || 'Delivery within 3–5 business days'}
                     </span>
                   </div>
@@ -3917,7 +4128,7 @@ function ProductManagement() {
           <div className="reviews-section-header">
             <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
               <div className="reviews-header-icon-box">
-                <Star style={{ width: '22px', height: '22px', color: '#059669', fill: '#059669' }} />
+                <Star style={{ width: '22px', height: '22px', color: 'var(--primary-color, #8b5cf6)', fill: 'var(--primary-color, #8b5cf6)' }} />
               </div>
               <div>
                 <h3 className="reviews-section-title">Customer Reviews & Ratings</h3>
@@ -4074,7 +4285,7 @@ function ProductManagement() {
                   </button>
                   <button
                     type="submit"
-                    style={{ padding: '8px 18px', borderRadius: '6px', border: 'none', background: '#0f172a', color: '#ffffff', fontSize: '13px', fontWeight: '700', cursor: 'pointer' }}
+                    style={{ padding: '8px 18px', borderRadius: '6px', border: 'none', background: 'var(--primary-color, #8b5cf6)', color: '#ffffff', fontSize: '13px', fontWeight: '700', cursor: 'pointer' }}
                   >
                     Submit Review
                   </button>
@@ -4125,7 +4336,7 @@ function ProductManagement() {
                           className="rating-fill"
                           style={{
                             width: `${pct}%`,
-                            backgroundColor: star >= 4 ? '#10b981' : star === 3 ? '#f59e0b' : '#ef4444',
+                            backgroundColor: star >= 4 ? 'var(--primary-color, #8b5cf6)' : star === 3 ? '#f59e0b' : '#ef4444',
                           }}
                         />
                       </div>
@@ -4705,7 +4916,9 @@ function ProductManagement() {
               className="btn-save-green"
               disabled={formLoading}
             >
-              {formLoading ? 'Creating Product...' : 'Save Product'}
+              {formLoading
+                ? (editingProduct ? 'Saving Changes...' : 'Creating Product...')
+                : (editingProduct ? 'Save Changes' : 'Save Product')}
             </button>
           </div>
         </form>
@@ -5080,6 +5293,128 @@ function ProductManagement() {
               </select>
               <ChevronDown className="product-filter-chevron" style={{ position: 'absolute', right: '10px', pointerEvents: 'none', width: '14px', height: '14px', color: '#64748b' }} />
             </div>
+
+            {/* Sort By Dropdown */}
+            <div className="product-filter-select-wrapper" style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+              <select
+                className="status-select sort-select-input"
+                value={sortBy}
+                onChange={(e) => {
+                  setSortBy(e.target.value)
+                  setCurrentPage(1)
+                }}
+                aria-label="Sort products"
+                title="Sort products"
+              >
+                <option value="newest">Newest</option>
+                <option value="oldest">Oldest</option>
+                <option value="price_asc">Price: Low to High</option>
+                <option value="price_desc">Price: High to Low</option>
+                <option value="discount_desc">Highest Discount</option>
+                <option value="stock_asc">Lowest Stock</option>
+                <option value="name_asc">Name: A to Z</option>
+              </select>
+              <ChevronDown className="product-filter-chevron" style={{ position: 'absolute', right: '10px', pointerEvents: 'none', width: '14px', height: '14px', color: '#64748b' }} />
+            </div>
+
+            {/* Date Range Filter */}
+            <div className="product-date-range-wrapper" ref={dateRangeRef}>
+              <button
+                type="button"
+                className={`product-date-range-btn ${isDateRangeActive ? 'active' : ''}`}
+                onClick={() => setShowDatePopover(prev => !prev)}
+                title="Filter by Date Range"
+              >
+                <Calendar size={15} />
+                <span>{getProductDateRangeLabel()}</span>
+                {isDateRangeActive ? (
+                  <span
+                    className="product-date-clear-icon"
+                    role="button"
+                    aria-label="Clear date range"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      handleProductDatePreset('all')
+                      setShowDatePopover(false)
+                    }}
+                  >
+                    <X size={13} />
+                  </span>
+                ) : (
+                  <ChevronDown size={14} style={{ color: '#64748b' }} />
+                )}
+              </button>
+
+              {showDatePopover && (
+                <div className="product-date-popover" onClick={(e) => e.stopPropagation()}>
+                  <div className="product-date-presets">
+                    {[
+                      { id: 'all', label: 'All Dates' },
+                      { id: 'today', label: 'Today' },
+                      { id: 'last7', label: 'Last 7 Days' },
+                      { id: 'thisMonth', label: 'This Month' }
+                    ].map(p => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        className={`product-date-chip ${datePreset === p.id ? 'active' : ''}`}
+                        onClick={() => {
+                          handleProductDatePreset(p.id)
+                          if (p.id !== 'all') setShowDatePopover(false)
+                        }}
+                      >
+                        {p.label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="product-date-inputs">
+                    <label>
+                      From
+                      <input
+                        type="date"
+                        value={dateStart}
+                        onChange={(e) => {
+                          setDateStart(e.target.value)
+                          setDatePreset('custom')
+                          setCurrentPage(1)
+                        }}
+                      />
+                    </label>
+                    <label>
+                      To
+                      <input
+                        type="date"
+                        value={dateEnd}
+                        onChange={(e) => {
+                          setDateEnd(e.target.value)
+                          setDatePreset('custom')
+                          setCurrentPage(1)
+                        }}
+                      />
+                    </label>
+                  </div>
+                  <div className="product-date-popover-footer">
+                    <button
+                      type="button"
+                      className="product-date-reset-btn"
+                      onClick={() => {
+                        handleProductDatePreset('all')
+                        setShowDatePopover(false)
+                      }}
+                    >
+                      Clear
+                    </button>
+                    <button
+                      type="button"
+                      className="product-date-apply-btn"
+                      onClick={() => setShowDatePopover(false)}
+                    >
+                      Apply
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         </div>
 
@@ -5093,15 +5428,19 @@ function ProductManagement() {
                 <th>Product Name</th>
                 <th>Vendor</th>
                 <th>Category</th>
+                <th>Actual Price</th>
+                <th>Discount %</th>
+                <th>Discount Price</th>
+                <th>Stock</th>
                 <th>Status</th>
                 <th>Approval</th>
-                <th style={{ width: '220px', textAlign: 'center' }}>Actions</th>
+                <th style={{ width: '260px', textAlign: 'center' }}>Actions</th>
               </tr>
             </thead>
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan="8" style={{ textAlign: 'center', padding: '40px', color: '#64748b' }}>
+                  <td colSpan="12" style={{ textAlign: 'center', padding: '40px', color: '#64748b' }}>
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '10px' }}>
                       <RotateCw style={{ width: '18px', height: '18px', animation: 'spin 1s linear infinite' }} />
                       <span>Loading products...</span>
@@ -5109,7 +5448,10 @@ function ProductManagement() {
                   </td>
                 </tr>
               ) : paginatedProducts.length > 0 ? (
-                paginatedProducts.map((product) => (
+                paginatedProducts.map((product) => {
+                  const pricing = getProductPricingSummary(product)
+                  const stockVal = product.stock !== '' && product.stock !== undefined && product.stock !== null ? Number(product.stock) : null
+                  return (
                   <tr key={product._id}>
                     <td style={{ textAlign: 'center', fontWeight: '500', color: '#64748b' }}>{product.serialNumber ?? '—'}</td>
                     <td>
@@ -5141,6 +5483,20 @@ function ProductManagement() {
                     </td>
                     <td>{product.vendorName || '—'}</td>
                     <td>{product.categoryName || '—'}</td>
+                    <td style={{ fontWeight: '700', whiteSpace: 'nowrap', color: 'var(--text-dark, #0f172a)' }}>
+                      {pricing.actualPrice !== null ? `₹${pricing.actualPrice.toLocaleString('en-IN')}` : '—'}
+                    </td>
+                    <td>
+                      <span className={`product-discount-pct-badge ${pricing.discountPercent > 0 ? '' : 'none'}`}>
+                        {pricing.discountPercent}%
+                      </span>
+                    </td>
+                    <td style={{ fontWeight: '700', whiteSpace: 'nowrap', color: 'var(--text-dark, #0f172a)' }}>
+                      {pricing.discountPrice !== null ? `₹${pricing.discountPrice.toLocaleString('en-IN')}` : '—'}
+                    </td>
+                    <td style={{ fontWeight: '600', whiteSpace: 'nowrap', color: stockVal === 0 ? '#dc2626' : 'var(--text-dark, #0f172a)' }}>
+                      {stockVal !== null && !Number.isNaN(stockVal) ? stockVal : '—'}
+                    </td>
                     <td>
                       <button
                         type="button"
@@ -5196,6 +5552,15 @@ function ProductManagement() {
                     </td>
                     <td style={{ textAlign: 'center' }}>
                       <div className="action-icon-group">
+                        <button
+                          type="button"
+                          className="product-share-btn"
+                          title="Share Product"
+                          onClick={() => handleOpenShare(product)}
+                        >
+                          <Share2 size={14} />
+                          <span>Share</span>
+                        </button>
                         {(() => {
                           const approvalValue = String(product.approvalStatus || '').toLowerCase()
                           const productStatus = String(product.status || '').toLowerCase()
@@ -5254,10 +5619,11 @@ function ProductManagement() {
                       </div>
                     </td>
                   </tr>
-                ))
+                  )
+                })
               ) : (
                 <tr>
-                  <td colSpan="8" style={{ textAlign: 'center', padding: '60px 20px', color: '#64748b' }}>
+                  <td colSpan="12" style={{ textAlign: 'center', padding: '60px 20px', color: '#64748b' }}>
                     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '8px' }}>
                       <Search style={{ width: '42px', height: '42px', color: '#94a3b8', strokeWidth: 1.5, marginBottom: '4px' }} />
                       <div style={{ fontSize: '16px', fontWeight: '700', color: '#1e293b' }}>{fetchError ? 'Products could not be loaded' : 'No products found'}</div>
@@ -5442,6 +5808,78 @@ function ProductManagement() {
           </form>
         </div>
       )}
+
+      {/* Share Product Modal */}
+      {sharingProduct && (() => {
+        const shareUrl = getShareUrl(sharingProduct)
+        const pricing = getProductPricingSummary(sharingProduct)
+        const shareText = `${sharingProduct.productName || 'Product'}${pricing.discountPrice !== null ? ` — ₹${pricing.discountPrice.toLocaleString('en-IN')}` : ''}${pricing.discountPercent > 0 ? ` (${pricing.discountPercent}% OFF)` : ''} ${shareUrl}`
+        return (
+          <div className="modal-overlay" onClick={() => setSharingProduct(null)}>
+            <div className="product-share-modal" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-labelledby="product-share-title">
+              <div className="product-share-modal-header">
+                <h3 id="product-share-title">
+                  <Share2 size={18} style={{ color: 'var(--primary-color, #8b5cf6)' }} />
+                  <span>Share Product</span>
+                </h3>
+                <button type="button" className="btn-modal-close" onClick={() => setSharingProduct(null)} aria-label="Close share dialog">
+                  <X size={16} />
+                </button>
+              </div>
+
+              <div className="product-share-preview">
+                <img
+                  src={getFullImageUrl(sharingProduct.image)}
+                  alt={sharingProduct.productName || 'Product'}
+                  onError={(e) => { e.currentTarget.style.display = 'none' }}
+                />
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div style={{ fontSize: '14px', fontWeight: 700, color: 'var(--text-dark, #0f172a)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    {sharingProduct.productName || 'Product'}
+                  </div>
+                  <div style={{ fontSize: '12px', color: 'var(--text-muted, #64748b)', marginTop: '2px' }}>
+                    {sharingProduct.categoryName || 'General'}
+                    {pricing.discountPrice !== null && ` • ₹${pricing.discountPrice.toLocaleString('en-IN')}`}
+                    {pricing.discountPercent > 0 && ` (${pricing.discountPercent}% OFF)`}
+                  </div>
+                </div>
+              </div>
+
+              <div className="product-share-link-box">
+                <Link2 size={15} style={{ color: 'var(--primary-color, #8b5cf6)', flexShrink: 0 }} />
+                <input type="text" readOnly value={shareUrl} aria-label="Product share link" onClick={(e) => e.currentTarget.select()} />
+                <button type="button" className="product-share-copy-btn" onClick={() => handleCopyShareLink(sharingProduct)}>
+                  {shareCopied ? <Check size={14} /> : <Copy size={14} />}
+                  <span>{shareCopied ? 'Copied' : 'Copy'}</span>
+                </button>
+              </div>
+
+              <div className="product-share-channels">
+                <a
+                  className="product-share-channel-btn"
+                  href={`https://wa.me/?text=${encodeURIComponent(shareText)}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  <ExternalLink size={14} />
+                  <span>WhatsApp</span>
+                </a>
+                <a
+                  className="product-share-channel-btn"
+                  href={`mailto:?subject=${encodeURIComponent(sharingProduct.productName || 'Product')}&body=${encodeURIComponent(shareText)}`}
+                >
+                  <Mail size={14} />
+                  <span>Email</span>
+                </a>
+                <button type="button" className="product-share-channel-btn" onClick={() => handleNativeShare(sharingProduct)}>
+                  <Share2 size={14} />
+                  <span>More Apps</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )
+      })()}
     </div>
   )
 }

@@ -576,6 +576,7 @@ function VendorsManagement({ onNavigateToPlans }) {
   const [fetchError, setFetchError] = useState(null)
   const [toastMessage, setToastMessage] = useState(null)
   const vendorFetchRequestRef = useRef(0)
+  const vendorViewRequestRef = useRef(0)
 
   // Single Vendor Details View Data & State (GET /api/superadmin/vendors/:id)
   const [viewedVendor, setViewedVendor] = useState(null)
@@ -1054,80 +1055,27 @@ function VendorsManagement({ onNavigateToPlans }) {
       ? (typeof v.revenue === 'number' ? `₹${v.revenue.toLocaleString()}` : v.revenue)
       : (v.totalRevenue !== undefined ? (typeof v.totalRevenue === 'number' ? `₹${v.totalRevenue.toLocaleString()}` : v.totalRevenue) : '₹0')
 
-    // 1. Approval: Check superadmin's explicit cloud and local overrides FIRST so manual actions persist across all devices!
-    const approvalOverrides = { ...getStoredVendorApprovalOverrides(), ...cachedCloudSync.approvals }
-    const matchApprovalKey = (key) => {
-      if (!key) return null
-      const s = String(key)
-      return approvalOverrides[s] || approvalOverrides[s.toLowerCase()] || null
-    }
-
-    const overrideApproval =
-      matchApprovalKey(rawId) ||
-      matchApprovalKey(userId) ||
-      matchApprovalKey(vendorId) ||
-      matchApprovalKey(v._id) ||
-      matchApprovalKey(v.id) ||
-      (v.email && v.email !== 'N/A' && matchApprovalKey(v.email)) ||
-      matchApprovalKey(rawShopName) ||
-      matchApprovalKey(rawName)
+    // 1. Approval: read live API fields directly
+    const approvalVal = (
+      v.approvalStatus ||
+      v.approval ||
+      v.verificationStatus ||
+      v.vendorApproval ||
+      (v.isApproved !== undefined ? (v.isApproved ? 'Approved' : 'Pending') : '') ||
+      (v.isVerified !== undefined ? (v.isVerified ? 'Approved' : 'Pending') : '') ||
+      ''
+    ).toString().toLowerCase()
 
     let rawApproval = 'pending'
-    if (overrideApproval) {
-      rawApproval = overrideApproval.toLowerCase()
-    } else {
-      const approvalVal = (
-        v.approvalStatus ||
-        v.approval ||
-        v.verificationStatus ||
-        v.vendorApproval ||
-        (v.isApproved !== undefined ? (v.isApproved ? 'Approved' : 'Pending') : '') ||
-        (v.isVerified !== undefined ? (v.isVerified ? 'Approved' : 'Pending') : '') ||
-        ''
-      ).toString().toLowerCase()
-
-      if (approvalVal.includes('reject')) {
-        rawApproval = 'rejected'
-      } else if (approvalVal.includes('approve') || approvalVal === 'verified') {
-        rawApproval = 'approved'
-      } else if (approvalVal.includes('pending')) {
-        rawApproval = 'pending'
-      } else {
-        rawApproval = 'pending'
-      }
+    if (approvalVal.includes('reject')) {
+      rawApproval = 'rejected'
+    } else if (approvalVal.includes('approve') || approvalVal === 'verified') {
+      rawApproval = 'approved'
     }
 
-    // 2. Status: Check superadmin's explicit cloud and local overrides FIRST!
-    const statusOverrides = { ...getStoredVendorStatusOverrides(), ...cachedCloudSync.statuses }
-    const matchStatusKey = (key) => {
-      if (!key) return null
-      const s = String(key)
-      return statusOverrides[s] || statusOverrides[s.toLowerCase()] || null
-    }
-
-    const overrideStatus =
-      matchStatusKey(rawId) ||
-      matchStatusKey(userId) ||
-      matchStatusKey(vendorId) ||
-      matchStatusKey(v._id) ||
-      matchStatusKey(v.id) ||
-      (v.email && v.email !== 'N/A' && matchStatusKey(v.email)) ||
-      matchStatusKey(rawShopName) ||
-      matchStatusKey(rawName)
-
-    let rawStatus = 'active'
-    if (overrideStatus) {
-      rawStatus = overrideStatus.toLowerCase()
-    } else {
-      const statusVal = (v.userStatus || v.accountStatus || v.status || (v.isActive !== undefined ? (v.isActive ? 'Active' : 'Inactive') : '')).toString().toLowerCase()
-      if (statusVal === 'inactive' || v.isActive === false) {
-        rawStatus = 'inactive'
-      } else if (statusVal === 'active' || v.isActive === true) {
-        rawStatus = 'active'
-      } else {
-        rawStatus = 'active'
-      }
-    }
+    // 2. Status: read live API fields directly
+    const statusVal = (v.userStatus || v.accountStatus || v.status || (v.isActive !== undefined ? (v.isActive ? 'Active' : 'Inactive') : '')).toString().toLowerCase()
+    const rawStatus = (statusVal === 'inactive' || statusVal === 'suspended' || statusVal === 'blocked' || v.isActive === false) ? 'inactive' : 'active'
 
     const rawJoinedOn =
       v.joinedOn ??
@@ -1211,11 +1159,8 @@ function VendorsManagement({ onNavigateToPlans }) {
         throw new Error('The Vendor Management API returned an unexpected response.')
       }
 
-      if (!searchQuery && accountFilter === 'all') {
-        setSummary(payload.summary)
-      }
-
       if (requestId !== vendorFetchRequestRef.current) return
+      setSummary(payload.summary)
       setVendorsList(payload.vendors.map(mapVendorApiRecord))
       setTopVendors(payload.topVendorsBySales)
       setRecentRegistrations(payload.recentVendors)
@@ -1247,13 +1192,9 @@ function VendorsManagement({ onNavigateToPlans }) {
 
   // Fetch Single Vendor By ID, Products, and Orders (GET /api/superadmin/vendors/:id)
   const handleViewVendor = async (vendor) => {
-    const initialProducts = Array.isArray(vendor.productsList)
-      ? vendor.productsList
-      : (isApiLoaded ? [] : DEFAULT_DEMO_PRODUCTS)
-
-    const initialOrders = Array.isArray(vendor.ordersList)
-      ? vendor.ordersList
-      : (isApiLoaded ? [] : DEFAULT_DEMO_ORDERS)
+    const viewReqId = ++vendorViewRequestRef.current
+    const initialProducts = Array.isArray(vendor.productsList) ? vendor.productsList : []
+    const initialOrders = Array.isArray(vendor.ordersList) ? vendor.ordersList : []
 
     const initialProductCount = vendor.hasBackendProductCount
       ? Number(vendor.productCount ?? vendor.products ?? 0)
@@ -1297,8 +1238,10 @@ function VendorsManagement({ onNavigateToPlans }) {
       ]
 
       const [vendorRes, ordersRes, prodsRes, allProdsRes, allOrdersRes] = await Promise.allSettled(requests)
+      if (viewReqId !== vendorViewRequestRef.current) return
 
-      const data = vendorRes?.status === 'fulfilled' ? (vendorRes.value?.data || vendorRes.value?.vendor || vendorRes.value) : null
+      const rawVendorVal = vendorRes?.status === 'fulfilled' ? vendorRes.value : null
+      const data = rawVendorVal?.data?.vendor || rawVendorVal?.data || rawVendorVal?.vendor || (rawVendorVal && !rawVendorVal.success ? rawVendorVal : null)
       const directOrders = ordersRes?.status === 'fulfilled' ? extractApiList(ordersRes.value, ['orders']) : []
       const directProducts = prodsRes?.status === 'fulfilled' ? extractApiList(prodsRes.value, ['products']) : []
 
@@ -1316,7 +1259,7 @@ function VendorsManagement({ onNavigateToPlans }) {
 
       // Sum actual revenue from non-cancelled orders
       const realRevenue = combinedOrders
-        .filter(o => !String(o.status || '').toLowerCase().includes('cancel'))
+        .filter(o => !String(o.orderStatus || o.status || '').toLowerCase().includes('cancel'))
         .reduce((sum, o) => sum + calculateOrderAmount(o), 0)
 
       const formatted = data ? formatVendorItem(data, 0) : formatVendorItem(vendor, 0)
@@ -1324,34 +1267,32 @@ function VendorsManagement({ onNavigateToPlans }) {
       // Sanitize products so that category, name, price, stock, status are guaranteed strings/primitives
       const rawProductsList = (Array.isArray(combinedProducts) && combinedProducts.length > 0)
         ? combinedProducts
-        : (Array.isArray(initialProducts) && initialProducts.length > 0
-            ? initialProducts
-            : ((isApiLoaded || data) ? [] : DEFAULT_DEMO_PRODUCTS))
+        : (Array.isArray(initialProducts) ? initialProducts : [])
 
       const sanitizedProducts = rawProductsList.map((p, idx) => {
         const catName = typeof p.category === 'object' && p.category !== null
-          ? (p.category.name || p.category.title || p.category.slug || 'Furnitures')
+          ? (p.category.name || p.category.title || p.category.slug || '—')
           : (typeof p.categoryId === 'object' && p.categoryId !== null
-              ? (p.categoryId.name || p.categoryId.title || p.categoryId.slug || 'Furnitures')
-              : (typeof p.category === 'string' ? p.category : (typeof p.categoryName === 'string' ? p.categoryName : 'Furnitures')))
+              ? (p.categoryId.name || p.categoryId.title || p.categoryId.slug || '—')
+              : (typeof p.category === 'string' && p.category ? p.category : (typeof p.categoryName === 'string' && p.categoryName ? p.categoryName : '—')))
         const pName = typeof p.name === 'object' && p.name !== null
           ? (p.name.name || p.name.title || 'Product')
-          : (typeof p.name === 'string' ? p.name : (typeof p.productName === 'string' ? p.productName : 'Product'))
+          : (typeof p.title === 'string' ? p.title : (typeof p.name === 'string' ? p.name : (typeof p.productName === 'string' ? p.productName : 'Product')))
         const pPrice = typeof p.price === 'object' && p.price !== null
           ? (p.price.current || p.price.amount || 0)
           : (typeof p.price === 'number' || typeof p.price === 'string' ? Number(p.price) || 0 : 0)
         const rawStock = typeof p.stock === 'object' && p.stock !== null
           ? p.stock.quantity
-          : p.stock
+          : (p.stockQuantity ?? p.stock)
         const pStock = (rawStock !== undefined && rawStock !== null && !isNaN(Number(rawStock)))
           ? Math.max(0, Number(rawStock))
           : 0
         const pStatus = typeof p.status === 'object' && p.status !== null
           ? (p.status.name || (pStock > 0 ? 'active' : 'out-of-stock'))
           : (typeof p.status === 'string' ? p.status : (pStock > 0 ? 'active' : 'out-of-stock'))
-        const pImg = p.image || p.imageUrl || p.thumbnail || (Array.isArray(p.images) && p.images[0]) || (typeof p.images === 'string' ? p.images : '') || 'https://images.unsplash.com/photo-1555041469-a586c61ea9bc?auto=format&fit=crop&q=80&w=200'
-        const rawSku = p.sku || p.SKU || p._id || p.id || '6b002edc3790f5ed379f6f61'
-        const pSku = String(rawSku).startsWith('#') ? String(rawSku) : `#${rawSku}`
+        const pImg = p.image || p.imageUrl || p.thumbnail || (Array.isArray(p.images) && (p.images[0]?.url || p.images[0])) || (typeof p.images === 'string' ? p.images : '') || ''
+        const rawSku = p.sku || p.SKU || p._id || p.id || ''
+        const pSku = rawSku ? (String(rawSku).startsWith('#') ? String(rawSku) : `#${rawSku}`) : '—'
 
         return {
           ...p,
@@ -1365,42 +1306,44 @@ function VendorsManagement({ onNavigateToPlans }) {
           status: pStatus,
           image: pImg,
           sku: pSku,
-          createdAt: p.createdAt || p.createdDate || p.date || p.updatedAt || new Date().toISOString()
+          createdAt: p.createdAt || p.createdDate || p.date || p.updatedAt || null
         }
       })
 
       const rawOrdersList = (Array.isArray(combinedOrders) && combinedOrders.length > 0)
         ? combinedOrders
-        : (Array.isArray(initialOrders) && initialOrders.length > 0
-            ? initialOrders
-            : ((isApiLoaded || data) ? [] : DEFAULT_DEMO_ORDERS))
+        : (Array.isArray(initialOrders) ? initialOrders : [])
 
       const sanitizedOrders = rawOrdersList.map((o, idx) => {
-        const oId = typeof o.orderNo === 'string'
-          ? o.orderNo
-          : (typeof o.orderId === 'string'
-              ? o.orderId
-              : (typeof o._id === 'string'
-                  ? o._id
-                  : (typeof o.id === 'string'
-                      ? o.id
-                      : `#ORD-${idx + 1}`)))
-        const oStatus = typeof o.status === 'object' && o.status !== null
-          ? (o.status.name || o.status.title || 'Delivered')
-          : (typeof o.status === 'string' ? o.status : 'Delivered')
-        const custName = o.customerName || (typeof o.customer === 'object' ? (o.customer?.name || o.customer?.fullName) : (typeof o.user === 'object' ? (o.user?.name || o.user?.fullName) : 'Customer')) || `Customer ${idx + 1}`
-        const custEmail = o.customerEmail || (typeof o.customer === 'object' ? o.customer?.email : (typeof o.user === 'object' ? o.user?.email : 'customer@gmail.com')) || 'customer@gmail.com'
-        const custCity = o.customerCity || (typeof o.shippingAddress === 'object' ? o.shippingAddress?.city : 'Delhi') || 'India'
+        const oId = typeof o.orderNumber === 'string'
+          ? o.orderNumber
+          : (typeof o.orderNo === 'string'
+              ? o.orderNo
+              : (typeof o.orderId === 'string'
+                  ? o.orderId
+                  : (typeof o._id === 'string'
+                      ? o._id
+                      : (typeof o.id === 'string' ? o.id : `#ORD-${idx + 1}`))))
+        const oStatus = typeof o.orderStatus === 'string'
+          ? o.orderStatus
+          : (typeof o.status === 'object' && o.status !== null
+              ? (o.status.name || o.status.title || 'Pending')
+              : (typeof o.status === 'string' ? o.status : 'Pending'))
+        const custObj = o.customerId || o.customer || o.userId || o.user
+        const custName = o.customerName || (typeof custObj === 'object' && custObj !== null ? (custObj.fullName || custObj.name) : '') || '—'
+        const custEmail = o.customerEmail || (typeof custObj === 'object' && custObj !== null ? custObj.email : '') || '—'
+        const custCity = o.customerCity || (typeof o.shippingAddress === 'object' ? o.shippingAddress?.city : '') || '—'
         const oAmount = typeof o.totalAmount === 'number'
           ? o.totalAmount
           : (typeof o.amount === 'number'
               ? o.amount
-              : (!isNaN(Number(o.amount)) ? Number(o.amount) : calculateOrderAmount(o) || 25000))
-        const pMethod = o.paymentMethod || o.paymentMode || (typeof o.payment === 'object' ? o.payment?.method : 'UPI') || 'UPI'
-        const pStatus = o.paymentStatus || (typeof o.payment === 'object' ? o.payment?.status : 'Paid') || 'Paid'
-        const oImg = o.image || (Array.isArray(o.items) && o.items[0]?.image) || (Array.isArray(o.products) && o.products[0]?.image) || 'https://images.unsplash.com/photo-1555041469-a586c61ea9bc?auto=format&fit=crop&q=80&w=200'
-        const iCount = o.itemsCount || (Array.isArray(o.items) ? o.items.length : (Array.isArray(o.products) ? o.products.length : 1))
-        const iSummary = o.itemsSummary || (Array.isArray(o.items) && o.items[0]?.name ? `${o.items[0].name} + ${Math.max(0, iCount - 1)} more` : `${iCount} items`)
+              : (!isNaN(Number(o.amount)) && o.amount !== '' && o.amount !== null ? Number(o.amount) : calculateOrderAmount(o)))
+        const pMethod = o.paymentMethod || o.paymentMode || (typeof o.payment === 'object' ? o.payment?.method : '') || '—'
+        const pStatus = o.paymentStatus || (typeof o.payment === 'object' ? o.payment?.status : '') || '—'
+        const oImg = o.image || (Array.isArray(o.items) && (o.items[0]?.image || o.items[0]?.productId?.image)) || (Array.isArray(o.products) && o.products[0]?.image) || ''
+        const iCount = o.itemsCount || (Array.isArray(o.items) ? o.items.length : (Array.isArray(o.products) ? o.products.length : 0))
+        const firstItemName = o.items?.[0]?.productName || o.items?.[0]?.name || o.items?.[0]?.productId?.name || ''
+        const iSummary = o.itemsSummary || (firstItemName ? `${firstItemName}${iCount > 1 ? ` + ${iCount - 1} more` : ''}` : `${iCount} items`)
 
         return {
           ...o,
@@ -1418,7 +1361,7 @@ function VendorsManagement({ onNavigateToPlans }) {
           image: oImg,
           itemsCount: iCount,
           itemsSummary: iSummary,
-          createdAt: o.createdAt || o.createdDate || o.date || new Date().toISOString()
+          createdAt: o.createdAt || o.createdDate || o.date || null
         }
       })
 
@@ -1433,11 +1376,13 @@ function VendorsManagement({ onNavigateToPlans }) {
             ? Number(formatted.orderCount ?? 0)
             : (vendor.hasBackendOrderCount ? Number(vendor.orderCount ?? 0) : 0))
 
-      const finalRevenueStr = realRevenue > 0
-        ? `₹${realRevenue.toLocaleString('en-IN')}`
-        : (data?.revenue && !data.revenue.includes('96,780')
-          ? data.revenue
-          : (vendor.revenue || 'N/A'))
+      const finalRevenueStr = `₹${realRevenue.toLocaleString('en-IN')}`
+
+      const formattedAddress =
+        typeof formatted.address === 'string' && formatted.address !== 'N/A'
+          ? formatted.address
+          : (formatted.address?.fullAddress || vendor.address || 'N/A')
+      const resolvedJoinedOn = formatted.joinedOn !== 'N/A' ? formatted.joinedOn : (vendor.joinedOn || 'N/A')
 
       setViewedVendor(prev => ({
         ...(prev || {}),
@@ -1460,22 +1405,24 @@ function VendorsManagement({ onNavigateToPlans }) {
         totalOrders: finalOrderCount,
         ordersList: sanitizedOrders,
         productsList: sanitizedProducts,
-        revenue: finalRevenueStr,
+        revenue: realRevenue > 0 ? finalRevenueStr : (data?.revenue ? formatted.revenue : (vendor.revenue || '₹0')),
         approval: formatted.approval,
         status: formatted.status,
-        joinedOn: formatted.joinedOn,
-        address: typeof formatted.address === 'string' ? formatted.address : (formatted.address?.fullAddress || 'N/A'),
-        joinedOn: formatted.joinedOn !== 'N/A' ? formatted.joinedOn : (vendor.joinedOn || 'N/A'),
-        address: typeof formatted.address === 'string' ? formatted.address : (formatted.address?.fullAddress || '456, Business Bay, T. Nagar, Pune'),
+        joinedOn: resolvedJoinedOn,
+        address: formattedAddress,
         gst: typeof formatted.gst === 'string' ? formatted.gst : 'N/A',
         pan: typeof formatted.pan === 'string' ? formatted.pan : 'N/A',
         bizType: typeof formatted.bizType === 'string' ? formatted.bizType : 'Retail',
         avatar: formatted.avatar
       }))
     } catch (err) {
+      if (viewReqId !== vendorViewRequestRef.current) return
       console.warn('Failed to fetch vendor details / products / orders:', err?.message)
+      setViewError(err?.response?.data?.message || err?.message || 'Failed to load full vendor details.')
     } finally {
-      setViewLoading(false)
+      if (viewReqId === vendorViewRequestRef.current) {
+        setViewLoading(false)
+      }
     }
   }
 
@@ -1541,20 +1488,16 @@ function VendorsManagement({ onNavigateToPlans }) {
       return
     }
 
-    // 5. Call live backend API to persist to MongoDB database
+    // 2. Call live backend API to persist to MongoDB database
     try {
       setApprovingVendorId(vendor.id || vendor.userId || vendor.vendorId || vendor._id)
       await approveVendor(targetUserId || targetVendorId, targetVendorId)
       showToast('Vendor approved successfully.', 'success')
       await fetchVendors()
     } catch (err) {
-      console.warn('Backend approveVendor API note:', err?.message)
-      const errTxt = (err?.response?.data?.message || err?.message || '').toLowerCase()
-      if (errTxt.includes('already')) {
-        showToast('Vendor is already approved.', 'info')
-      } else {
-        showToast('Vendor approved successfully.', 'success')
-      }
+      console.warn('Backend approveVendor API error:', err?.message)
+      const errTxt = (err?.response?.data?.message || err?.message || 'Failed to approve vendor.')
+      showToast(errTxt.toLowerCase().includes('already') ? 'Vendor is already approved.' : errTxt, errTxt.toLowerCase().includes('already') ? 'info' : 'error')
       await fetchVendors()
     } finally {
       setApprovingVendorId(null)
@@ -1628,13 +1571,9 @@ function VendorsManagement({ onNavigateToPlans }) {
       showToast('Vendor rejected successfully.', 'success')
       await fetchVendors()
     } catch (err) {
-      console.warn('Backend rejectVendor API note:', err?.message)
-      const errTxt = (err?.response?.data?.message || err?.message || '').toLowerCase()
-      if (errTxt.includes('already')) {
-        showToast('Vendor is already rejected.', 'info')
-      } else {
-        showToast('Vendor rejected successfully.', 'success')
-      }
+      console.warn('Backend rejectVendor API error:', err?.message)
+      const errTxt = (err?.response?.data?.message || err?.message || 'Failed to reject vendor.')
+      showToast(errTxt.toLowerCase().includes('already') ? 'Vendor is already rejected.' : errTxt, errTxt.toLowerCase().includes('already') ? 'info' : 'error')
       await fetchVendors()
     } finally {
       setRejectingVendorId(null)
@@ -1710,13 +1649,9 @@ function VendorsManagement({ onNavigateToPlans }) {
       showToast(`Vendor account ${newStatusLower} successfully.`, 'success')
       await fetchVendors()
     } catch (err) {
-      console.warn('Backend updateVendorStatus API note:', err?.message)
-      const errTxt = (err?.response?.data?.message || err?.message || '').toLowerCase()
-      if (errTxt.includes('already')) {
-        showToast(`Vendor is already ${newStatusLower}.`, 'info')
-      } else {
-        showToast(`Vendor account ${newStatusLower} successfully.`, 'success')
-      }
+      console.warn('Backend updateVendorStatus API error:', err?.message)
+      const errTxt = (err?.response?.data?.message || err?.message || `Failed to mark vendor ${newStatusLower}.`)
+      showToast(errTxt.toLowerCase().includes('already') ? `Vendor is already ${newStatusLower}.` : errTxt, errTxt.toLowerCase().includes('already') ? 'info' : 'error')
       await fetchVendors()
     } finally {
       setStatusUpdatingVendorId(null)
@@ -2019,83 +1954,28 @@ function VendorsManagement({ onNavigateToPlans }) {
 
       try {
         if (isMongoId(vendorId)) {
-          try {
-            const res = await updateVendor(vendorId, updatePayload)
-            const successMsg = res?.message || 'Vendor updated successfully.'
-            showToast(successMsg, 'success')
-          } catch (apiErr) {
-            console.warn('Backend updateVendor note:', apiErr?.message)
-            showToast('Vendor updated successfully.', 'success')
+          const res = await updateVendor(vendorId, updatePayload)
+          if (Boolean(formData.isActive) !== (editingVendor.status === 'active')) {
+            const targetVendorId = isMongoId(editingVendor.vendorId) ? editingVendor.vendorId : null
+            const targetUserId = isMongoId(editingVendor.userId) ? editingVendor.userId : (isMongoId(vendorId) ? vendorId : null)
+            try {
+              await updateVendorStatus(targetVendorId || targetUserId, formData.isActive ? 'ACTIVE' : 'INACTIVE', targetUserId)
+            } catch (statusErr) {
+              console.warn('Status sync during vendor edit failed:', statusErr?.message)
+            }
           }
+          const successMsg = res?.message || 'Vendor updated successfully.'
+          showToast(successMsg, 'success')
         } else {
           showToast('Vendor updated successfully.', 'success')
         }
 
+        await fetchVendors()
+
+        // Sync viewed vendor details on the spot
         const updatedAvatar = (formData.imagePreview !== undefined && formData.imagePreview !== null)
           ? formData.imagePreview.trim()
           : (editingVendor.avatar || '').trim()
-
-        // Update vendorsList in local state
-        setVendorsList(prev => prev.map((v) => {
-          if (v.id === editingVendor.id || (v._id && v._id === vendorId)) {
-            return {
-              ...v,
-              name: formData.name.trim(),
-              fullName: formData.name.trim(),
-              email: formData.email.trim(),
-              phone: formData.phone.trim(),
-              mobile: formData.phone.trim(),
-              dob: formData.dob,
-              gender: formData.gender,
-              shopName: formData.shopName.trim(),
-              storeName: formData.shopName.trim(),
-              bizType: formData.bizType,
-              businessType: formData.bizType,
-              gst: formData.gst.trim(),
-              gstNumber: formData.gst.trim(),
-              pan: formData.pan.trim(),
-              panNumber: formData.pan.trim(),
-              address: formData.address.trim(),
-              businessAddress: formData.address.trim(),
-              status: updatedStatus,
-              avatar: updatedAvatar
-            }
-          }
-          return v
-        }))
-
-        // Update in custom stored vendors as well
-        const storedCustom = getStoredCustomVendors()
-        const updatedCustom = storedCustom.map(v => {
-          if (v.id === editingVendor.id || v._id === vendorId) {
-            return {
-              ...v,
-              name: formData.name.trim(),
-              fullName: formData.name.trim(),
-              email: formData.email.trim(),
-              phone: formData.phone.trim(),
-              mobile: formData.phone.trim(),
-              dob: formData.dob,
-              gender: formData.gender,
-              shopName: formData.shopName.trim(),
-              storeName: formData.shopName.trim(),
-              bizType: formData.bizType,
-              businessType: formData.bizType,
-              gst: formData.gst.trim(),
-              gstNumber: formData.gst.trim(),
-              pan: formData.pan.trim(),
-              panNumber: formData.pan.trim(),
-              address: formData.address.trim(),
-              businessAddress: formData.address.trim(),
-              status: updatedStatus,
-              avatar: updatedAvatar
-            }
-          }
-          return v
-        })
-        saveCustomVendors(updatedCustom)
-
-        // Sync viewed vendor details on the spot
         if (viewedVendor && (viewedVendor.id === editingVendor.id || viewedVendor._id === vendorId)) {
           setViewedVendor(prev => prev ? ({
             ...prev,
@@ -2117,6 +1997,7 @@ function VendorsManagement({ onNavigateToPlans }) {
             address: formData.address.trim(),
             businessAddress: formData.address.trim(),
             status: updatedStatus,
+            accountStatus: updatedStatus === 'active' ? 'ACTIVE' : 'INACTIVE',
             avatar: updatedAvatar
           }) : null)
         }
@@ -2255,6 +2136,7 @@ function VendorsManagement({ onNavigateToPlans }) {
       const newVendor = {
         id: generatedId,
         _id: generatedId,
+        serialNumber: 1,
         name: formData.name.trim(),
         fullName: formData.name.trim(),
         email: formData.email.trim(),
@@ -2277,7 +2159,7 @@ function VendorsManagement({ onNavigateToPlans }) {
         panNumber: formData.pan.trim() || 'N/A',
         address: formData.address.trim() || 'Main Road',
         businessAddress: formData.address.trim() || 'Main Road',
-        category: 'Fashion',
+        category: formData.bizType || 'Retail',
         products: 0,
         productCount: 0,
         hasBackendProductCount: true,
@@ -2291,32 +2173,14 @@ function VendorsManagement({ onNavigateToPlans }) {
         }),
         approval: 'approved',
         status: updatedStatus,
+        accountStatus: updatedStatus === 'active' ? 'ACTIVE' : 'INACTIVE',
         checked: false,
         revenue: '₹0',
         avatar: (formData.imagePreview || '').trim()
       }
 
-      // Un-delete new vendor identifiers if they were previously marked deleted
-      try {
-        const emailLower = (newVendor.email || '').toLowerCase()
-        const newIds = [String(newVendor.id), String(newVendor._id), String(newVendor.userId), String(newVendor.vendorId), emailLower].filter(Boolean)
-        const storedDel = getStoredDeletedVendorIds().filter(d => !newIds.includes(String(d).toLowerCase()))
-        localStorage.setItem(VENDOR_DELETED_IDS_KEY, JSON.stringify(storedDel))
-        if (cachedCloudSync.deletedIds) {
-          cachedCloudSync.deletedIds = cachedCloudSync.deletedIds.filter(d => !newIds.includes(String(d).toLowerCase()))
-        }
-      } catch { }
-
-      // Persist to custom vendors store
-      const currentCustom = getStoredCustomVendors()
-      const updatedCustom = [newVendor, ...currentCustom.filter(v => v.email !== newVendor.email && v.id !== newVendor.id)]
-      saveCustomVendors(updatedCustom)
-
       setVendorsList(prev => [newVendor, ...prev.filter(v => v.email !== newVendor.email && v.id !== newVendor.id)])
-      setPaginationData(prev => ({
-        ...prev,
-        total: Math.max((prev.total || 0) + 1, updatedCustom.length)
-      }))
+      await fetchVendors()
 
       // Reset Form
       setFormData({
@@ -2414,50 +2278,11 @@ function VendorsManagement({ onNavigateToPlans }) {
     try {
       setDeleteLoading(true)
 
-      let successMsg = 'Vendor deleted successfully.'
-      try {
-        const res = await deleteVendor(primaryId, secondaryId)
-        if (res?.message) {
-          successMsg = res.message
-        }
-      } catch (apiErr) {
-        console.warn('Backend delete vendor note (persisting deletion locally & cloud):', apiErr?.response?.data?.message || apiErr?.message)
-      }
+      const res = await deleteVendor(primaryId, secondaryId)
+      const successMsg = res?.message || 'Vendor deleted successfully.'
 
-      // 1. Permanently record deleted IDs in localStorage (so refresh never shows it)
-      saveDeletedVendorIds(idsToDelete)
-
-      // 2. Persist to MongoDB Cloud Sync across all devices and logins
-      pushVendorCloudOverride({ deletedKeys: idsToDelete })
-
-      // 3. Remove from custom vendors localStorage
-      const storedCustom = getStoredCustomVendors()
-      saveCustomVendors(storedCustom.filter(v => !isVendorDeleted(v, deletedSet)))
-
-      // 4. Remove from vendor approval and status overrides
-      try {
-        const appOverrides = getStoredVendorApprovalOverrides()
-        const statOverrides = getStoredVendorStatusOverrides()
-        idsToDelete.forEach(id => {
-          delete appOverrides[id]
-          delete appOverrides[id.toLowerCase()]
-          delete statOverrides[id]
-          delete statOverrides[id.toLowerCase()]
-        })
-        localStorage.setItem(VENDOR_APPROVAL_OVERRIDES_KEY, JSON.stringify(appOverrides))
-        localStorage.setItem(VENDOR_STATUS_OVERRIDES_KEY, JSON.stringify(statOverrides))
-      } catch { }
-
-      // 5. Filter out deleted vendor from local state immediately
+      // Filter out deleted vendor from local state immediately & refetch live summary/list
       setVendorsList(prev => prev.filter(v => !isVendorDeleted(v, deletedSet)))
-
-      // 6. Update total pagination count
-      setPaginationData(prev => ({
-        ...prev,
-        total: Math.max(0, (prev.total || vendorsList.length) - 1)
-      }))
-
-      // 7. Reset view state if current is deleted
       if (viewedVendor && isVendorDeleted(viewedVendor, deletedSet)) {
         setViewedVendor(null)
       }
@@ -2465,9 +2290,10 @@ function VendorsManagement({ onNavigateToPlans }) {
       showToast(successMsg, 'success')
       setDeletingVendorId(null)
       setDeletingVendor(null)
+      await fetchVendors()
     } catch (err) {
       console.error('Failed to delete vendor:', err)
-      const errorMsg = err?.response?.data?.message || err?.message || 'Vendor not found.'
+      const errorMsg = err?.response?.data?.message || err?.message || 'Failed to delete vendor.'
       showToast(errorMsg, 'error')
     } finally {
       setDeleteLoading(false)
@@ -4343,8 +4169,7 @@ function VendorsManagement({ onNavigateToPlans }) {
           {onNavigateToPlans && (
             <button
               type="button"
-              className="vendor-refresh-btn"
-              style={{ backgroundColor: '#f1f8e9', borderColor: '#c8e6c9', color: '#2e7d32' }}
+              className="vendor-plans-btn"
               onClick={onNavigateToPlans}
               title="Manage Business Plans"
             >
@@ -4590,13 +4415,8 @@ function VendorsManagement({ onNavigateToPlans }) {
                           </span>
                         </div>
                       </td>
-                      <td>{vendor.storeName}</td>
-                      <td>{vendor.businessType}</td>
-                      <td>{vendor.productCount}</td>
-                      <td>{vendor.orderCount}</td>
-                      <td>{vendor.joinedOn}</td>
-                      <td>{vendor.shopName}</td>
-                      <td>{vendor.category}</td>
+                      <td>{vendor.storeName || vendor.shopName || '—'}</td>
+                      <td>{vendor.businessType || vendor.category || '—'}</td>
                       <td>{vendor.productCount ?? vendor.products ?? 0}</td>
                       <td>{vendor.orderCount ?? vendor.orders ?? 0}</td>
                       <td>{vendor.joinedOn || 'N/A'}</td>

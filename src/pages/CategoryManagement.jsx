@@ -307,6 +307,7 @@ function CategoryManagement() {
     limit: 10
   })
   const categoryRequestRef = useRef(0)
+  const categoryViewRequestRef = useRef(0)
 
   // Form loading & feedback states
   const [formLoading, setFormLoading] = useState(false)
@@ -377,75 +378,59 @@ function CategoryManagement() {
 
   // Helper function to format API categories
   const formatCategoryItem = (cat, idx, productCountsMap = {}) => {
-    let legacyStatus = 'active'
-    if (typeof cat.status === 'boolean') {
-      legacyStatus = cat.status ? 'active' : 'inactive'
-    } else if (typeof cat.isActive === 'boolean') {
-      legacyStatus = cat.isActive ? 'active' : 'inactive'
-    } else if (typeof cat.status === 'string') {
-      legacyStatus = cat.status.toLowerCase() === 'inactive' ? 'inactive' : 'active'
-    }
-
+    const rawIdVal = cat._id || cat.id || `cat-${idx + 1}`
+    const catId = toSafeString(rawIdVal)
     const catName = normalizeCategoryName(toSafeString(cat.name || cat.categoryName, 'Unnamed Category'))
-    const catId = toSafeString(cat._id || cat.id || `cat-${idx + 1}`)
     const catSlug = toSafeString(cat.slug, catName.toLowerCase().replace(/\s+/g, '-'))
     const catDesc = toSafeString(cat.description, '')
 
-    // Check category override FIRST!
-    const override = getCategoryOverride(catId, cat._id, cat.id, catName, catSlug)
-    const effectiveName = override?.name ? normalizeCategoryName(override.name) : catName
-    const effectiveDesc = override?.description !== undefined ? override.description : catDesc
-    const effectiveStatus = override?.status ? override.status : legacyStatus
-    const effectiveIsActive = override?.isActive !== undefined ? override.isActive : (effectiveStatus === 'active')
+    let resolvedStatus = 'active'
+    if (typeof cat.isActive === 'boolean') {
+      resolvedStatus = cat.isActive ? 'active' : 'inactive'
+    } else if (typeof cat.status === 'boolean') {
+      resolvedStatus = cat.status ? 'active' : 'inactive'
+    } else if (typeof cat.status === 'string' && cat.status.trim() !== '') {
+      resolvedStatus = cat.status.toLowerCase() === 'inactive' ? 'inactive' : 'active'
+    }
 
-    const rawImg = override?.image || cat.image || cat.imageUrl || cat.categoryImage || cat.icon
-    const legacyImage = rawImg ? getFullImageUrl(rawImg) : 'https://images.unsplash.com/photo-1596462502278-27bfdc403348?auto=format&fit=crop&q=80&w=200&h=200'
+    const rawImg = cat.image || cat.imageUrl || cat.categoryImage || cat.icon || ''
+    const resolvedImage = rawImg ? getFullImageUrl(rawImg) : ''
 
-    const legacySubcatsCount = toSafeNumber(cat.subcategoriesCount ?? cat.subcatsCount ?? (Array.isArray(cat.subcategories) ? cat.subcategories.length : 0), 0)
+    const subcatsCount = toSafeNumber(
+      cat.subCategoryCount ??
+      cat.subcategoriesCount ??
+      cat.subcatsCount ??
+      (Array.isArray(cat.subcategories) ? cat.subcategories.length : 0),
+      0
+    )
 
-    // Live product count from cross-referenced products map or backend
-    const mappedByName = productCountsMap[effectiveName.toLowerCase()]
-    const mappedByCanonical = productCountsMap[getCanonicalCategoryKey(effectiveName)]
+    const mappedByName = productCountsMap[catName.toLowerCase()]
+    const mappedByCanonical = productCountsMap[getCanonicalCategoryKey(catName)]
     const mappedById = productCountsMap[catId.toLowerCase()]
-    const liveCalculatedCount = mappedByCanonical !== undefined ? mappedByCanonical : (mappedByName !== undefined ? mappedByName : (mappedById !== undefined ? mappedById : undefined))
-
-    const categoryName = toSafeString(cat.categoryName, '—')
-    const rawStatus = toSafeString(cat.status, '').toUpperCase()
-    const status = rawStatus === 'ACTIVE' ? 'active' : rawStatus === 'INACTIVE' ? 'inactive' : ''
-    const image = getFullImageUrl(cat.image) || 'https://images.unsplash.com/photo-1596462502278-27bfdc403348?auto=format&fit=crop&q=80&w=200&h=200'
-    const subcatsCount = toSafeNumber(cat.subCategoryCount, 0)
-    const productsCount = toSafeNumber(cat.productCount, 0)
+    const liveCalculatedCount = mappedByCanonical !== undefined ? mappedByCanonical : (mappedByName !== undefined ? mappedByName : mappedById)
+    const explicitProductCount = cat.productCount ?? cat.productsCount
+    const productsCount = explicitProductCount !== undefined && explicitProductCount !== null
+      ? toSafeNumber(explicitProductCount, 0)
+      : toSafeNumber(liveCalculatedCount, 0)
 
     return {
       ...cat,
-      id: toSafeString(cat._id, ''),
-      rawId: cat._id || '',
-      _id: cat._id || '',
+      id: catId,
+      rawId: rawIdVal,
+      _id: rawIdVal,
       serialNumber: cat.serialNumber,
-      name: categoryName,
-      slug: toSafeString(cat.slug, categoryName.toLowerCase().replace(/\s+/g, '-')),
-      description: toSafeString(cat.description, ''),
+      name: catName,
+      slug: catSlug,
+      description: catDesc,
+      subcategories: Array.isArray(cat.subcategories) ? cat.subcategories : [],
       subcatsCount,
       subCategoryCount: subcatsCount,
       displayOrder: toSafeNumber(cat.displayOrder ?? cat.sortOrder, 0),
       productsCount,
       productCount: productsCount,
-      status,
-      isActive: status === 'active',
-      image,
-      id: catId,
-      rawId: cat._id || cat.id,
-      _id: cat._id || cat.id,
-      name: effectiveName,
-      slug: catSlug,
-      description: catDesc,
-      subcategories: Array.isArray(cat.subcategories) ? cat.subcategories : [],
-      description: effectiveDesc,
-      subcatsCount: typeof subcatsCount === 'number' ? subcatsCount : 0,
-      productsCount: typeof productsCount === 'number' ? productsCount : 0,
-      status: effectiveStatus,
-      isActive: effectiveIsActive,
-       image: legacyImage,
+      status: resolvedStatus,
+      isActive: resolvedStatus === 'active',
+      image: resolvedImage,
       checked: false,
       rawData: cat,
     }
@@ -472,153 +457,59 @@ function CategoryManagement() {
       }
 
       const productCountsMap = {}
-      try {
-        const prodRes = await getAllProducts()
-        const apiProducts = extractProductsList(prodRes)
-        const customProducts = getStoredCustomProducts()
-        const allProductsMap = new Map()
-        customProducts.forEach(p => {
-          const key = String(p._id || p.id || p.sku || p.name).toLowerCase()
-          allProductsMap.set(key, p)
-        })
+      const [prodResult, catResult] = await Promise.allSettled([
+        getAllProducts({ page: 1, limit: 1000 }),
+        getAllCategories(params)
+      ])
+
+      if (requestId !== categoryRequestRef.current) return
+
+      if (prodResult.status === 'fulfilled') {
+        const apiProducts = extractProductsList(prodResult.value)
+        setLiveProductsList(apiProducts)
         apiProducts.forEach(p => {
-          const key = String(p._id || p.id || p.sku || p.name).toLowerCase()
-          if (!allProductsMap.has(key)) {
-            allProductsMap.set(key, p)
+          const catObj = typeof p.categoryId === 'object' && p.categoryId !== null ? p.categoryId : null
+          const pCatId = catObj?._id || catObj?.id || (typeof p.categoryId === 'string' ? p.categoryId : '')
+          const pCatName = catObj?.name || (typeof p.category === 'object' ? p.category?.name : p.category) || p.categoryName || ''
+          if (pCatId) {
+            const idKey = String(pCatId).toLowerCase()
+            productCountsMap[idKey] = (productCountsMap[idKey] || 0) + 1
+          }
+          if (pCatName) {
+            const nameKey = String(pCatName).trim().toLowerCase()
+            const canonKey = getCanonicalCategoryKey(pCatName)
+            productCountsMap[nameKey] = (productCountsMap[nameKey] || 0) + 1
+            if (canonKey && canonKey !== nameKey) {
+              productCountsMap[canonKey] = (productCountsMap[canonKey] || 0) + 1
+            }
           }
         })
-        const allProducts = Array.from(allProductsMap.values())
-        setLiveProductsList(allProducts)
-      } catch (prodErr) {
-        console.warn('Could not fetch related products for category details:', prodErr)
       }
 
-      const response = await getAllCategories(params)
-      let categoriesData = response?.data?.categories
+      if (catResult.status === 'rejected') {
+        throw catResult.reason
+      }
+
+      const response = catResult.value
+      const categoriesData = response?.data?.categories
       const pagination = response?.data?.pagination
       if (!Array.isArray(categoriesData) || !pagination || typeof pagination !== 'object') {
         throw new Error('The Categories API returned an unexpected response.')
       }
 
-      if (requestId !== categoryRequestRef.current) return
-      // 3. If categoriesData is still empty, derive from live backend products
-      if (!categoriesData || categoriesData.length === 0) {
-        try {
-          const prodRes = await getAllProducts()
-          const products = extractProductsList(prodRes)
+      const formattedCategories = categoriesData
+        .map((item, idx) => formatCategoryItem(item, idx, productCountsMap))
+        .filter(Boolean)
 
-          if (products.length > 0) {
-            const catMap = new Map()
-
-            products.forEach((p, idx) => {
-              const catObj = typeof p.categoryId === 'object' && p.categoryId !== null ? p.categoryId : null
-              const catName = (catObj?.name || (typeof p.category === 'object' ? p.category?.name : p.category) || p.categoryName || 'General').trim()
-              const catKey = catName.toLowerCase()
-              const catId = catObj?._id || catObj?.id || p.categoryId || `cat-${idx + 1}`
-              const catStatus = (catObj?.isActive !== undefined ? catObj.isActive : (p.status !== 'inactive' && p.status !== 'INACTIVE')) ? 'active' : 'inactive'
-              const prodImg = (Array.isArray(p.images) && p.images[0]) || p.image || ''
-
-              const override = getCategoryOverride(catId, catObj?._id, catObj?.id, catName)
-              const finalImg = override?.image || (catObj?.image ? getFullImageUrl(catObj.image) : (prodImg ? getFullImageUrl(prodImg) : 'https://images.unsplash.com/photo-1596462502278-27bfdc403348?auto=format&fit=crop&q=80&w=200&h=200'))
-
-              if (!catMap.has(catKey)) {
-                catMap.set(catKey, {
-                  _id: catId,
-                  id: catId,
-                  rawId: catId,
-                  name: override?.name || catName,
-                  subcatsCount: 0,
-                  productsCount: 1,
-                  status: override?.status || catStatus,
-                  isActive: override?.isActive !== undefined ? override.isActive : (catStatus === 'active'),
-                  image: finalImg,
-                  checked: false,
-                  rawData: p
-                })
-              } else {
-                const existing = catMap.get(catKey)
-                existing.productsCount += 1
-                if (!existing.image && prodImg) {
-                  existing.image = finalImg
-                }
-              }
-            })
-
-            categoriesData = Array.from(catMap.values())
-          }
-        } catch (prodErr) {
-          console.error('Failed to sync categories from products API:', prodErr)
-        }
-      }
-
-      const custom = getStoredCustomCategories()
-      const apiFormatted = (categoriesData || []).map((item, idx) => formatCategoryItem(item, idx, productCountsMap))
-
-      const mergedMap = new Map()
-      // API categories first - indexed by canonical key to deduplicate plural/singular variants (e.g. Fashions vs Fashion, Electronic Items vs Electronics Items)
-      apiFormatted.forEach(c => {
-        const canonicalKey = getCanonicalCategoryKey(c.name)
-        if (canonicalKey) {
-          const canonicalName = normalizeCategoryName(c.name)
-          const override = getCategoryOverride(c.id, c.rawId, c._id, c.name, canonicalKey)
-          const effectiveImage = override?.image || c.image
-
-          if (mergedMap.has(canonicalKey)) {
-            const existing = mergedMap.get(canonicalKey)
-            const existingOverride = getCategoryOverride(existing.id, existing.rawId, existing._id, existing.name, canonicalKey)
-            mergedMap.set(canonicalKey, {
-              ...existing,
-              name: canonicalName,
-              productsCount: Math.max(existing.productsCount || 0, c.productsCount || 0) || ((existing.productsCount || 0) + (c.productsCount || 0)),
-              subcatsCount: Math.max(existing.subcatsCount || 0, c.subcatsCount || 0),
-              image: existingOverride?.image || override?.image || existing.image || effectiveImage,
-              status: existingOverride?.status || override?.status || (existing.status === 'active' || c.status === 'active' ? 'active' : 'inactive')
-            })
-          } else {
-            mergedMap.set(canonicalKey, {
-              ...c,
-              name: canonicalName,
-              image: effectiveImage
-            })
-          }
-        }
-      })
-
-      // Custom created categories merged on top
-      custom.forEach(c => {
-        const canonicalKey = getCanonicalCategoryKey(c.name)
-        if (canonicalKey) {
-          const canonicalName = normalizeCategoryName(c.name)
-          const override = getCategoryOverride(c.id, c.rawId, c._id, c.name, canonicalKey)
-          const effectiveImage = override?.image || c.image
-
-          const existing = mergedMap.get(canonicalKey)
-          if (existing) {
-            mergedMap.set(canonicalKey, {
-              ...existing,
-              ...c,
-              name: canonicalName,
-              image: effectiveImage || existing.image,
-              productsCount: Math.max(c.productsCount || 0, existing.productsCount || 0)
-            })
-          } else {
-            const formattedCustom = formatCategoryItem(c, mergedMap.size, productCountsMap)
-            mergedMap.set(canonicalKey, {
-              ...formattedCustom,
-              name: canonicalName,
-              image: effectiveImage || formattedCustom.image
-            })
-          }
-        }
-      })
-
-      const summaryData = response.summary && typeof response.summary === 'object' && !Array.isArray(response.summary)
-        ? response.summary
-        : null
-      const formattedCategories = Array.from(mergedMap.values()).filter(Boolean)
+      const summaryData =
+        (response?.data?.summary && typeof response.data.summary === 'object' && !Array.isArray(response.data.summary))
+          ? response.data.summary
+          : ((response?.summary && typeof response.summary === 'object' && !Array.isArray(response.summary))
+              ? response.summary
+              : null)
       const currentPageValue = Number(pagination.currentPage) || categoryPage
       const limitValue = Number(pagination.limit) || categoryItemsPerPage
-      const totalCategories = Number(pagination.totalCategories) || 0
+      const totalCategories = Number(pagination.totalCategories ?? formattedCategories.length) || 0
       const totalPages = Math.max(1, Number(pagination.totalPages) || Math.ceil(totalCategories / limitValue) || 1)
 
       setSummary(summaryData)
@@ -710,8 +601,7 @@ function CategoryManagement() {
     const catName = cat.name || cat.categoryName || ''
     const canonicalKey = getCanonicalCategoryKey(catName)
 
-    // Subcategories in subcategoriesData matching this category
-    const localSubcats = subcategoriesData.filter(sc => 
+    const localSubcats = subcategoriesData.filter(sc =>
       sc.parentCategory && (
         getCanonicalCategoryKey(sc.parentCategory) === canonicalKey ||
         (cat.id && sc.parentCategoryId === cat.id) ||
@@ -719,15 +609,14 @@ function CategoryManagement() {
       )
     )
 
-    // User-created subcategories
-    const userCreatedSubcats = localSubcats.filter(sc => sc.id > 1000000 || typeof sc.id === 'string')
+    const baseCount = Number(
+      cat.subCategoryCount ??
+      cat.subcategoriesCount ??
+      cat.subcatsCount ??
+      (Array.isArray(cat.subcategories) ? cat.subcategories.length : 0)
+    ) || 0
 
-    // Base count from category object if present from backend
-    const baseCount = typeof cat.subcategoriesCount === 'number'
-      ? cat.subcategoriesCount
-      : (Array.isArray(cat.subcategories) ? cat.subcategories.length : (typeof cat.subcatsCount === 'number' ? cat.subcatsCount : 0))
-
-    return Math.max(localSubcats.length, baseCount + userCreatedSubcats.length, baseCount)
+    return Math.max(localSubcats.length, baseCount)
   }, [subcategoriesData])
   const isParentCategoryItem = (item) => {
     if (item?.recordType === 'parent') return true
@@ -770,13 +659,8 @@ function CategoryManagement() {
     const subcatsProdSum = localSubcats.reduce((sum, sc) => sum + (Number(sc.productsCount) || 0), 0)
     const localCount = Math.max(localProds.length, subcatsProdSum)
 
-    // Base count from backend / mapped products
-    const baseCount = typeof cat.productsCount === 'number' ? cat.productsCount : (typeof cat.productCount === 'number' ? cat.productCount : 0)
-
-    // User-created products added to this category in subcategories
-    const userCreatedProds = localProds.filter(p => p.id > 1000000 || typeof p.id === 'string')
-
-    return Math.max(localCount, baseCount + userCreatedProds.length, baseCount, customProds.length)
+    const baseCount = Number(cat.productCount ?? cat.productsCount ?? 0) || 0
+    return Math.max(localCount, baseCount)
   }, [subcategoriesData, productsData])
 
   // Sub-category expanded row ID
@@ -1335,19 +1219,19 @@ function CategoryManagement() {
   // Live fetch category by ID
   const handleViewCategory = async (category) => {
     if (!category) return
+    const viewReqId = ++categoryViewRequestRef.current
     const catId = toSafeString(category.rawId || category._id || category.id)
-    const override = getCategoryOverride(catId, category._id, category.id, category.name, category.slug)
 
     const safeCat = {
       ...category,
       id: toSafeString(category.id || category._id || category.rawId),
       rawId: catId,
       _id: toSafeString(category._id || category.id || category.rawId),
-      name: override?.name ? normalizeCategoryName(override.name) : normalizeCategoryName(toSafeString(category.name || category.categoryName, 'Unnamed Category')),
+      name: normalizeCategoryName(toSafeString(category.name || category.categoryName, 'Unnamed Category')),
       slug: toSafeString(category.slug, ''),
-      description: override?.description !== undefined ? override.description : toSafeString(category.description, ''),
-      status: override?.status || (toSafeString(category.status, 'active') === 'inactive' ? 'inactive' : 'active'),
-      image: override?.image || toSafeString(category.image, ''),
+      description: toSafeString(category.description, ''),
+      status: toSafeString(category.status, 'active') === 'inactive' ? 'inactive' : 'active',
+      image: toSafeString(category.image, ''),
     }
 
     const liveSubcats = getCategorySubcatsCount(safeCat)
@@ -1356,7 +1240,9 @@ function CategoryManagement() {
     setViewedCategory({
       ...safeCat,
       subcatsCount: liveSubcats,
-      productsCount: liveProducts
+      subCategoryCount: liveSubcats,
+      productsCount: liveProducts,
+      productCount: liveProducts
     })
     setExpandedSubcatId(null)
     setAssociatedProdPage(1)
@@ -1370,7 +1256,8 @@ function CategoryManagement() {
     try {
       setCategoryDetailsLoading(true)
       const res = await getCategoryById(catId)
-      const data = res?.category || res?.data?.category || res?.data || res?.message?.category || res?.message || res
+      if (viewReqId !== categoryViewRequestRef.current) return
+      const data = res?.data?.category || res?.category || res?.data || res?.message?.category || res?.message || res
 
       if (data && typeof data === 'object') {
         const rawId = toSafeString(data._id || data.id || safeCat.id)
@@ -1380,8 +1267,7 @@ function CategoryManagement() {
         const rawStatus = typeof data.isActive === 'boolean'
           ? (data.isActive ? 'active' : 'inactive')
           : (data.status ? toSafeString(data.status).toLowerCase() : safeCat.status)
-        const liveOverride = getCategoryOverride(rawId, data._id, data.id, rawName, rawSlug)
-        const rawImg = liveOverride?.image || data.image || data.imageUrl || data.categoryImage || safeCat.image
+        const rawImg = data.image || data.imageUrl || data.categoryImage || safeCat.image
 
         setViewedCategory(prev => {
           const updated = {
@@ -1389,38 +1275,47 @@ function CategoryManagement() {
             id: rawId,
             _id: rawId,
             rawId: rawId,
-            name: liveOverride?.name || rawName,
+            name: rawName,
             slug: rawSlug,
-            description: liveOverride?.description !== undefined ? liveOverride.description : rawDesc,
-            status: liveOverride?.status || rawStatus,
+            description: rawDesc,
+            status: rawStatus,
+            isActive: rawStatus === 'active',
             image: rawImg ? getFullImageUrl(rawImg) : safeCat.image,
+            subCategoryCount: toSafeNumber(data.subCategoryCount ?? data.subcategoriesCount ?? prev?.subCategoryCount, safeCat.subCategoryCount),
+            productCount: toSafeNumber(data.productCount ?? data.productsCount ?? prev?.productCount, safeCat.productCount),
             rawData: data
           }
+          const finalSub = getCategorySubcatsCount(updated)
+          const finalProd = getCategoryProductsCount(updated)
           return {
             ...updated,
-            subcatsCount: getCategorySubcatsCount(updated),
-            productsCount: getCategoryProductsCount(updated)
+            subcatsCount: finalSub,
+            subCategoryCount: finalSub,
+            productsCount: finalProd,
+            productCount: finalProd
           }
         })
       }
     } catch (err) {
+      if (viewReqId !== categoryViewRequestRef.current) return
       console.warn('Failed to fetch full category by ID:', err?.message || err)
     } finally {
-      setCategoryDetailsLoading(false)
+      if (viewReqId === categoryViewRequestRef.current) {
+        setCategoryDetailsLoading(false)
+      }
     }
   }
 
   const handleOpenEdit = async (category) => {
     setEditingCategory(category)
     const catId = category.rawId || category._id || category.id
-    const override = getCategoryOverride(catId, category._id, category.id, category.name, category.slug)
 
     setFormData({
-      name: override?.name || category.name || '',
-      description: override?.description !== undefined ? override.description : (category.description || category.rawData?.description || ''),
-      isVisible: override?.isActive !== undefined ? override.isActive : (category.status === 'active'),
+      name: category.name || category.categoryName || '',
+      description: category.description || category.rawData?.description || '',
+      isVisible: typeof category.isActive === 'boolean' ? category.isActive : (category.status === 'active'),
       imageFile: null,
-      imagePreview: override?.image || category.image || '',
+      imagePreview: category.image || '',
       imageName: '',
       displayOrder: toSafeNumber(category.displayOrder ?? category.rawData?.displayOrder, 0)
     })
@@ -1430,15 +1325,16 @@ function CategoryManagement() {
     if (catId && typeof catId !== 'number' && !catId.toString().startsWith('cat-')) {
       try {
         const res = await getCategoryById(catId)
-        const data = res?.data || res?.category || res
-        if (data) {
-          const liveOverride = getCategoryOverride(catId, data._id, data.id, data.name, data.slug)
+        const data = res?.data?.category || res?.category || res?.data || res
+        if (data && typeof data === 'object') {
           setFormData(prev => ({
             ...prev,
-            name: liveOverride?.name || prev.name || data.name || '',
-            description: liveOverride?.description !== undefined ? liveOverride.description : (prev.description || data.description || ''),
-            isVisible: liveOverride?.isActive !== undefined ? liveOverride.isActive : (typeof prev.isVisible === 'boolean' ? prev.isVisible : (typeof data.isActive === 'boolean' ? data.isActive : true)),
-            imagePreview: liveOverride?.image || prev.imagePreview || (data.image ? getFullImageUrl(data.image) : ''),
+            name: data.name || data.categoryName || prev.name || '',
+            description: data.description !== undefined ? data.description : (prev.description || ''),
+            isVisible: typeof data.isActive === 'boolean'
+              ? data.isActive
+              : (data.status ? String(data.status).toLowerCase() !== 'inactive' : prev.isVisible),
+            imagePreview: data.image ? getFullImageUrl(data.image) : (prev.imagePreview || ''),
             displayOrder: toSafeNumber(data.displayOrder ?? data.sortOrder ?? prev.displayOrder, 0)
           }))
         }
@@ -1494,6 +1390,9 @@ function CategoryManagement() {
 
       if (catId && typeof catId !== 'number' && !catId.toString().startsWith('cat-')) {
         const res = await updateCategoryStatus(catId, nextIsActive)
+        try {
+          localStorage.removeItem(CATEGORY_OVERRIDES_KEY)
+        } catch {}
         const successMsg = typeof res?.message === 'string'
           ? res.message
           : (typeof res?.data?.message === 'string'
@@ -2345,12 +2244,12 @@ function CategoryManagement() {
             </div>
             <div className="category-banner-info">
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px', flexWrap: 'wrap' }}>
-                <div style={{ fontSize: '12px', textTransform: 'uppercase', letterSpacing: '1px', color: '#607d8b' }}>Parent Category Details</div>
-                <span style={{ fontSize: '11px', background: 'rgba(0,0,0,0.06)', padding: '2px 8px', borderRadius: '6px', color: '#546e7a', fontWeight: '600' }}>
+                <div style={{ fontSize: '12px', textTransform: 'uppercase', letterSpacing: '1px', color: 'var(--text-muted, #64748b)', fontWeight: '600' }}>Parent Category Details</div>
+                <span style={{ fontSize: '11px', background: 'var(--primary-soft, #ede9fe)', padding: '2px 8px', borderRadius: '6px', color: 'var(--primary-dark, #6d28d9)', fontWeight: '600', border: '1px solid var(--primary-light, #d8c2ff)' }}>
                   Main Category: {toSafeString(viewedCategory.name)}
                 </span>
                 {parentSubcatLoading && (
-                  <Loader2 className="spinning-loader" style={{ width: '14px', height: '14px', color: '#00897b' }} />
+                  <Loader2 className="spinning-loader" style={{ width: '14px', height: '14px', color: 'var(--primary-color, #8b5cf6)' }} />
                 )}
               </div>
               <span className="category-banner-name" style={{ fontSize: '22px', fontWeight: '800' }}>{toSafeString(viewedParentCategory.name)}</span>
@@ -2672,14 +2571,14 @@ function CategoryManagement() {
             </div>
             <div className="category-banner-info">
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px', flexWrap: 'wrap' }}>
-                <div style={{ fontSize: '12px', textTransform: 'uppercase', letterSpacing: '1px', color: '#607d8b' }}>Category Details</div>
+                <div style={{ fontSize: '12px', textTransform: 'uppercase', letterSpacing: '1px', color: 'var(--text-muted, #64748b)', fontWeight: '600' }}>Category Details</div>
                 {Boolean(toSafeString(viewedCategory.slug)) && (
-                  <span style={{ fontSize: '11px', background: 'rgba(0,0,0,0.06)', padding: '2px 8px', borderRadius: '6px', color: '#546e7a', fontWeight: '600' }}>
+                  <span style={{ fontSize: '11px', background: 'var(--primary-soft, #ede9fe)', padding: '2px 8px', borderRadius: '6px', color: 'var(--primary-dark, #6d28d9)', fontWeight: '600', border: '1px solid var(--primary-light, #d8c2ff)' }}>
                     slug: {toSafeString(viewedCategory.slug)}
                   </span>
                 )}
                 {categoryDetailsLoading && (
-                  <Loader2 className="spinning-loader" style={{ width: '14px', height: '14px', color: '#00897b' }} />
+                  <Loader2 className="spinning-loader" style={{ width: '14px', height: '14px', color: 'var(--primary-color, #8b5cf6)' }} />
                 )}
                 <button
                   type="button"
@@ -2691,16 +2590,16 @@ function CategoryManagement() {
                     fontSize: '11px',
                     fontWeight: '600',
                     background: '#ffffff',
-                    border: '1px solid #cbd5e1',
+                    border: '1px solid var(--primary-light, #d8c2ff)',
                     borderRadius: '6px',
                     padding: '3px 10px',
-                    color: '#1e293b',
+                    color: 'var(--primary-dark, #6d28d9)',
                     cursor: 'pointer',
                     boxShadow: '0 1px 2px rgba(0,0,0,0.05)',
                   }}
                   title="View category image full screen"
                 >
-                  <Maximize2 style={{ width: '12px', height: '12px', color: '#00897b' }} />
+                  <Maximize2 style={{ width: '12px', height: '12px', color: 'var(--primary-color, #8b5cf6)' }} />
                   <span>Full Screen Image</span>
                 </button>
               </div>
@@ -2903,7 +2802,6 @@ function CategoryManagement() {
                               <button
                                 type="button"
                                 className="btn-outline-purple"
-                                style={{ padding: '5px 8px', fontSize: '11px', whiteSpace: 'nowrap' }}
                                 title="Add subcategory under this parent category"
                                 onClick={() => {
                                   setSubcatError('')
@@ -2919,7 +2817,7 @@ function CategoryManagement() {
                                   setIsAddingSubcat(true)
                                 }}
                               >
-                                <Plus style={{ width: '13px', height: '13px', marginRight: '4px' }} />
+                                <Plus style={{ width: '13px', height: '13px' }} />
                                 Add Subcategory
                               </button>
                               <button
@@ -2992,10 +2890,10 @@ function CategoryManagement() {
                                 </div>
 
                                 {/* Products inside sub-category nested table */}
-                                <div className="admins-table-wrapper" style={{ border: '1px solid #e2e8f0', borderRadius: '8px' }}>
+                                <div className="admins-table-wrapper" style={{ border: '1px solid var(--border-light, #e2e8f0)', borderRadius: '10px' }}>
                                   <table className="admins-table" style={{ background: '#ffffff' }}>
                                     <thead>
-                                      <tr style={{ background: '#f1f5f9' }}>
+                                      <tr>
                                         <th>Product Name</th>
                                         <th>Price</th>
                                         <th>Stock</th>
@@ -3151,7 +3049,7 @@ function CategoryManagement() {
               </p>
             </div>
             <div style={{ display: 'flex', gap: '12px', alignItems: 'center' }}>
-              <span style={{ fontSize: '12px', fontWeight: '700', background: '#e0f2fe', color: '#0369a1', padding: '4px 12px', borderRadius: '12px' }}>
+              <span style={{ fontSize: '12px', fontWeight: '700', background: 'var(--primary-soft, #ede9fe)', color: 'var(--primary-dark, #6d28d9)', border: '1px solid var(--primary-light, #d8c2ff)', padding: '4px 12px', borderRadius: '12px' }}>
                 {totalAssocItems} Products
               </span>
             </div>

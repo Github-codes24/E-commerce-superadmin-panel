@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useRef } from 'react'
 import {
   ShoppingCart,
   CheckCircle2,
@@ -48,17 +48,125 @@ import './OrdersManagement.css'
 /* ─────────────────────────────────────────
    Helper: format backend order item
    ───────────────────────────────────────── */
-const formatOrderItem = (item) => {
+const isOrderLikeObject = (obj) => {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return false
+  return Boolean(
+    obj._id ||
+    obj.id ||
+    obj.orderNumber ||
+    obj.orderNo ||
+    Array.isArray(obj.products) ||
+    Array.isArray(obj.items) ||
+    Array.isArray(obj.orderItems) ||
+    obj.orderStatus ||
+    obj.status
+  )
+}
+
+const extractOrderPayload = (res) => {
+  if (!res || typeof res !== 'object') return null
+  if (res.success === false) return null
+  if (res.statusCode && Number(res.statusCode) >= 400) return null
+  const candidates = [
+    res?.data?.order,
+    res?.data?.data?.order,
+    res?.data?.data,
+    res?.order,
+    res?.message?.order,
+    res?.data,
+    res?.message,
+    res,
+  ]
+  for (const c of candidates) {
+    if (isOrderLikeObject(c)) return c
+  }
+  return null
+}
+
+const pickMeaningful = (nextVal, prevVal) => {
+  if (nextVal !== undefined && nextVal !== null) {
+    if (typeof nextVal === 'string') {
+      const trimmed = nextVal.trim()
+      if (trimmed !== '' && trimmed !== '—') return nextVal
+    } else {
+      return nextVal
+    }
+  }
+  return prevVal !== undefined ? prevVal : nextVal
+}
+
+const mergeFormattedOrder = (prev, formatted) => {
+  if (!prev) return null
+  if (!formatted) return prev
+  const nextProducts = Array.isArray(formatted.products) && formatted.products.length > 0
+    ? formatted.products
+    : (Array.isArray(prev.products) ? prev.products : [])
+  const nextProduct = (formatted.product && formatted.product.name && formatted.product.name !== '—')
+    ? formatted.product
+    : (prev.product || formatted.product || null)
+
+  return {
+    ...prev,
+    ...formatted,
+    id: pickMeaningful(formatted.id, prev.id) || prev.id,
+    _id: formatted._id || prev._id,
+    serialNumber: prev.serialNumber ?? formatted.serialNumber,
+    orderNo: pickMeaningful(formatted.orderNo, prev.orderNo) || prev.orderNo || prev.id,
+    customer: pickMeaningful(formatted.customer, prev.customer),
+    vendor: pickMeaningful(formatted.vendor, prev.vendor),
+    date: pickMeaningful(formatted.date, prev.date),
+    amount: (formatted.raw?.amount !== undefined || formatted.raw?.totalAmount !== undefined || formatted.raw?.grandTotal !== undefined || formatted.raw?.total !== undefined)
+      ? pickMeaningful(formatted.amount, prev.amount)
+      : (prev.amount && prev.amount !== '—' ? prev.amount : pickMeaningful(formatted.amount, prev.amount)),
+    payment: (formatted.raw?.paymentLabel || formatted.raw?.paymentStatus || formatted.raw?.payment || formatted.refundStatus)
+      ? pickMeaningful(formatted.payment, prev.payment)
+      : (prev.payment || formatted.payment),
+    status: pickMeaningful(formatted.status, prev.status),
+    paymentMethod: pickMeaningful(formatted.paymentMethod, prev.paymentMethod),
+    transactionId: pickMeaningful(formatted.transactionId, prev.transactionId),
+    amountRefunded: (formatted.amountRefunded !== undefined && formatted.amountRefunded !== null && formatted.amountRefunded !== 0)
+      ? formatted.amountRefunded
+      : (prev.amountRefunded ?? formatted.amountRefunded),
+    refundStatus: formatted.refundStatus || prev.refundStatus || null,
+    refunds: (Array.isArray(formatted.refunds) && formatted.refunds.length > 0) ? formatted.refunds : (prev.refunds || []),
+    refundDetails: (formatted.refundDetails && Object.keys(formatted.refundDetails).length > 0) ? formatted.refundDetails : (prev.refundDetails || {}),
+    paymentId: formatted.paymentId || prev.paymentId || null,
+    complaint: formatted.complaint || prev.complaint || null,
+    products: nextProducts,
+    product: nextProduct,
+    pricing: {
+      product: pickMeaningful(formatted.pricing?.product, prev.pricing?.product),
+      delivery: pickMeaningful(formatted.pricing?.delivery, prev.pricing?.delivery),
+      total: pickMeaningful(formatted.pricing?.total, prev.pricing?.total),
+      saved: pickMeaningful(formatted.pricing?.saved, prev.pricing?.saved),
+    },
+    vendorDetails: {
+      name: pickMeaningful(formatted.vendorDetails?.name, prev.vendorDetails?.name),
+      address: pickMeaningful(formatted.vendorDetails?.address, prev.vendorDetails?.address),
+      gst: pickMeaningful(formatted.vendorDetails?.gst, prev.vendorDetails?.gst),
+    },
+    customerDetails: {
+      name: pickMeaningful(formatted.customerDetails?.name, prev.customerDetails?.name),
+      email: pickMeaningful(formatted.customerDetails?.email, prev.customerDetails?.email),
+      phone: pickMeaningful(formatted.customerDetails?.phone, prev.customerDetails?.phone),
+    },
+    shipping: pickMeaningful(formatted.shipping, prev.shipping),
+    createdAt: formatted.createdAt || prev.createdAt || null,
+    raw: { ...(prev.raw || {}), ...(formatted.raw || {}) },
+  }
+}
+
+const formatOrderItem = (item, index = 0, currentPage = 1, pageLimit = 10) => {
   if (!item) return null
   const rawOrderNumber = item.orderNumber || ''
   const orderNumber = rawOrderNumber ? (String(rawOrderNumber).startsWith('#') ? String(rawOrderNumber) : `#${rawOrderNumber}`) : '—'
-  
+
   // Customer info (handles customerId object, customer object, user object, or string)
   let customerName = '—'
   let customerEmail = ''
   let customerPhone = ''
-  const custObj = item.customerId || item.customer || item.user || {}
-  if (typeof custObj === 'object' && custObj !== null) {
+  const custObj = [item.customerId, item.customer, item.user].find(v => v && typeof v === 'object') || {}
+  if (Object.keys(custObj).length > 0) {
     customerName = custObj.fullName || custObj.name || custObj.username || item.customerName || '—'
     customerEmail = custObj.email || ''
     customerPhone = custObj.mobile || custObj.phone || custObj.phoneNumber || ''
@@ -72,10 +180,16 @@ const formatOrderItem = (item) => {
   let vendorName = '—'
   let vendorAddress = ''
   let vendorGst = ''
-  const vendObj = item.vendorId || item.vendor || item.seller || item.store || {}
-  if (typeof vendObj === 'object' && vendObj !== null) {
+  const vendObj = [item.vendorId, item.vendor, item.seller, item.store].find(v => v && typeof v === 'object') || {}
+  if (Object.keys(vendObj).length > 0) {
     vendorName = vendObj.storeName || vendObj.shopName || vendObj.name || vendObj.fullName || vendObj.businessName || item.vendorName || '—'
-    vendorAddress = vendObj.businessAddress || vendObj.address || (typeof vendObj.address === 'object' ? `${vendObj.address.street || ''} ${vendObj.address.city || ''} ${vendObj.address.state || ''}`.trim() : '')
+    if (typeof vendObj.businessAddress === 'string' && vendObj.businessAddress.trim()) {
+      vendorAddress = vendObj.businessAddress
+    } else if (typeof vendObj.address === 'object' && vendObj.address !== null) {
+      vendorAddress = [vendObj.address.street, vendObj.address.city, vendObj.address.state].filter(Boolean).join(' ')
+    } else if (typeof vendObj.address === 'string' && vendObj.address.trim()) {
+      vendorAddress = vendObj.address
+    }
     vendorGst = vendObj.gstNumber || vendObj.gst || ''
   } else if (item.vendorName) {
     vendorName = item.vendorName
@@ -86,24 +200,29 @@ const formatOrderItem = (item) => {
   // Products array extraction
   const rawProducts = Array.isArray(item.products) && item.products.length > 0
     ? item.products
-    : (Array.isArray(item.items) && item.items.length > 0 ? item.items : (item.product ? [item.product] : []))
+    : (Array.isArray(item.items) && item.items.length > 0
+      ? item.items
+      : (Array.isArray(item.orderItems) && item.orderItems.length > 0
+        ? item.orderItems
+        : (item.product ? [item.product] : [])))
 
   const formattedProducts = rawProducts.map((p, pIdx) => {
-    const pProd = p.productId || p.product || {}
-    const pName = p.productName || p.name || p.title || (typeof pProd === 'object' ? pProd.name || pProd.productName : null) || '—'
-    const pImg = p.image || p.imageUrl || p.productImage || (typeof pProd === 'object' ? pProd.image || pProd.imageUrl : null) || ''
+    const pProd = [p.productId, p.product, p.productDetails].find(v => v && typeof v === 'object') || {}
+    const prodIdStr = typeof p.productId === 'string' ? p.productId : (pProd._id || pProd.id || p.productId)
+    const pName = p.productName || p.name || p.title || (typeof pProd === 'object' ? pProd.name || pProd.productName || pProd.title : null) || '—'
+    const pImg = p.image || p.imageUrl || p.productImage || (typeof pProd === 'object' ? (pProd.image || pProd.imageUrl || (Array.isArray(pProd.images) ? pProd.images[0] : '')) : null) || ''
     const pSize = p.size || p.variant?.size || '—'
     const pColor = p.color || p.variant?.color || '—'
     const pQty = p.quantity || p.qty || 0
     const pRating = p.rating ?? null
     const pDiscount = p.discount ?? 0
-    const pPriceNum = p.price !== undefined ? p.price : (typeof pProd === 'object' ? pProd.price : null)
-    const pPriceStr = pPriceNum !== null && pPriceNum !== undefined 
+    const pPriceNum = p.price !== undefined && p.price !== null ? p.price : (typeof pProd === 'object' ? pProd.price : null)
+    const pPriceStr = pPriceNum !== null && pPriceNum !== undefined
       ? (typeof pPriceNum === 'number' ? `₹ ${pPriceNum.toLocaleString('en-IN')}` : String(pPriceNum))
       : '₹ 0'
 
     return {
-      id: p._id || p.productId || p.id || `p-${pIdx}`,
+      id: p._id || prodIdStr || p.id || `p-${pIdx}`,
       name: pName,
       image: pImg,
       size: pSize,
@@ -119,10 +238,12 @@ const formatOrderItem = (item) => {
 
   // Amount
   let amountStr = '₹ 0'
-  const rawTotal = item.amount !== undefined
+  const rawTotal = (item.amount !== undefined && item.amount !== null)
     ? item.amount
-    : (item.totalAmount !== undefined ? item.totalAmount : (item.grandTotal !== undefined ? item.grandTotal : item.total))
-    
+    : ((item.totalAmount !== undefined && item.totalAmount !== null)
+      ? item.totalAmount
+      : ((item.grandTotal !== undefined && item.grandTotal !== null) ? item.grandTotal : item.total))
+
   if (typeof rawTotal === 'number') {
     amountStr = `₹ ${rawTotal.toLocaleString('en-IN')}`
   } else if (typeof rawTotal === 'string') {
@@ -134,6 +255,7 @@ const formatOrderItem = (item) => {
   }
 
   const rawPaymentStatus = (item.paymentLabel || item.paymentStatus || item.payment || '').toString().toUpperCase()
+  const rawPaymentLower = rawPaymentStatus.toLowerCase()
   const paymentLabels = {
     PENDING: 'Pending',
     PAID: 'Paid',
@@ -144,17 +266,17 @@ const formatOrderItem = (item) => {
   let paymentStr = paymentLabels[rawPaymentStatus]
   const rawRefunds = Array.isArray(item.refunds) ? item.refunds : []
   const latestRefund = rawRefunds.length > 0 ? rawRefunds[rawRefunds.length - 1] : (item.refundDetails || {})
-  const amountRefundedVal = item.amountRefunded !== undefined 
-    ? item.amountRefunded 
+  const amountRefundedVal = item.amountRefunded !== undefined
+    ? item.amountRefunded
     : (item.totalRefunded !== undefined ? item.totalRefunded : (latestRefund.amount || latestRefund.refundAmount || 0))
   const refundStatusVal = item.refundStatus || latestRefund.status || latestRefund.refundStatus || (amountRefundedVal > 0 ? 'processed' : null)
 
   if (!paymentStr) {
-    if (rawPaymentStatus.includes('refund') || (amountRefundedVal && Number(amountRefundedVal) > 0) || refundStatusVal === 'processed' || refundStatusVal === 'PROCESSED') {
+    if (rawPaymentLower.includes('refund') || (amountRefundedVal && Number(amountRefundedVal) > 0) || refundStatusVal === 'processed' || refundStatusVal === 'PROCESSED') {
       paymentStr = 'Refunded'
-    } else if (rawPaymentStatus.includes('fail')) {
+    } else if (rawPaymentLower.includes('fail')) {
       paymentStr = 'Failed'
-    } else if (rawPaymentStatus.includes('paid') || rawPaymentStatus.includes('success') || rawPaymentStatus.includes('completed')) {
+    } else if (rawPaymentLower.includes('paid') || rawPaymentLower.includes('success') || rawPaymentLower.includes('completed')) {
       paymentStr = 'Paid'
     } else {
       paymentStr = 'Pending'
@@ -174,13 +296,22 @@ const formatOrderItem = (item) => {
     ? `${rawShip.street || rawShip.addressLine1 || ''} ${rawShip.city || ''}, ${rawShip.state || ''} - ${rawShip.pincode || rawShip.zipCode || ''}`.trim()
     : (typeof rawShip === 'string' && rawShip.trim() ? rawShip : '—')
 
+  const rawCreated = item.createdAt || item.date || item.orderDate || null
+  const formattedDate = rawCreated
+    ? (() => {
+        const d = new Date(rawCreated)
+        return Number.isNaN(d.getTime()) ? String(rawCreated) : d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
+      })()
+    : '—'
+
   return {
     id: orderNumber,
     _id: item._id,
-    serialNumber: item.serialNumber ?? '—',
+    serialNumber: item.serialNumber ?? ((currentPage - 1) * pageLimit + index + 1),
     orderNo: orderNumber,
-    customer: item.customerName ?? '—',
-    vendor: item.vendorName ?? '—',
+    customer: customerName,
+    vendor: vendorName,
+    date: formattedDate,
     amount: amountStr,
     payment: paymentStr,
     status: statusStr,
@@ -555,31 +686,13 @@ function OrderDetailView({
         description: order.complaint.description || `Customer requested refund of ${order.complaint.requestedAmount || 'amount'} due to: ${order.complaint.reason}`,
         status: order.complaint.status || 'Pending',
         priority: order.complaint.priority || 'High',
-        date: order.complaint.requestDate || '27 Aug 2026',
+        date: order.complaint.requestDate || order.date || '—',
         timeline: [
-          { title: 'Complaint Raised', time: order.complaint.requestDate || '27 Aug 2026, 11:30 AM', done: true },
-          { title: 'Under Review', time: '27 Aug 2026, 02:15 PM', done: true },
+          { title: 'Complaint Raised', time: order.complaint.requestDate || order.date || '—', done: true },
           { title: 'Resolution Action', time: order.complaint.status === 'Approved' ? 'Refund Approved' : 'In Progress', done: order.complaint.status === 'Approved' },
           { title: 'Closed / Resolved', time: order.complaint.refundStatus === 'Completed' ? 'Completed' : 'Pending', done: order.complaint.refundStatus === 'Completed' }
         ],
-        adminResponse: order.complaint.adminResponse || 'Our support team has verified your complaint. We are processing the resolution as per platform policy.'
-      })
-    } else {
-      list.push({
-        ticketId: '#TKT-' + (order.id ? order.id.replace(/[^a-zA-Z0-9]/g, '') : '98432') + '-01',
-        category: 'Order Status & Delivery Enquiry',
-        subject: 'Estimated Delivery & Dispatch Information',
-        description: 'Customer requested tracking details and shipment dispatch confirmation for their order items.',
-        status: 'Resolved',
-        priority: 'Normal',
-        date: order.date || '08 May 2026',
-        timeline: [
-          { title: 'Enquiry Submitted', time: `${order.date || '08 May 2026'}, 10:00 AM`, done: true },
-          { title: 'Support Verified', time: `${order.date || '08 May 2026'}, 11:45 AM`, done: true },
-          { title: 'Tracking Shared', time: `${order.date || '08 May 2026'}, 02:30 PM`, done: true },
-          { title: 'Resolved', time: `${order.date || '08 May 2026'}, 04:00 PM`, done: true }
-        ],
-        adminResponse: 'Order was successfully dispatched via logistics partner. Tracking ID has been shared.'
+        adminResponse: order.complaint.adminResponse || 'Support request recorded.'
       })
     }
     return list
@@ -666,7 +779,7 @@ function OrderDetailView({
       qty: 0,
       rating: null,
       discount: discountPercent,
-      price: order.amount || '—',
+      price: order.product?.price || order.amount || '—',
     },
     pricing: order.pricing || {
       product: order.amount || '—',
@@ -675,12 +788,12 @@ function OrderDetailView({
       saved: discountPercent ? `₹ ${(originalVal - rawAmount).toLocaleString('en-IN')}` : '—'
     },
     vendor: { 
-      name: order.vendorDetails?.name || (typeof order.vendor === 'object' ? (order.vendor.name || order.vendor.storeName) : order.vendor) || '—',
+      name: order.vendorDetails?.name || (order.vendor && typeof order.vendor === 'object' ? (order.vendor.name || order.vendor.storeName) : order.vendor) || '—',
       address: order.vendorDetails?.address || '—',
       gst: order.vendorDetails?.gst || '—'
     },
     customer: { 
-      name: order.customerDetails?.name || (typeof order.customer === 'object' ? (order.customer.fullName || order.customer.name) : order.customer) || '—',
+      name: order.customerDetails?.name || (order.customer && typeof order.customer === 'object' ? (order.customer.fullName || order.customer.name) : order.customer) || '—',
       email: order.customerDetails?.email || '—'
     },
     shipping: order.shipping || '—',
@@ -699,7 +812,7 @@ function OrderDetailView({
       qty: order.product?.qty ?? fallback.product.qty,
       rating: order.product?.rating ?? fallback.product.rating,
       discount: discountPercent,
-      price: order.amount || '—',
+      price: order.product?.price || order.amount || '—',
     },
     pricing: {
       product: order.pricing?.product || fallback.pricing.product,
@@ -708,12 +821,12 @@ function OrderDetailView({
       saved: order.pricing?.saved || fallback.pricing.saved,
     },
     vendor: {
-      name: order.vendorDetails?.name || (typeof order.vendor === 'object' ? order.vendor.name : order.vendor) || fallback.vendor.name,
+      name: order.vendorDetails?.name || (order.vendor && typeof order.vendor === 'object' ? (order.vendor.name || order.vendor.storeName) : order.vendor) || fallback.vendor.name,
       address: order.vendorDetails?.address || fallback.vendor.address,
       gst: order.vendorDetails?.gst || fallback.vendor.gst,
     },
     customer: {
-      name: order.customerDetails?.name || (typeof order.customer === 'object' ? order.customer.fullName : order.customer) || fallback.customer.name,
+      name: order.customerDetails?.name || (order.customer && typeof order.customer === 'object' ? (order.customer.fullName || order.customer.name) : order.customer) || fallback.customer.name,
       email: order.customerDetails?.email || fallback.customer.email,
     },
     shipping: order.shipping || fallback.shipping,
@@ -1213,7 +1326,7 @@ function OrderDetailView({
           </button>
           <h2>View Order Details</h2>
           {loading && (
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: '#3b82f6', fontWeight: '500' }}>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: 'var(--primary-color, #8b5cf6)', fontWeight: '500' }}>
               <RotateCw className="spin-animation" style={{ width: '14px', height: '14px' }} />
               Updating details...
             </span>
@@ -1279,6 +1392,8 @@ function OrderDetailView({
                 className="orders-action-select"
                 title={d.status === 'Cancelled' ? 'Cancelled order status cannot be updated.' : 'Change Order Status'}
               >
+                <option value="Pending">Pending</option>
+                <option value="Placed">Placed</option>
                 <option value="Ordered">Ordered (Placed)</option>
                 <option value="Processing">Processing</option>
                 <option value="Shipped">Shipped</option>
@@ -1287,7 +1402,7 @@ function OrderDetailView({
                 <option value="Cancelled">Cancelled</option>
               </select>
               {statusUpdating && (
-                <RotateCw className="spin-animation" style={{ width: '15px', height: '15px', color: '#3b82f6' }} />
+                <RotateCw className="spin-animation" style={{ width: '15px', height: '15px', color: 'var(--primary-color, #8b5cf6)' }} />
               )}
             </div>
           </div>
@@ -1394,9 +1509,9 @@ function OrderDetailView({
               gap: '6px',
               fontSize: '12px',
               fontWeight: '600',
-              color: '#2563eb',
-              backgroundColor: '#eff6ff',
-              borderColor: '#bfdbfe'
+              color: 'var(--primary-dark, #6d28d9)',
+              backgroundColor: 'var(--primary-soft, #ede9fe)',
+              borderColor: 'var(--primary-light, #d8c2ff)'
             }}
           >
             <HelpCircle style={{ width: '13px', height: '13px' }} />
@@ -1418,17 +1533,17 @@ function OrderDetailView({
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: '6px',
-                padding: '6px 12px',
+                padding: '7px 13px',
                 fontSize: '12px',
                 fontWeight: '600',
-                backgroundColor: '#f1f5f9',
-                border: '1px solid #cbd5e1',
-                borderRadius: '6px',
+                backgroundColor: 'var(--primary-soft, #ede9fe)',
+                border: '1px solid var(--primary-light, #d8c2ff)',
+                borderRadius: '8px',
                 cursor: 'pointer',
-                color: '#1e293b'
+                color: 'var(--primary-dark, #6d28d9)'
               }}
             >
-              <PlusCircle style={{ width: '13px', height: '13px', color: '#2563eb' }} />
+              <PlusCircle style={{ width: '13px', height: '13px', color: 'var(--primary-color, #8b5cf6)' }} />
               Raise Complaint / Enquiry
             </button>
           </div>
@@ -1677,23 +1792,14 @@ function OrderDetailView({
                   onClick={handleDownloadInvoice}
                   title="Download Tax Invoice in PDF"
                   style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
                     justifyContent: 'center',
                     gap: '8px',
                     width: '100%',
                     marginTop: '10px',
-                    padding: '8px 14px',
-                    backgroundColor: '#f8fafc',
-                    border: '1px solid #cbd5e1',
-                    borderRadius: '8px',
-                    color: '#0f172a',
-                    fontWeight: '600',
-                    fontSize: '12.5px',
-                    cursor: 'pointer'
+                    padding: '9px 14px',
                   }}
                 >
-                  <FileText style={{ width: '14px', height: '14px', color: '#0284c7' }} />
+                  <FileText style={{ width: '14px', height: '14px' }} />
                   <span>Download Invoice (PDF)</span>
                 </button>
               </div>
@@ -1767,9 +1873,9 @@ function OrderDetailView({
                     setShowNeedHelpModal(true)
                   }}
                   style={{
-                    backgroundColor: '#eff6ff',
-                    color: '#1d4ed8',
-                    borderColor: '#bfdbfe',
+                    backgroundColor: 'var(--primary-soft, #ede9fe)',
+                    color: 'var(--primary-dark, #6d28d9)',
+                    borderColor: 'var(--primary-light, #d8c2ff)',
                     display: 'inline-flex',
                     alignItems: 'center',
                     gap: '5px',
@@ -1787,15 +1893,15 @@ function OrderDetailView({
           <div className="orders-side-card need-help-side-card">
             <div className="orders-side-card-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <HelpCircle style={{ width: '16px', height: '16px', color: '#2563eb' }} />
+                <HelpCircle style={{ width: '16px', height: '16px', color: 'var(--primary-color, #8b5cf6)' }} />
                 <span>Need Help?</span>
               </div>
               <span style={{ 
                 fontSize: '11px', 
                 padding: '2px 8px', 
                 borderRadius: '12px', 
-                backgroundColor: complaintsList.some(c => c.status === 'Open' || c.status === 'Pending') ? '#fef3c7' : '#ecfdf5',
-                color: complaintsList.some(c => c.status === 'Open' || c.status === 'Pending') ? '#92400e' : '#065f46',
+                backgroundColor: complaintsList.some(c => c.status === 'Open' || c.status === 'Pending') ? '#fef3c7' : 'var(--primary-soft, #ede9fe)',
+                color: complaintsList.some(c => c.status === 'Open' || c.status === 'Pending') ? '#92400e' : 'var(--primary-dark, #6d28d9)',
                 fontWeight: '600' 
               }}>
                 {complaintsList.filter(c => c.status !== 'Resolved').length} Active
@@ -1820,14 +1926,14 @@ function OrderDetailView({
                     justifyContent: 'center',
                     gap: '8px',
                     padding: '9px 14px',
-                    borderRadius: '8px',
+                    borderRadius: '10px',
                     border: 'none',
-                    backgroundColor: '#2563eb',
+                    backgroundColor: 'var(--primary-color, #8b5cf6)',
                     color: '#ffffff',
                     fontWeight: '600',
                     fontSize: '12.5px',
                     cursor: 'pointer',
-                    boxShadow: '0 2px 4px rgba(37, 99, 235, 0.2)',
+                    boxShadow: '0 4px 12px rgba(139, 92, 246, 0.25)',
                     transition: 'all 0.15s ease'
                   }}
                 >
@@ -2058,7 +2164,7 @@ function OrderDetailView({
                   {/* Product Specification Card */}
                   <div className="orders-product-spec-card">
                     <div className="orders-product-spec-title">
-                      <Package style={{ width: '15px', height: '15px', color: '#3b82f6' }} />
+                      <Package style={{ width: '15px', height: '15px', color: 'var(--primary-color, #8b5cf6)' }} />
                       Product Specifications
                     </div>
                     <div className="orders-product-spec-list">
@@ -2106,9 +2212,9 @@ function OrderDetailView({
                       </div>
                       <div className="orders-product-spec-row">
                         <span className="orders-product-spec-key">
-                          <Truck style={{ width: '14px', height: '14px', color: '#16a34a' }} /> Expected Delivery
+                          <Truck style={{ width: '14px', height: '14px', color: 'var(--primary-color, #8b5cf6)' }} /> Expected Delivery
                         </span>
-                        <span className="orders-product-spec-val" style={{ color: '#15803d', fontWeight: '700' }}>
+                        <span className="orders-product-spec-val" style={{ color: 'var(--primary-dark, #6d28d9)', fontWeight: '700' }}>
                           {selectedProductModal.deliveryTime || 'Delivery within 3–5 business days'}
                         </span>
                       </div>
@@ -2143,18 +2249,18 @@ function OrderDetailView({
                       alignItems: 'center',
                       gap: '12px',
                       padding: '10px 14px',
-                      borderRadius: '8px',
-                      backgroundColor: '#f0fdf4',
-                      border: '1px solid #bbf7d0',
+                      borderRadius: '10px',
+                      backgroundColor: 'var(--primary-soft, #ede9fe)',
+                      border: '1px solid var(--primary-light, #d8c2ff)',
                       marginBottom: '16px'
                     }}
                   >
-                    <Truck style={{ width: '20px', height: '20px', color: '#16a34a', flexShrink: 0 }} />
+                    <Truck style={{ width: '20px', height: '20px', color: 'var(--primary-color, #8b5cf6)', flexShrink: 0 }} />
                     <div style={{ display: 'flex', flexDirection: 'column' }}>
-                      <span style={{ fontSize: '13px', fontWeight: '800', color: '#15803d' }}>
+                      <span style={{ fontSize: '13px', fontWeight: '800', color: 'var(--primary-dark, #6d28d9)' }}>
                         {selectedProductModal.deliveryTime || 'Delivery within 3–5 business days'}
                       </span>
-                      <span style={{ fontSize: '11px', color: '#4b5563' }}>
+                      <span style={{ fontSize: '11px', color: 'var(--text-muted, #64748b)' }}>
                         Standard doorstep delivery with live tracking & courier updates
                       </span>
                     </div>
@@ -2169,18 +2275,18 @@ function OrderDetailView({
                       <Star style={{ width: '16px', height: '16px', fill: '#f59e0b', color: '#f59e0b' }} />
                       <Star style={{ width: '16px', height: '16px', fill: '#f59e0b', color: '#f59e0b' }} />
                     </div>
-                    <strong>{selectedProductModal.rating}</strong>
-                    <span>(128 Customer Ratings & Reviews)</span>
+                    <strong>{selectedProductModal.rating ?? '—'}</strong>
+                    <span>({selectedProductModal.reviewCount ?? 0} Customer Reviews)</span>
                   </div>
 
                   {/* Stats Cards */}
                   <div className="orders-product-stat-cards">
                     <div className="orders-product-stat-box">
-                      <span className="orders-product-stat-val">{selectedProductModal.stock} units</span>
+                      <span className="orders-product-stat-val">{selectedProductModal.stock ?? '—'} units</span>
                       <span className="orders-product-stat-lbl">Stock Availability</span>
                     </div>
                     <div className="orders-product-stat-box">
-                      <span className="orders-product-stat-val">{selectedProductModal.sales || 128}</span>
+                      <span className="orders-product-stat-val">{selectedProductModal.sales ?? 0}</span>
                       <span className="orders-product-stat-lbl">Total Sales / Units</span>
                     </div>
                   </div>
@@ -2209,7 +2315,7 @@ function OrderDetailView({
                   <div className="orders-product-vendor-info-box">
                     <div className="orders-product-vendor-header">
                       <div className="orders-product-vendor-title">
-                        <Store style={{ width: '15px', height: '15px', color: '#3b82f6' }} />
+                        <Store style={{ width: '15px', height: '15px', color: 'var(--primary-color, #8b5cf6)' }} />
                         Vendor & Manufacturer Details
                       </div>
                       <span className="orders-product-spec-val" style={{ fontSize: '11px', color: '#64748b' }}>
@@ -2382,7 +2488,7 @@ function OrderDetailView({
             <div className="need-help-modal-header">
               <div>
                 <h3>
-                  <HelpCircle style={{ width: '20px', height: '20px', color: '#2563eb' }} />
+                  <HelpCircle style={{ width: '20px', height: '20px', color: 'var(--primary-color, #8b5cf6)' }} />
                   Need Help? Customer Support & Complaints Portal
                 </h3>
                 <p>Order {order.id || order._id} • Customer: {d.customer.name} ({d.customer.email})</p>
@@ -2451,10 +2557,10 @@ function OrderDetailView({
                             padding: '6px 12px',
                             fontSize: '12px',
                             fontWeight: '600',
-                            backgroundColor: '#eff6ff',
-                            color: '#1d4ed8',
-                            border: '1px solid #bfdbfe',
-                            borderRadius: '6px',
+                            backgroundColor: 'var(--primary-soft, #ede9fe)',
+                            color: 'var(--primary-dark, #6d28d9)',
+                            border: '1px solid var(--primary-light, #d8c2ff)',
+                            borderRadius: '8px',
                             cursor: 'pointer'
                           }}
                         >
@@ -2477,7 +2583,7 @@ function OrderDetailView({
                             </div>
                           </div>
 
-                          <div style={{ fontSize: '12px', color: '#2563eb', fontWeight: '600', marginBottom: '4px' }}>
+                          <div style={{ fontSize: '12px', color: 'var(--primary-dark, #6d28d9)', fontWeight: '600', marginBottom: '4px' }}>
                             Category: {ticket.category}
                           </div>
                           <h4 className="help-ticket-subject">{ticket.subject}</h4>
@@ -2487,9 +2593,9 @@ function OrderDetailView({
                           <div className="help-ticket-timeline-row">
                             {ticket.timeline && ticket.timeline.map((step, sIdx) => (
                               <div key={sIdx} className="help-timeline-node">
-                                <span className="help-node-title" style={{ color: step.done ? '#166534' : '#64748b' }}>
+                                <span className="help-node-title" style={{ color: step.done ? 'var(--primary-dark, #6d28d9)' : '#64748b' }}>
                                   {step.done ? (
-                                    <CheckCircle2 style={{ width: '13px', height: '13px', color: '#16a34a' }} />
+                                    <CheckCircle2 style={{ width: '13px', height: '13px', color: 'var(--primary-color, #8b5cf6)' }} />
                                   ) : (
                                     <span style={{ width: '13px', height: '13px', borderRadius: '50%', border: '2px solid #cbd5e1', display: 'inline-block' }} />
                                   )}
@@ -2535,10 +2641,10 @@ function OrderDetailView({
                                 alignItems: 'center',
                                 gap: '6px',
                                 padding: '8px 14px',
-                                backgroundColor: '#2563eb',
+                                backgroundColor: 'var(--primary-color, #8b5cf6)',
                                 color: '#ffffff',
                                 border: 'none',
-                                borderRadius: '6px',
+                                borderRadius: '8px',
                                 fontSize: '12px',
                                 fontWeight: '600',
                                 cursor: 'pointer'
@@ -2642,7 +2748,7 @@ function OrderDetailView({
                         display: 'inline-flex',
                         alignItems: 'center',
                         gap: '6px',
-                        backgroundColor: '#2563eb'
+                        backgroundColor: 'var(--primary-color, #8b5cf6)'
                       }}
                     >
                       {submittingComplaint ? (
@@ -2682,6 +2788,7 @@ function OrdersManagement({ initialSearchQuery }) {
   const [viewedOrder, setViewedOrder] = useState(null)
   const [orderDetailLoading, setOrderDetailLoading] = useState(false)
   const [orderDetailError, setOrderDetailError] = useState(null)
+  const viewOrderSeqRef = useRef(0)
 
   // API State
   const [loading, setLoading] = useState(true)
@@ -2777,20 +2884,23 @@ function OrdersManagement({ initialSearchQuery }) {
       }
 
       const res = await getAllOrders(params)
-      const ordersData = res?.data?.orders
-      const pagination = res?.data?.pagination
+      const ordersData = res?.data?.orders || res?.orders || (Array.isArray(res?.data) ? res.data : [])
+      const pagination = res?.data?.pagination || res?.pagination
       if (!Array.isArray(ordersData) || !pagination || typeof pagination !== 'object') {
         throw new Error('Orders API returned an unexpected response.')
       }
 
-      setOrdersList(ordersData.map(formatOrderItem).filter(Boolean))
-      setSummary(res.summary && typeof res.summary === 'object' ? res.summary : null)
-      const page = Number(pagination.currentPage) || 1
+      const page = Number(pagination.currentPage) || currentPage || 1
       const limit = Number(pagination.limit) || itemsPerPage
+      setOrdersList(ordersData.map((item, idx) => formatOrderItem(item, idx, page, limit)).filter(Boolean))
+      const summaryData = (res?.data?.summary && typeof res.data.summary === 'object')
+        ? res.data.summary
+        : (res?.summary && typeof res.summary === 'object' ? res.summary : null)
+      setSummary(summaryData)
       setPaginationData({
         currentPage: page,
         limit,
-        totalOrders: Number(pagination.totalOrders) || 0,
+        totalOrders: Number(pagination.totalOrders ?? ordersData.length) || 0,
         totalPages: Number(pagination.totalPages) || 1
       })
       setCurrentPage(page)
@@ -2809,6 +2919,7 @@ function OrdersManagement({ initialSearchQuery }) {
 
   // Fetch Single Order By ID (GET /api/super-admin/orders/:id)
   const handleViewOrder = async (order) => {
+    const reqSeq = ++viewOrderSeqRef.current
     setViewedOrder(order)
     setOrderDetailLoading(false)
     setOrderDetailError(null)
@@ -2825,18 +2936,15 @@ function OrdersManagement({ initialSearchQuery }) {
     try {
       setOrderDetailLoading(true)
       const res = await getOrderById(orderId)
-      const data = res?.data || res?.order || res
+      if (reqSeq !== viewOrderSeqRef.current) return
+      const data = extractOrderPayload(res)
 
       if (data) {
         const formatted = formatOrderItem(data)
-        setViewedOrder(prev => ({
-          ...(prev || order),
-          ...formatted,
-          id: prev?.id || formatted.id,
-          orderNo: formatted.orderNo || prev?.orderNo || formatted.id,
-        }))
+        setViewedOrder(prev => mergeFormattedOrder(prev, formatted))
       }
     } catch (err) {
+      if (reqSeq !== viewOrderSeqRef.current) return
       console.warn('Failed to fetch order details by ID from backend:', err?.message || err)
       // Do not throw intrusive toast if order details are already locally present
       if (err?.response?.status !== 404) {
@@ -2844,7 +2952,9 @@ function OrdersManagement({ initialSearchQuery }) {
         setOrderDetailError(errorMsg)
       }
     } finally {
-      setOrderDetailLoading(false)
+      if (reqSeq === viewOrderSeqRef.current) {
+        setOrderDetailLoading(false)
+      }
     }
   }
 
@@ -2853,6 +2963,7 @@ function OrdersManagement({ initialSearchQuery }) {
     const targetOrder = order || viewedOrder
     if (!targetOrder) return
 
+    const reqSeq = ++viewOrderSeqRef.current
     setOrderDetailLoading(true)
     const orderId = targetOrder._id || targetOrder.id || targetOrder.orderId
     const isValidMongoId = typeof orderId === 'string' && /^[0-9a-fA-F]{24}$/.test(orderId)
@@ -2860,25 +2971,25 @@ function OrdersManagement({ initialSearchQuery }) {
     if (isValidMongoId) {
       try {
         const res = await getOrderById(orderId)
-        const data = res?.data || res?.order || res
+        if (reqSeq !== viewOrderSeqRef.current) return
+        const data = extractOrderPayload(res)
         if (data) {
           const formatted = formatOrderItem(data)
-          setViewedOrder(prev => ({
-            ...(prev || targetOrder),
-            ...formatted,
-            id: prev?.id || formatted.id,
-            orderNo: formatted.orderNo || prev?.orderNo || formatted.id,
-          }))
+          setViewedOrder(prev => mergeFormattedOrder(prev || targetOrder, formatted))
         }
       } catch (err) {
         console.warn('Failed to refresh order from backend:', err?.message || err)
       } finally {
-        setOrderDetailLoading(false)
+        if (reqSeq === viewOrderSeqRef.current) {
+          setOrderDetailLoading(false)
+        }
       }
     } else {
       // Local/mock order: provide smooth refresh feedback animation
       setTimeout(() => {
-        setOrderDetailLoading(false)
+        if (reqSeq === viewOrderSeqRef.current) {
+          setOrderDetailLoading(false)
+        }
       }, 400)
     }
   }
@@ -2912,9 +3023,10 @@ function OrdersManagement({ initialSearchQuery }) {
         if (cleanQuery.length > 5) {
           getOrderById(cleanQuery)
             .then(res => {
-              if (res?.data) {
-                const formatted = formatOrderItem(res.data)
-                setViewedOrder(formatted)
+              const data = extractOrderPayload(res)
+              if (data) {
+                const formatted = formatOrderItem(data)
+                if (formatted) setViewedOrder(formatted)
               }
             })
             .catch(() => {
@@ -2984,13 +3096,9 @@ function OrdersManagement({ initialSearchQuery }) {
       let updatedStatus = newStatus
 
       if (isValidMongoId) {
-        try {
-          const res = await updateOrderStatus(orderId, backendStatus)
-          const updatedStatusBackend = res?.data?.orderStatus || backendStatus
-          updatedStatus = mapBackendToFrontendStatus(updatedStatusBackend)
-        } catch (apiErr) {
-          console.warn('Backend updateOrderStatus error (updating locally):', apiErr?.message)
-        }
+        const res = await updateOrderStatus(orderId, backendStatus)
+        const updatedStatusBackend = res?.data?.orderStatus || backendStatus
+        updatedStatus = mapBackendToFrontendStatus(updatedStatusBackend)
       }
 
       const successMsg = 'Order status updated successfully.'
@@ -2999,6 +3107,7 @@ function OrdersManagement({ initialSearchQuery }) {
       setOrdersList(prev => prev.map(o => (o._id === orderId || o.id === orderId || o.id === viewedOrder.id) ? { ...o, status: updatedStatus } : o))
       setViewedOrder(prev => (prev ? { ...prev, status: updatedStatus } : prev))
       showToast(successMsg, 'success')
+      await fetchOrders()
     } catch (err) {
       console.error('Failed to update order status:', err)
       const errorMsg = err?.response?.data?.message || err?.message || 'Failed to update order status.'
@@ -3028,25 +3137,21 @@ function OrdersManagement({ initialSearchQuery }) {
       let successMsg = 'Order cancelled successfully.'
 
       if (isValidMongoId) {
-        try {
-          const res = await cancelOrder(targetId)
-          if (res?.message) successMsg = res.message
-        } catch (apiErr) {
-          console.warn('Backend cancelOrder error (persisting locally):', apiErr?.message)
-        }
+        const res = await cancelOrder(targetId)
+        if (res?.message) successMsg = res.message
       }
 
       // Update both ordersList and viewedOrder
       setOrdersList(prev => prev.map(o => (o._id === targetId || o.id === targetId || o.id === viewedOrder?.id) ? { ...o, status: 'Cancelled', isCancelled: true } : o))
       setViewedOrder(prev => (prev ? { ...prev, status: 'Cancelled', isCancelled: true } : prev))
       showToast(successMsg, 'success')
+      await fetchOrders()
       return true
     } catch (err) {
       console.error('Failed to cancel order:', err)
-      setOrdersList(prev => prev.map(o => (o._id === targetId || o.id === targetId || o.id === viewedOrder?.id) ? { ...o, status: 'Cancelled', isCancelled: true } : o))
-      setViewedOrder(prev => (prev ? { ...prev, status: 'Cancelled', isCancelled: true } : prev))
-      showToast('Order cancelled successfully.', 'success')
-      return true
+      const errorMsg = err?.response?.data?.message || err?.message || 'Failed to cancel order.'
+      showToast(errorMsg, 'error')
+      return false
     } finally {
       setCancellingOrder(false)
     }
@@ -3070,7 +3175,7 @@ function OrdersManagement({ initialSearchQuery }) {
             : (refundData.refundAmount !== undefined ? refundData.refundAmount : refundPayload.amount)
           return {
             ...o,
-            payment: 'Refund',
+            payment: 'Refunded',
             paymentStatus: (refundData.remainingAmount === 0) ? 'REFUNDED' : 'PARTIALLY_REFUNDED',
             amountRefunded: newAmountRefunded,
             remainingAmount: refundData.remainingAmount !== undefined ? refundData.remainingAmount : 0,
@@ -3149,7 +3254,11 @@ function OrdersManagement({ initialSearchQuery }) {
         statusUpdating={statusUpdating}
         cancellingOrder={cancellingOrder}
         onRefresh={() => handleRefreshOrderDetails(viewedOrder)}
-        onBack={() => setViewedOrder(null)} 
+        onBack={() => {
+          viewOrderSeqRef.current += 1
+          setOrderDetailLoading(false)
+          setViewedOrder(null)
+        }} 
         onUpdateStatus={handleUpdateOrderStatus}
         onCancelOrder={handleCancelOrder}
         onProcessRefund={handleProcessRefund}

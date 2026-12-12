@@ -2,6 +2,7 @@
 .commission-management-view {
   animation: fadeIn 0.3s ease-in-out;
   padding: 8px 0;
+  font-family: var(--admin-font, 'Outfit', 'Plus Jakarta Sans', sans-serif);
 }
 
 .commission-title-header {
@@ -10,8 +11,9 @@
 
 .commission-title-header h1 {
   font-size: 26px;
-  font-weight: 800;
-  color: var(--text-dark);
+  font-weight: 700;
+  color: var(--text-dark, #0f172a);
+  letter-spacing: -0.02em;
 }
 
 .commission-title-header p {
@@ -36,25 +38,27 @@
   border-bottom: 1px solid var(--border-light);
 }
 
-/* Custom Green Add Button */
+/* Primary Theme Add Button */
 .add-commission-green-btn {
   display: flex;
   align-items: center;
   gap: 8px;
-  background-color: #9ccc65; /* Soft green */
-  color: #1b5e20; /* Dark green */
+  background-color: var(--primary-color, #8b5cf6);
+  color: #ffffff;
   border: none;
   padding: 10px 18px;
-  border-radius: 8px;
-  font-family: var(--admin-font);
+  border-radius: 10px;
+  font-family: var(--admin-font, 'Outfit', 'Plus Jakarta Sans', sans-serif);
   font-size: 13px;
-  font-weight: 700;
+  font-weight: 600;
   cursor: pointer;
   transition: all 0.2s ease-in-out;
+  box-shadow: 0 4px 14px rgba(139, 92, 246, 0.25);
 }
 
 .add-commission-green-btn:hover {
-  background-color: #8bc34a;
+  background-color: var(--primary-hover, #7c3aed);
+  box-shadow: 0 6px 18px rgba(124, 58, 237, 0.3);
   transform: translateY(-1px);
 }
 
@@ -62,11 +66,13 @@
   transform: translateY(0);
 }
 
-/* Table Style Adjustments */
+/* Table Style Adjustments: inherit shared .admins-table theme */
 .commission-table thead th {
-  background-color: #f1f8e9 !important; /* Soft light green-yellow background matching the mockup */
-  color: #33691e;
-  font-weight: 700;
+  background-color: var(--active-tab-bg);
+  color: var(--active-tab-text);
+  font-weight: 600;
+  font-size: 13px;
+  border-bottom: 1px solid var(--border-light);
 }
 
 .commission-table tbody tr {
@@ -74,7 +80,7 @@
 }
 
 .commission-table tbody tr:hover {
-  background-color: #f9fbe7; /* Subtle hover state */
+  background-color: var(--bg-hover);
 }
 
 /* Badges */
@@ -119,11 +125,11 @@
 }
 
 .commission-action-btn:hover {
-  background-color: #f1f8e9;
+  background-color: var(--primary-soft, #ede9fe);
 }
 
 .commission-action-btn.delete:hover {
-  background-color: #ffebee;
+  background-color: #fef2f2;
 }
 
 /* Add / Edit Form Modal box styling */
@@ -153,7 +159,7 @@
 }
 
 .commission-modal-close {
-  background-color: #c5e1a5; /* Soft light-green round button background */
+  background-color: var(--primary-soft, #ede9fe);
   border: none;
   width: 32px;
   height: 32px;
@@ -162,12 +168,13 @@
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  color: #1b5e20;
-  transition: background-color 0.2s;
+  color: var(--primary-dark, #6d28d9);
+  transition: background-color 0.2s, color 0.2s;
 }
 
 .commission-modal-close:hover {
-  background-color: #a5d6a7;
+  background-color: #e2d9fe;
+  color: var(--primary-hover, #7c3aed);
 }
 
 .commission-modal-form {
@@ -203,14 +210,14 @@
 .commission-modal-select {
   width: 100%;
   padding: 12px 16px;
-  border: 1px solid #cfd8dc;
-  border-radius: 8px;
-  font-family: var(--admin-font);
+  border: 1px solid var(--border-light, #e2e8f0);
+  border-radius: 10px;
+  font-family: var(--admin-font, 'Outfit', 'Plus Jakarta Sans', sans-serif);
   font-size: 13px;
   outline: none;
-  background-color: #fcfdfc;
-  transition: border-color 0.2s;
-  color: var(--text-dark);
+  background-color: #ffffff;
+  transition: border-color 0.2s, box-shadow 0.2s;
+  color: var(--text-dark, #0f172a);
 }
 
 .commission-modal-select {
@@ -221,7 +228,8 @@
 
 .commission-modal-field input:focus,
 .commission-modal-select:focus {
-  border-color: #9ccc65;
+  border-color: var(--primary-color, #8b5cf6);
+  box-shadow: 0 0 0 3px rgba(139, 92, 246, 0.12);
 }
 
 .commission-form-error {
@@ -246,10 +254,10 @@
   align-items: center;
   gap: 10px;
   padding: 12px 20px;
-  background-color: #2e7d32;
+  background-color: var(--primary-color, #8b5cf6);
   color: #ffffff;
-  border-radius: 8px;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(139, 92, 246, 0.28);
   font-size: 13px;
   font-weight: 600;
   z-index: 9999;
@@ -324,7 +332,7 @@
 }
 
 .premium-toggle-switch input:checked + .premium-toggle-slider {
-  background-color: #4caf50;
+  background-color: var(--primary-color, #8b5cf6);
 }
 
 .premium-toggle-switch input:checked + .premium-toggle-slider:before {
@@ -341,39 +349,41 @@
 .commission-btn-cancel {
   flex: 1;
   padding: 12px;
-  border-radius: 8px;
-  border: none;
-  background-color: #dcedc8; /* Soft yellow-green */
-  color: #33691e;
-  font-family: var(--admin-font);
+  border-radius: 10px;
+  border: 1px solid var(--primary-light, #d8c2ff);
+  background-color: var(--primary-soft, #ede9fe);
+  color: var(--primary-dark, #6d28d9);
+  font-family: var(--admin-font, 'Outfit', 'Plus Jakarta Sans', sans-serif);
   font-size: 13px;
   font-weight: 700;
   cursor: pointer;
-  transition: background-color 0.2s;
+  transition: all 0.2s;
   text-align: center;
 }
 
 .commission-btn-cancel:hover {
-  background-color: #c5e1a5;
+  background-color: #e2d9fe;
+  border-color: var(--primary-color, #8b5cf6);
 }
 
 .commission-btn-submit {
   flex: 1;
   padding: 12px;
-  border-radius: 8px;
+  border-radius: 10px;
   border: none;
-  background-color: #9ccc65;
-  color: #1b5e20;
-  font-family: var(--admin-font);
+  background-color: var(--primary-color, #8b5cf6);
+  color: #ffffff;
+  font-family: var(--admin-font, 'Outfit', 'Plus Jakarta Sans', sans-serif);
   font-size: 13px;
   font-weight: 700;
   cursor: pointer;
-  transition: background-color 0.2s;
+  transition: all 0.2s;
   text-align: center;
+  box-shadow: 0 4px 12px rgba(139, 92, 246, 0.25);
 }
 
 .commission-btn-submit:hover {
-  background-color: #8bc34a;
+  background-color: var(--primary-hover, #7c3aed);
 }
 
 /* View Commission Modal styling */
@@ -424,12 +434,12 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  background-color: #f1f8e9;
-  color: #33691e;
-  border: 1px solid #dcedc8;
-  padding: 8px 14px;
-  border-radius: 8px;
-  font-family: var(--admin-font);
+  background-color: var(--primary-soft, #ede9fe);
+  color: var(--primary-dark, #6d28d9);
+  border: 1px solid var(--primary-light, #d8c2ff);
+  padding: 9px 15px;
+  border-radius: 10px;
+  font-family: var(--admin-font, 'Outfit', 'Plus Jakarta Sans', sans-serif);
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
@@ -437,8 +447,9 @@
 }
 
 .commission-refresh-btn:hover:not(:disabled) {
-  background-color: #dcedc8;
-  color: #1b5e20;
+  background-color: #e2d9fe;
+  border-color: var(--primary-color, #8b5cf6);
+  color: var(--primary-hover, #7c3aed);
 }
 
 .commission-refresh-btn:disabled {
