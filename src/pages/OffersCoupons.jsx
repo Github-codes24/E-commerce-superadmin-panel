@@ -139,36 +139,15 @@ const formatDateInput = (val, fallback) => {
   return fallback
 }
 
-const EXCLUSIVE_OFFERS_STORAGE_KEY = 'zyvora_exclusive_offers'
-
-const isExclusiveOfferItem = (item) =>
-  item?.isExclusive === true ||
-  item?.isExclusive === 'true' ||
-  item?.exclusive === true ||
-  item?.exclusive === 'true' ||
-  item?.kind === 'EXCLUSIVE_OFFER' ||
-  item?.offerType === 'EXCLUSIVE'
-
-const syncExclusiveOffers = (offers) => {
-  const activeExclusiveOffers = (offers || [])
-    .filter((offer) => isExclusiveOfferItem(offer) && normalizeOfferStatus(offer.status, 'Active') === 'Active')
-    .slice(0, 3)
-    .map((offer) => ({
-      id: offer._id || offer.id,
-      title: offer.name || offer.title || offer.offerName || '',
-      discount: offer.discount,
-      image: extractOfferImage(offer),
-      status: 'Active',
-    }))
-
-  try {
-    localStorage.setItem(EXCLUSIVE_OFFERS_STORAGE_KEY, JSON.stringify(activeExclusiveOffers))
-  } catch (err) {
-    console.warn('Could not cache exclusive offers:', err)
-  }
-  window.dispatchEvent(new CustomEvent('zyvora_exclusive_offers_updated', {
-    detail: activeExclusiveOffers,
-  }))
+const isSpecialOfferItem = (item) => {
+  if (item?.isExclusive === false || item?.isExclusive === 'false') return false
+  if (item?.exclusive === false || item?.exclusive === 'false') return false
+  return item?.isExclusive === true ||
+    item?.isExclusive === 'true' ||
+    item?.exclusive === true ||
+    item?.exclusive === 'true' ||
+    item?.kind === 'EXCLUSIVE_OFFER' ||
+    item?.offerType === 'EXCLUSIVE'
 }
 
 /* ─────────────────────────────────────────
@@ -225,6 +204,16 @@ function CountdownTimer({ targetDate }) {
           <span className="digit-num">{timeLeft.days}</span>
           <span className="digit-lbl">Days</span>
         </div>
+
+        {activeTab === 'Exclusive Offers' && (
+          <div className="exclusive-offers-limit-banner">
+            {exclusiveOffersCount >= 3 ? (
+              <strong>Maximum 3 Exclusive Offers allowed.</strong>
+            ) : (
+              <span>{exclusiveOffersCount}/3 Exclusive Offers configured</span>
+            )}
+          </div>
+        )}
         <div className="timer-digit-box">
           <span className="digit-num">{timeLeft.hours}</span>
           <span className="digit-lbl">Hrs</span>
@@ -484,7 +473,6 @@ function OffersCoupons() {
   const [couponsList, setCouponsList] = useState([])
   const fileInputRef = useRef(null)
   const tabListRef = useRef(null)
-  const exclusiveTabRef = useRef(null)
   const offersTabRef = useRef(null)
   const couponsTabRef = useRef(null)
   const [tabIndicator, setTabIndicator] = useState({ left: 0, width: 0 })
@@ -531,7 +519,6 @@ function OffersCoupons() {
           const next = prev.map((o) =>
             (o._id === itemId || o.id === itemId) ? { ...o, status: finalStatusText } : o
           )
-          syncExclusiveOffers(next)
           return next
         })
         if (viewedOffer && (viewedOffer._id === itemId || viewedOffer.id === itemId)) {
@@ -670,7 +657,7 @@ function OffersCoupons() {
             srNo: index + 1,
             name: item.offerName || item.title || item.name || 'Untitled Offer',
             subtitle: item.subtitle || 'Promo',
-            isExclusive: isExclusiveOfferItem(item),
+            isExclusive: isSpecialOfferItem(item),
             value: item.value || (item.discount !== undefined ? `${discountNum}% off` : 'Special Offer'),
             discount: discountNum,
             status: isStatusBool ? 'Active' : (item.status || 'Inactive'),
@@ -684,7 +671,6 @@ function OffersCoupons() {
           }
         })
         setOffersList(mappedOffers)
-        syncExclusiveOffers(mappedOffers)
       }
       const mappedOffers = rawOffers.map((item, index) => {
         const parsedDisc = typeof item.discount === 'number' ? item.discount : parseFloat(item.discount)
@@ -697,6 +683,7 @@ function OffersCoupons() {
           name: offerTitle,
           offerName: item.offerName || offerTitle,
           subtitle: item.subtitle || 'Promo',
+          isExclusive: isSpecialOfferItem(item),
           value: item.value || (item.discount !== undefined ? (typeof item.discount === 'string' && !/^\d/.test(item.discount.trim()) ? item.discount : `${discountNum}% off`) : 'Special Offer'),
           discount: discountNum,
           status: normalizeOfferStatus(item.status, 'Inactive'),
@@ -764,10 +751,7 @@ function OffersCoupons() {
   }, [fetchOffersCoupons])
 
   useEffect(() => {
-    const activeTabRef =
-      activeTab === 'Exclusive Offers'
-        ? exclusiveTabRef
-        : (activeTab === 'Offers' ? offersTabRef : couponsTabRef)
+    const activeTabRef = activeTab === 'Offers' ? offersTabRef : couponsTabRef
 
     const updateIndicator = () => {
       const tab = activeTabRef.current
@@ -834,15 +818,12 @@ function OffersCoupons() {
     code: '',
     discount: '',
     status: 'Active',
+    isExclusive: activeTab === 'Exclusive Offers',
   })
 
   // Open Add modal
   const handleOpenAdd = () => {
     setFormError(null)
-    if (activeTab === 'Exclusive Offers' && exclusiveOffersCount >= 3) {
-      showToast('Maximum 3 exclusive offers allowed.', 'error')
-      return
-    }
     if (fileInputRef.current) fileInputRef.current.value = ''
     const todayStr = new Date().toISOString().split('T')[0]
     const nextMonthStr = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0]
@@ -862,6 +843,7 @@ function OffersCoupons() {
       code: '',
       discount: '',
       status: 'Active',
+      isExclusive: false,
     })
     setIsAdding(true)
   }
@@ -889,6 +871,7 @@ function OffersCoupons() {
         image: item.image || '',
         imageFile: null,
         status: normalizeOfferStatus(item.status, 'Active'),
+        isExclusive: isSpecialOfferItem(item),
       })
     } else {
       setEditingCoupon(item)
@@ -905,6 +888,7 @@ function OffersCoupons() {
         image: '',
         imageFile: null,
         status: normalizeOfferStatus(item.status, 'Active'),
+        isExclusive: false,
       })
     }
   }
@@ -916,8 +900,8 @@ function OffersCoupons() {
     setFormError(null)
 
     const isOffer = activeTab !== 'Coupons'
-    if (activeTab === 'Exclusive Offers' && exclusiveOffersCount >= 3) {
-      setFormError('Maximum 3 exclusive offers allowed.')
+    if (isOffer && formData.isExclusive && exclusiveOffersCount >= 3 && !isSpecialOfferItem(editingOffer)) {
+      setFormError('Maximum 3 Exclusive Offers allowed.')
       setIsSubmitting(false)
       return
     }
@@ -953,9 +937,9 @@ function OffersCoupons() {
     try {
       const payload = {
         type,
-        ...(activeTab === 'Exclusive Offers' ? {
-          isExclusive: true,
-          exclusive: true,
+        isExclusive: isOffer ? formData.isExclusive : undefined,
+        exclusive: isOffer ? formData.isExclusive : undefined,
+        ...(isOffer && formData.isExclusive ? {
           offerType: 'EXCLUSIVE',
           kind: 'EXCLUSIVE_OFFER',
         } : {}),
@@ -987,7 +971,7 @@ function OffersCoupons() {
           srNo: 1,
           name: dataObj?.offerName || dataObj?.title || itemTitle,
           subtitle: formData.subtitle || 'Promo',
-          isExclusive: activeTab === 'Exclusive Offers',
+          isExclusive: formData.isExclusive,
           value: dataObj?.value || valueStr,
           discount: dataObj?.discount ?? discountNum,
           status: normalizeOfferStatus(dataObj?.status, statusVal),
@@ -1000,7 +984,6 @@ function OffersCoupons() {
         }
         setOffersList((prev) => {
           const next = [newOffer, ...prev.map((o, idx) => ({ ...o, srNo: idx + 2 }))]
-          syncExclusiveOffers(next)
           return next
         })
       } else {
@@ -1040,6 +1023,11 @@ function OffersCoupons() {
     setFormError(null)
 
     const isOffer = Boolean(editingOffer)
+    if (isOffer && formData.isExclusive && exclusiveOffersCount >= 3 && !isSpecialOfferItem(editingOffer)) {
+      setFormError('Maximum 3 Exclusive Offers allowed.')
+      setIsSubmitting(false)
+      return
+    }
     const currentItem = isOffer ? editingOffer : editingCoupon
     const itemId = currentItem?._id || currentItem?.id
     const type = isOffer ? 'OFFER' : 'COUPON'
@@ -1068,11 +1056,13 @@ function OffersCoupons() {
     try {
       const payload = {
         type,
-        ...(isOffer && (activeTab === 'Exclusive Offers' || editingOffer?.isExclusive) ? {
-          isExclusive: true,
-          exclusive: true,
-          offerType: 'EXCLUSIVE',
-          kind: 'EXCLUSIVE_OFFER',
+        ...(isOffer ? {
+          isExclusive: formData.isExclusive,
+          exclusive: formData.isExclusive,
+          ...(formData.isExclusive ? {
+            offerType: 'EXCLUSIVE',
+            kind: 'EXCLUSIVE_OFFER',
+          } : {}),
         } : {}),
         title: itemTitle,
         offerName: itemTitle,
@@ -1102,7 +1092,7 @@ function OffersCoupons() {
               ? {
                   ...o,
                   name: dataObj?.offerName || dataObj?.title || itemTitle,
-                  isExclusive: activeTab === 'Exclusive Offers' || o.isExclusive,
+                  isExclusive: formData.isExclusive,
                   value: dataObj?.value || valueStr,
                   discount: dataObj?.discount ?? discountNum,
                   location: dataObj?.location || location,
@@ -1115,7 +1105,6 @@ function OffersCoupons() {
                 }
               : o
           )
-          syncExclusiveOffers(next)
           return next
         })
         setEditingOffer(null)
@@ -1177,7 +1166,6 @@ function OffersCoupons() {
       if (isOffer) {
         setOffersList((prev) => {
           const next = prev.filter((o) => o._id !== id && o.id !== id)
-          syncExclusiveOffers(next)
           return next
         })
         if (viewedOffer && (viewedOffer._id === id || viewedOffer.id === id)) {
@@ -1222,18 +1210,19 @@ function OffersCoupons() {
   }
 
   // Filtering
-  const exclusiveOffers = offersList.filter((offer) => isExclusiveOfferItem(offer))
+  const exclusiveOffers = offersList.filter((offer) => isSpecialOfferItem(offer))
   const exclusiveOffersCount = exclusiveOffers.length
 
   const filteredExclusiveOffers = exclusiveOffers.filter((o) => {
     const q = searchQuery.toLowerCase()
     const matchesSearch =
       !q || (o.name || '').toLowerCase().includes(q) || (o.value || '').toLowerCase().includes(q)
-    const matchesStatus = !statusFilter || (o.status || '').toLowerCase() === statusFilter.toLowerCase()
+    const matchesStatus = !statusFilter || normalizeOfferStatus(o.status).toLowerCase() === statusFilter.toLowerCase()
     return matchesSearch && matchesStatus
   })
 
   const filteredOffers = offersList.filter((o) => {
+    if (isSpecialOfferItem(o)) return false
     const q = searchQuery.toLowerCase()
     const matchesSearch =
       !q || o.name.toLowerCase().includes(q) || o.value.toLowerCase().includes(q)
@@ -1291,11 +1280,12 @@ function OffersCoupons() {
     )
   }
 
-  const totalOffersCount = offersList.length
+  const normalOffers = offersList.filter((offer) => !isSpecialOfferItem(offer))
+  const totalOffersCount = normalOffers.length
   const totalCouponsCount = couponsList.length
-  const activeOffersCount = offersList.filter((o) => o.status === 'Active').length
+  const activeOffersCount = normalOffers.filter((o) => normalizeOfferStatus(o.status) === 'Active').length
   const activeCouponsCount = couponsList.filter((c) => c.status === 'Active').length
-  const activeExclusiveOffersCount = exclusiveOffers.filter((offer) => offer.status === 'Active').length
+  const activeExclusiveOffersCount = exclusiveOffers.filter((offer) => normalizeOfferStatus(offer.status) === 'Active').length
 
   return (
     <div className="offers-coupons-view">
@@ -1332,18 +1322,6 @@ function OffersCoupons() {
           <div className="offers-stat-label">Total Coupons</div>
         </div>
 
-        <div
-          className={`offers-stat-card card-yellow clickable ${activeTab === 'Exclusive Offers' && statusFilter === '' ? 'active-filter' : ''}`}
-          onClick={() => { setActiveTab('Exclusive Offers'); setStatusFilter(''); setCurrentPage(1); }}
-          style={{ cursor: 'pointer', color: '#eab308' }}
-        >
-          <div className="offers-stat-icon icon-yellow">
-            <Tag />
-          </div>
-          <div className="offers-stat-value">{exclusiveOffersCount}</div>
-          <div className="offers-stat-label">Total Exclusive Offers</div>
-        </div>
-
         <div 
           className={`offers-stat-card card-teal clickable ${activeTab === 'Offers' && statusFilter === 'Active' ? 'active-filter' : ''}`}
           onClick={() => { setActiveTab('Offers'); setStatusFilter('Active'); setCurrentPage(1); }}
@@ -1361,9 +1339,7 @@ function OffersCoupons() {
           onClick={() => { setActiveTab('Exclusive Offers'); setStatusFilter('Active'); setCurrentPage(1); }}
           style={{ cursor: 'pointer', color: '#2ecc71' }}
         >
-          <div className="offers-stat-icon icon-teal">
-            <CheckCircle2 />
-          </div>
+          <div className="offers-stat-icon icon-teal"><CheckCircle2 /></div>
           <div className="offers-stat-value">{activeExclusiveOffersCount}</div>
           <div className="offers-stat-label">Active Exclusive Offers</div>
         </div>
@@ -1398,13 +1374,6 @@ function OffersCoupons() {
             onClick={() => { setActiveTab('Coupons'); setCurrentPage(1); }}
           >
             Coupons
-          </button>
-          <button
-            ref={exclusiveTabRef}
-            className={`offers-tab-btn ${activeTab === 'Exclusive Offers' ? 'active' : ''}`}
-            onClick={() => { setActiveTab('Exclusive Offers'); setStatusFilter(''); setCurrentPage(1); }}
-          >
-            Exclusive Offers
           </button>
           <span
             className="offers-tab-indicator"
@@ -1470,21 +1439,12 @@ function OffersCoupons() {
             <button
               className="add-offer-green-btn"
               onClick={handleOpenAdd}
-              disabled={activeTab === 'Exclusive Offers' && exclusiveOffersCount >= 3}
-              title={activeTab === 'Exclusive Offers' && exclusiveOffersCount >= 3 ? 'Maximum 3 exclusive offers allowed.' : undefined}
             >
               <Plus style={{ width: '16px', height: '16px' }} />
-              {activeTab === 'Exclusive Offers' ? 'Add Exclusive Offer' : (activeTab === 'Offers' ? 'Add Offer' : 'Add Coupon')}
+              {activeTab === 'Offers' || activeTab === 'Exclusive Offers' ? 'Add Offer' : 'Add Coupon'}
             </button>
           </div>
         </div>
-
-        {activeTab === 'Exclusive Offers' && (
-          <div className="exclusive-offers-limit-banner">
-            <span>{exclusiveOffersCount}/3 exclusive offers configured</span>
-            {exclusiveOffersCount >= 3 && <strong>Maximum 3 exclusive offers allowed.</strong>}
-          </div>
-        )}
 
         {/* Fetch error banner if any */}
         {fetchError && (
@@ -1540,28 +1500,21 @@ function OffersCoupons() {
                       <div className="exclusive-offer-card-placeholder">No banner</div>
                     )}
                     <div className="exclusive-offer-name-overlay">{offer.name || 'Untitled Exclusive Offer'}</div>
-                    <span className={`exclusive-offer-status ${String(offer.status).toLowerCase()}`}>
-                      {offer.status}
+                    <span className={`exclusive-offer-status ${normalizeOfferStatus(offer.status).toLowerCase()}`}>
+                      {normalizeOfferStatus(offer.status)}
                     </span>
                   </div>
                   <div className="exclusive-offer-card-body">
                     <span className="exclusive-offer-discount">{offer.discount ? `${offer.discount}% OFF` : offer.value}</span>
                     <h3>{offer.name}</h3>
                     {offer.description && (
-                      <div
-                        className="exclusive-offer-description rte-preview-box"
-                        dangerouslySetInnerHTML={{ __html: offer.description }}
-                      />
+                      <div className="exclusive-offer-description rte-preview-box" dangerouslySetInnerHTML={{ __html: offer.description }} />
                     )}
                     <div className="exclusive-offer-actions">
                       <button type="button" onClick={() => handleViewItem(offer, 'offer')}><Eye size={15} /> View</button>
                       <button type="button" onClick={() => handleOpenEdit(offer, 'offer')}><Edit size={15} /> Edit</button>
-                      <button
-                        type="button"
-                        onClick={() => handleToggleStatus(offer, 'offer')}
-                        disabled={togglingId === (offer._id || offer.id)}
-                      >
-                        {offer.status === 'Active' ? 'Deactivate' : 'Activate'}
+                      <button type="button" onClick={() => handleToggleStatus(offer, 'offer')} disabled={togglingId === (offer._id || offer.id)}>
+                        {normalizeOfferStatus(offer.status) === 'Active' ? 'Deactivate' : 'Activate'}
                       </button>
                       <button type="button" className="danger" onClick={() => handleDeleteItem(offer, 'offer')}><Trash2 size={15} /> Delete</button>
                     </div>
@@ -1784,7 +1737,7 @@ function OffersCoupons() {
             <div className="offer-modal-header-row">
               <h2>
                 {isAdding 
-                  ? (activeTab === 'Exclusive Offers' ? 'Add Exclusive Offer' : (activeTab === 'Offers' ? 'Add Offer' : 'Add Coupon'))
+                  ? (activeTab === 'Offers' || activeTab === 'Exclusive Offers' ? 'Add Offer' : 'Add Coupon')
                   : (editingOffer ? 'Edit Offer' : 'Edit Coupon')}
               </h2>
               <button
@@ -1846,6 +1799,25 @@ function OffersCoupons() {
                       required
                     />
                   </div>
+
+                  <div className="exclusive-offer-toggle-row">
+                    <div>
+                      <label>Exclusive Offer</label>
+                      <p>Mark this offer as an Exclusive Offer.</p>
+                    </div>
+                    <label className="exclusive-offer-toggle">
+                      <input
+                        type="checkbox"
+                        checked={formData.isExclusive}
+                        disabled={exclusiveOffersCount >= 3 && !formData.isExclusive && !isSpecialOfferItem(editingOffer)}
+                        onChange={(e) => setFormData((prev) => ({ ...prev, isExclusive: e.target.checked }))}
+                      />
+                      <span className="exclusive-offer-toggle-track" />
+                    </label>
+                  </div>
+                  {exclusiveOffersCount >= 3 && !formData.isExclusive && (
+                    <div className="exclusive-offer-limit-message">Maximum 3 Exclusive Offers allowed.</div>
+                  )}
 
                   <div className="offer-modal-form-row">
                     <div className="offer-modal-field flex-1">
