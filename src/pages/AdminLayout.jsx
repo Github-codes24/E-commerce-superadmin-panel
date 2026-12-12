@@ -12,6 +12,7 @@ import {
   Key,
   Percent,
   Image,
+  Megaphone,
   Coins,
   CreditCard,
   Search,
@@ -36,10 +37,13 @@ import BusinessPlansManagement from './BusinessPlansManagement'
 import CustomersManagement from './CustomersManagement'
 import ProductManagement from './ProductManagement'
 import CategoryManagement from './CategoryManagement'
+import BrandManagement from './BrandManagement'
 import OrdersManagement from './OrdersManagement'
 import PermissionsManagement from './PermissionsManagement'
 import OffersCoupons from './OffersCoupons'
+import HomepageOffersManagement from './HomepageOffersManagement'
 import BannerManagement from './BannerManagement'
+import CouponBannerManagement from './CouponBannerManagement'
 import CommissionManagement from './CommissionManagement'
 import PaymentMonitoring from './PaymentMonitoring'
 import ShopnowShoppingGuide from './ShopnowShoppingGuide'
@@ -121,10 +125,13 @@ function AdminLayout({ onLogout }) {
     { name: 'Customer Management', path: ADMIN_ROUTES.customers, icon: Users },
     { name: 'Product Management', path: ADMIN_ROUTES.products, icon: Package },
     { name: 'Category Management', path: ADMIN_ROUTES.categories, icon: Layers },
+    { name: 'Brand Management', path: ADMIN_ROUTES.brands, icon: Store },
     { name: 'Order Management', path: ADMIN_ROUTES.orders, icon: ClipboardList },
     { name: 'Permission Management', path: ADMIN_ROUTES.permissions, icon: Key },
     { name: 'Offers & Coupons', path: ADMIN_ROUTES.offersCoupons, icon: Percent },
+    { name: 'Homepage Offers', path: ADMIN_ROUTES.homepageOffers, icon: Percent },
     { name: 'Banner Management', path: ADMIN_ROUTES.banners, icon: Image },
+    { name: 'Coupon Banner Management', path: ADMIN_ROUTES.couponBanners, icon: Megaphone },
     { name: 'Commission Management', path: ADMIN_ROUTES.commissions, icon: Coins },
     { name: 'Payment Monitoring', path: ADMIN_ROUTES.payments, icon: CreditCard },
     { name: 'Shopnow4u Shopping Guide', path: ADMIN_ROUTES.shoppingGuide, icon: BookOpen }
@@ -347,13 +354,17 @@ function AdminLayout({ onLogout }) {
             <Route path="product-management" element={<Navigate to={ADMIN_ROUTES.products} replace />} />
             <Route path="categories" element={<CategoryManagement />} />
             <Route path="category-management" element={<Navigate to={ADMIN_ROUTES.categories} replace />} />
+            <Route path="brands" element={<BrandManagement />} />
             <Route path="orders" element={<OrdersManagement initialSearchQuery={searchQuery} />} />
             <Route path="order-management" element={<Navigate to={ADMIN_ROUTES.orders} replace />} />
             <Route path="permissions" element={<PermissionsManagement />} />
             <Route path="permission-management" element={<Navigate to={ADMIN_ROUTES.permissions} replace />} />
             <Route path="offers-coupons" element={<OffersCoupons />} />
+            <Route path="homepage-offers" element={<HomepageOffersManagement />} />
             <Route path="banners" element={<BannerManagement />} />
             <Route path="banner-management" element={<Navigate to={ADMIN_ROUTES.banners} replace />} />
+            <Route path="coupon-banners" element={<CouponBannerManagement />} />
+            <Route path="coupon-banner-management" element={<Navigate to={ADMIN_ROUTES.couponBanners} replace />} />
             <Route path="commissions" element={<CommissionManagement />} />
             <Route path="commission-management" element={<Navigate to={ADMIN_ROUTES.commissions} replace />} />
             <Route path="payments" element={<PaymentMonitoring />} />

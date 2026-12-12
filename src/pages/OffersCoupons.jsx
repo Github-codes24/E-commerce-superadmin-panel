@@ -23,124 +23,6 @@ import {
 import { createOfferCoupon, getAllOffersCoupons, getOfferCouponById, updateOfferCoupon, updateOfferCouponStatus, deleteOfferCoupon } from '../services/superAdminService'
 import './OffersCoupons.css'
 
-/* ─────────────────────────────────────────
-   Mock Data
-───────────────────────────────────────── */
-const INITIAL_OFFERS = [
-  {
-    id: 1,
-    srNo: 1,
-    name: 'Season Sale',
-    subtitle: 'Fashion',
-    value: '20% off Fashion',
-    status: 'Sheduled',
-    location: 'Home',
-    tags: 'Dresses, Shirts, Sarees, Dupattas, Tops, Kids Wear, Jeans',
-    startDate: '2026-06-01',
-    endDate: '2026-06-11',
-    description: '20% off Fashion',
-    image: 'https://images.unsplash.com/photo-1483985988355-763728e1935b?auto=format&fit=crop&q=80&w=600&h=200',
-  },
-  {
-    id: 2,
-    srNo: 4,
-    name: 'Electronics Mega Deal',
-    subtitle: 'BOAT',
-    value: 'Up to 35% off',
-    status: 'Ending',
-    location: 'Home',
-    tags: 'Wireless, Headphones, Noise Cancellation, Bluetooth, Black',
-    startDate: '2026-05-11',
-    endDate: '2026-05-25',
-    description: 'Rockerz headphone upto 35% OFF',
-    image: '',
-  },
-  {
-    id: 3,
-    srNo: 5,
-    name: 'Samsung Sale',
-    subtitle: 'SAMSUNG',
-    value: 'Just at ₹ 43,999',
-    status: 'Active',
-    location: 'Home',
-    tags: 'Samsung, Galaxy, Phones, Smart Phones, Deal',
-    startDate: '2026-05-22',
-    endDate: '2026-06-09',
-    description: 'Galaxy S25 FE Just ₹ 43,999',
-    image: 'https://images.unsplash.com/photo-1610945265064-0e34e5519bbf?auto=format&fit=crop&q=80&w=600&h=200',
-  },
-  {
-    id: 4,
-    srNo: 6,
-    name: 'Mega Clearance',
-    subtitle: 'Fashion',
-    value: 'Flat 50% Off Everything',
-    status: 'Active',
-    location: 'Home',
-    tags: 'Sale, Clothing, Accessories',
-    startDate: '2026-07-01',
-    endDate: '2026-07-15',
-    description: 'Flat 50% Off Everything',
-    image: 'https://images.unsplash.com/photo-1483985988355-763728e1935b?auto=format&fit=crop&q=80&w=600&h=200',
-  },
-  {
-    id: 5,
-    srNo: 7,
-    name: 'Sports Shoes Discount',
-    subtitle: 'Nike',
-    value: 'Buy 1 Get 1 Free',
-    status: 'Sheduled',
-    location: 'Home',
-    tags: 'Shoes, Activewear, Nike',
-    startDate: '2026-08-01',
-    endDate: '2026-08-10',
-    description: 'Nike sport shoes BOGO Deal',
-    image: 'https://images.unsplash.com/photo-1542291026-7eec264c27ff?auto=format&fit=crop&q=80&w=600&h=200',
-  },
-  {
-    id: 6,
-    srNo: 8,
-    name: 'Watch Collection Sale',
-    subtitle: 'Fossil',
-    value: 'Up to 40% Off',
-    status: 'Active',
-    location: 'Home',
-    tags: 'Watches, Fashion, Fossil',
-    startDate: '2026-07-10',
-    endDate: '2026-07-25',
-    description: 'Fossil watches mega deal',
-    image: 'https://images.unsplash.com/photo-1524592094714-0f0654e20314?auto=format&fit=crop&q=80&w=600&h=200',
-  },
-  {
-    id: 7,
-    srNo: 9,
-    name: 'Beauty Care Combo',
-    subtitle: 'Nykaa',
-    value: 'Just at ₹ 999',
-    status: 'Ending',
-    location: 'Home',
-    tags: 'Nykaa, Beauty, Skincare, Makeup',
-    startDate: '2026-06-25',
-    endDate: '2026-07-05',
-    description: 'Nykaa best beauty care combo set',
-    image: 'https://images.unsplash.com/photo-1596462502278-27bfdc403348?auto=format&fit=crop&q=80&w=600&h=200',
-  },
-  {
-    id: 8,
-    srNo: 10,
-    name: 'Kitchen Appliance Deal',
-    subtitle: 'Prestige',
-    value: 'Save up to ₹ 2,000',
-    status: 'Sheduled',
-    location: 'Home',
-    tags: 'Home, Kitchen, Prestige',
-    startDate: '2026-09-01',
-    endDate: '2026-09-15',
-    description: 'Prestige smart kitchen appliances sale',
-    image: 'https://images.unsplash.com/photo-1576016770956-debb63d90029?auto=format&fit=crop&q=80&w=600&h=200',
-  },
-]
-
 const INITIAL_COUPONS = [
   {
     id: 101,
@@ -539,7 +421,7 @@ function ViewCouponDetail({ coupon, loading, onToggleStatus, onBack }) {
 ───────────────────────────────────────── */
 function OffersCoupons() {
   const [activeTab, setActiveTab] = useState('Offers')
-  const [offersList, setOffersList] = useState(INITIAL_OFFERS)
+  const [offersList, setOffersList] = useState([])
   const [couponsList, setCouponsList] = useState(INITIAL_COUPONS)
   const fileInputRef = useRef(null)
 
