@@ -25,6 +25,8 @@ import {
   deleteVendorBusinessPlan,
   updateVendorBusinessPlanStatus
 } from '../services/superAdminService'
+import TablePagination from '../components/TablePagination'
+import BulkDeleteBar from '../components/BulkDeleteBar'
 import './BusinessPlansManagement.css'
 
 const QUICK_FEATURE_PRESETS = [
@@ -101,7 +103,7 @@ export default function BusinessPlansManagement({ onNavigate }) {
   const [summary, setSummary] = useState(null)
   const [pagination, setPagination] = useState({ page: 1, limit: 10, total: 0, totalPages: 0 })
   const [currentPage, setCurrentPage] = useState(1)
-  const itemsPerPage = 10
+  const [itemsPerPage, setItemsPerPage] = useState(10)
 
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
@@ -190,7 +192,7 @@ export default function BusinessPlansManagement({ onNavigate }) {
         setRefreshing(false)
       }
     }
-  }, [currentPage, cycleFilter, searchQuery, showAlert, statusFilter])
+  }, [currentPage, cycleFilter, itemsPerPage, searchQuery, showAlert, statusFilter])
 
   useEffect(() => {
     fetchPlans()
@@ -457,6 +459,9 @@ export default function BusinessPlansManagement({ onNavigate }) {
     }
   }
 
+  const [selectedPlanIds, setSelectedPlanIds] = useState(new Set())
+  const [bulkDeleteLoading, setBulkDeleteLoading] = useState(false)
+
   // Delete Plan
   const handleDeletePlanConfirm = async () => {
     if (!deletingPlan) return
@@ -464,11 +469,44 @@ export default function BusinessPlansManagement({ onNavigate }) {
     if (!idToDelete) return
     try {
       await deleteVendorBusinessPlan(idToDelete)
+      setSelectedPlanIds(prev => {
+        const next = new Set(prev)
+        next.delete(String(idToDelete))
+        return next
+      })
       await fetchPlans()
       showAlert(`Business Plan "${deletingPlan.name}" deleted.`, 'success')
       setDeletingPlan(null)
     } catch (err) {
       showAlert('Could not delete plan: ' + (err?.response?.data?.message || err?.message), 'error')
+    }
+  }
+
+  const handleBulkDeletePlans = async () => {
+    const ids = Array.from(selectedPlanIds)
+    if (!ids.length) return
+    setBulkDeleteLoading(true)
+    let successCount = 0
+    let failCount = 0
+    try {
+      for (const id of ids) {
+        try {
+          await deleteVendorBusinessPlan(id)
+          successCount++
+        } catch {
+          failCount++
+        }
+      }
+      if (successCount > 0) {
+        setSelectedPlanIds(new Set())
+        await fetchPlans()
+        showAlert(`${successCount} business plan${successCount === 1 ? '' : 's'} deleted.`, 'success')
+      }
+      if (failCount > 0) {
+        showAlert(`${failCount} business plan${failCount === 1 ? '' : 's'} could not be deleted.`, 'error')
+      }
+    } finally {
+      setBulkDeleteLoading(false)
     }
   }
 
@@ -782,11 +820,41 @@ export default function BusinessPlansManagement({ onNavigate }) {
         </div>
       ) : (
         /* Data Table View */
-        <div className="plans-table-container">
-          <table className="plans-table">
-            <thead>
-              <tr>
-                <th>Plan Name & Key</th>
+        <div>
+          <BulkDeleteBar
+            selectedCount={selectedPlanIds.size}
+            itemLabel="plan"
+            pluralLabel="plans"
+            loading={bulkDeleteLoading}
+            onDeleteConfirm={handleBulkDeletePlans}
+            onClear={() => setSelectedPlanIds(new Set())}
+          />
+          <div className="plans-table-container">
+            <table className="plans-table">
+              <thead>
+                <tr>
+                  <th style={{ width: '48px', textAlign: 'center' }}>
+                    <input
+                      type="checkbox"
+                      className="table-bulk-checkbox"
+                      aria-label="Select all plans on this page"
+                      checked={filteredPlans.length > 0 && filteredPlans.every(p => selectedPlanIds.has(String(p._id || p.id)))}
+                      onChange={(e) => {
+                        const checked = e.target.checked
+                        setSelectedPlanIds(prev => {
+                          const next = new Set(prev)
+                          filteredPlans.forEach(p => {
+                            const key = String(p._id || p.id || '')
+                            if (!key) return
+                            if (checked) next.add(key)
+                            else next.delete(key)
+                          })
+                          return next
+                        })
+                      }}
+                    />
+                  </th>
+                  <th>Plan Name & Key</th>
                 <th>Billing Cycle</th>
                 <th>Price</th>
                 <th>Commission</th>
@@ -798,8 +866,27 @@ export default function BusinessPlansManagement({ onNavigate }) {
               </tr>
             </thead>
             <tbody>
-              {filteredPlans.map((plan, planIndex) => (
+              {filteredPlans.map((plan, planIndex) => {
+                const planRowKey = String(plan._id || plan.id || '')
+                return (
                 <tr key={`plan-row-${planIndex}-${plan._id || plan.id || ''}`}>
+                  <td style={{ textAlign: 'center' }}>
+                    <input
+                      type="checkbox"
+                      className="table-bulk-checkbox"
+                      aria-label={`Select ${plan.name || 'plan'}`}
+                      checked={selectedPlanIds.has(planRowKey)}
+                      onChange={() => {
+                        if (!planRowKey) return
+                        setSelectedPlanIds(prev => {
+                          const next = new Set(prev)
+                          if (next.has(planRowKey)) next.delete(planRowKey)
+                          else next.add(planRowKey)
+                          return next
+                        })
+                      }}
+                    />
+                  </td>
                   <td>
                     <div className="table-plan-title">{plan.name}</div>
                     <span className="table-plan-key">{plan.planKey} • {plan.durationDays} Days</span>
@@ -857,35 +944,30 @@ export default function BusinessPlansManagement({ onNavigate }) {
                     </div>
                   </td>
                 </tr>
-              ))}
+                )
+              })}
             </tbody>
           </table>
+          </div>
         </div>
       )}
 
-      {!loading && !fetchError && pagination.totalPages > 1 && (
-        <div className="business-plans-pagination">
-          <span>
-            Showing {pagination.total === 0 ? 0 : (pagination.page - 1) * pagination.limit + 1} to{' '}
-            {Math.min(pagination.page * pagination.limit, pagination.total)} of {pagination.total} plans
-          </span>
-          <div className="business-plans-pagination-controls">
-            <button
-              type="button"
-              onClick={() => setCurrentPage(pagination.page - 1)}
-              disabled={loading || pagination.page <= 1}
-            >
-              Previous
-            </button>
-            <span>Page {pagination.page} of {pagination.totalPages}</span>
-            <button
-              type="button"
-              onClick={() => setCurrentPage(pagination.page + 1)}
-              disabled={loading || pagination.page >= pagination.totalPages}
-            >
-              Next
-            </button>
-          </div>
+      {!loading && !fetchError && (
+        <div className="dashboard-card-panel" style={{ padding: '12px 24px', borderRadius: '14px' }}>
+          <TablePagination
+            currentPage={pagination.page || currentPage}
+            totalPages={pagination.totalPages}
+            totalItems={pagination.total}
+            itemsPerPage={pagination.limit || itemsPerPage}
+            onPageChange={setCurrentPage}
+            onItemsPerPageChange={(nextLimit) => {
+              setItemsPerPage(nextLimit)
+              setCurrentPage(1)
+            }}
+            loading={loading}
+            extraText={selectedPlanIds.size > 0 ? `${selectedPlanIds.size} selected` : ''}
+            style={{ borderTop: 'none', paddingTop: 0 }}
+          />
         </div>
       )}
 

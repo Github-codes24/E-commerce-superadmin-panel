@@ -21,6 +21,8 @@ import {
   deleteCommission,
   getAllCategories,
 } from '../services/superAdminService'
+import TablePagination from '../components/TablePagination'
+import BulkDeleteBar from '../components/BulkDeleteBar'
 import './CommissionManagement.css'
 
 /* ─────────────────────────────────────────
@@ -68,7 +70,7 @@ function CommissionManagement() {
 
   // Pagination state from API
   const [currentPage, setCurrentPage] = useState(1)
-  const itemsPerPage = 10
+  const [itemsPerPage, setItemsPerPage] = useState(10)
   const [paginationInfo, setPaginationInfo] = useState({
     total: 0,
     page: 1,
@@ -489,6 +491,9 @@ function CommissionManagement() {
     }
   }
 
+  const [selectedCommissionIds, setSelectedCommissionIds] = useState(new Set())
+  const [bulkDeleteLoading, setBulkDeleteLoading] = useState(false)
+
   // Delete operation (DELETE /api/super-admin/commissions/:id)
   const handleConfirmDelete = async () => {
     if (!deletingItem) return
@@ -535,6 +540,51 @@ function CommissionManagement() {
     }
   }
 
+  const handleBulkDeleteCommissions = async () => {
+    const ids = Array.from(selectedCommissionIds)
+    if (!ids.length) return
+    setBulkDeleteLoading(true)
+    let successCount = 0
+    let failCount = 0
+    try {
+      const deletedSet = new Set()
+      for (const id of ids) {
+        if (String(id).startsWith('temp-')) {
+          deletedSet.add(String(id))
+          successCount++
+          continue
+        }
+        try {
+          await deleteCommission(id)
+          deletedSet.add(String(id))
+          successCount++
+        } catch {
+          failCount++
+        }
+      }
+      if (deletedSet.size > 0) {
+        try {
+          const storedCustom = JSON.parse(localStorage.getItem('custom_commissions_list') || '[]')
+          localStorage.setItem(
+            'custom_commissions_list',
+            JSON.stringify(storedCustom.filter(c => !deletedSet.has(String(c._id || c.id))))
+          )
+        } catch {}
+        setCommissionsList(prev => prev.filter(item => !deletedSet.has(String(item._id || item.id))))
+        setSelectedCommissionIds(new Set())
+        fetchCommissions()
+      }
+      if (successCount > 0) {
+        showToast(`${successCount} commission${successCount === 1 ? '' : 's'} deleted successfully.`, 'success')
+      }
+      if (failCount > 0) {
+        showToast(`${failCount} commission${failCount === 1 ? '' : 's'} could not be deleted.`, 'error')
+      }
+    } finally {
+      setBulkDeleteLoading(false)
+    }
+  }
+
   // Filtering (Search query & status if filtering client-side)
   const filteredList = commissionsList.filter((item) => {
     const q = searchQuery.toLowerCase().trim()
@@ -559,18 +609,6 @@ function CommissionManagement() {
   const displayList = isApiLoaded
     ? filteredList
     : filteredList.slice(startIndex, startIndex + itemsPerPage)
-
-  const handlePrevPage = () => {
-    if (currentPage > 1) {
-      setCurrentPage((prev) => prev - 1)
-    }
-  }
-
-  const handleNextPage = () => {
-    if (currentPage < totalPages) {
-      setCurrentPage((prev) => prev + 1)
-    }
-  }
 
   const formatDate = (dateStr) => {
     if (!dateStr) return 'N/A'
@@ -661,11 +699,41 @@ function CommissionManagement() {
           </div>
         </div>
 
+        <BulkDeleteBar
+          selectedCount={selectedCommissionIds.size}
+          itemLabel="commission"
+          pluralLabel="commissions"
+          loading={bulkDeleteLoading}
+          onDeleteConfirm={handleBulkDeleteCommissions}
+          onClear={() => setSelectedCommissionIds(new Set())}
+        />
+
         {/* Table wrapper */}
         <div className="admins-table-wrapper">
           <table className="admins-table commission-table">
             <thead>
               <tr>
+                <th style={{ width: '48px', textAlign: 'center' }}>
+                  <input
+                    type="checkbox"
+                    className="table-bulk-checkbox"
+                    aria-label="Select all commissions on this page"
+                    checked={displayList.length > 0 && displayList.every(item => selectedCommissionIds.has(String(item._id || item.id)))}
+                    onChange={(e) => {
+                      const checked = e.target.checked
+                      setSelectedCommissionIds(prev => {
+                        const next = new Set(prev)
+                        displayList.forEach(item => {
+                          const key = String(item._id || item.id || '')
+                          if (!key) return
+                          if (checked) next.add(key)
+                          else next.delete(key)
+                        })
+                        return next
+                      })
+                    }}
+                  />
+                </th>
                 <th style={{ width: '70px' }}>Sr.No.</th>
                 <th>Category</th>
                 <th style={{ width: '90px' }}>Rate</th>
@@ -679,7 +747,7 @@ function CommissionManagement() {
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan="8" style={{ textAlign: 'center', padding: '48px 24px' }}>
+                  <td colSpan="9" style={{ textAlign: 'center', padding: '48px 24px' }}>
                     <div className="commission-loading-state">
                       <RotateCw className="spin-icon" style={{ width: '24px', height: '24px', color: 'var(--primary-color, #8b5cf6)' }} />
                       <span>Loading live commission data...</span>
@@ -693,8 +761,27 @@ function CommissionManagement() {
                   const itemRateNum = item.rawRateNumber !== undefined ? item.rawRateNumber : (parseFloat(String(item.rate).replace('%', '')) || 0)
                   const calculatedCommPrice = item.commissionPrice !== undefined ? item.commissionPrice : (itemProdPrice * itemRateNum) / 100
 
+                  const commRowKey = String(item._id || item.id || '')
+
                   return (
                     <tr key={item._id || item.id || idx}>
+                      <td style={{ textAlign: 'center' }}>
+                        <input
+                          type="checkbox"
+                          className="table-bulk-checkbox"
+                          aria-label={`Select ${item.category || 'commission'}`}
+                          checked={selectedCommissionIds.has(commRowKey)}
+                          onChange={() => {
+                            if (!commRowKey) return
+                            setSelectedCommissionIds(prev => {
+                              const next = new Set(prev)
+                              if (next.has(commRowKey)) next.delete(commRowKey)
+                              else next.add(commRowKey)
+                              return next
+                            })
+                          }}
+                        />
+                      </td>
                       <td style={{ fontWeight: '500' }}>{item.srNo || idx + 1}</td>
                       <td style={{ fontWeight: '600', color: 'var(--text-dark)' }}>{item.category}</td>
                       <td style={{ fontWeight: '600', color: 'var(--primary-dark, #6d28d9)' }}>{item.rate}</td>
@@ -761,7 +848,7 @@ function CommissionManagement() {
                 })
               ) : (
                 <tr>
-                  <td colSpan="8" style={{ textAlign: 'center', padding: '40px 24px', color: '#90a4ae' }}>
+                  <td colSpan="9" style={{ textAlign: 'center', padding: '40px 24px', color: '#90a4ae' }}>
                     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px' }}>
                       <AlertCircle style={{ width: '28px', height: '28px', color: '#b0bec5' }} />
                       <span style={{ fontSize: '14px', fontWeight: '600' }}>No commission records found.</span>
@@ -775,48 +862,19 @@ function CommissionManagement() {
         </div>
 
         {/* Footer Entries and Pagination */}
-        <div className="offers-table-footer">
-          <span className="footer-entries-text">
-            Showing {displayList.length > 0 ? (currentPage - 1) * itemsPerPage + 1 : 0} to{' '}
-            {Math.min(currentPage * itemsPerPage, totalItems)} of {totalItems} Entries
-          </span>
-          <div className="offers-pagination">
-            <button
-              className="pag-btn prev"
-              onClick={handlePrevPage}
-              disabled={currentPage === 1 || loading}
-              style={{
-                opacity: currentPage === 1 || loading ? 0.5 : 1,
-                cursor: currentPage === 1 || loading ? 'not-allowed' : 'pointer',
-              }}
-              aria-label="Previous page"
-            >
-              <ChevronLeft style={{ width: '16px', height: '16px' }} />
-            </button>
-            {Array.from({ length: totalPages }, (_, idx) => idx + 1).map((pageNum) => (
-              <button
-                key={pageNum}
-                className={`pag-btn ${currentPage === pageNum ? 'active' : ''}`}
-                onClick={() => setCurrentPage(pageNum)}
-                disabled={loading}
-              >
-                {pageNum}
-              </button>
-            ))}
-            <button
-              className="pag-btn next"
-              onClick={handleNextPage}
-              disabled={currentPage === totalPages || loading}
-              style={{
-                opacity: currentPage === totalPages || loading ? 0.5 : 1,
-                cursor: currentPage === totalPages || loading ? 'not-allowed' : 'pointer',
-              }}
-              aria-label="Next page"
-            >
-              <ChevronRight style={{ width: '16px', height: '16px' }} />
-            </button>
-          </div>
-        </div>
+        <TablePagination
+          currentPage={currentPage}
+          totalPages={totalPages}
+          totalItems={totalItems}
+          itemsPerPage={itemsPerPage}
+          onPageChange={setCurrentPage}
+          onItemsPerPageChange={(nextLimit) => {
+            setItemsPerPage(nextLimit)
+            setCurrentPage(1)
+          }}
+          loading={loading}
+          extraText={selectedCommissionIds.size > 0 ? `${selectedCommissionIds.size} selected` : ''}
+        />
       </div>
 
       {/* Toast Notification */}

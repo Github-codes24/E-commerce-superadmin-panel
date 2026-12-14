@@ -41,8 +41,10 @@ import {
   Send,
   Truck
 } from 'lucide-react'
-import { getAllOrders, getOrderById, updateOrderStatus, cancelOrder, refundOrderPayment } from '../services/superAdminService'
+import { getAllOrders, getOrderById, updateOrderStatus, cancelOrder, refundOrderPayment, deleteOrder } from '../services/superAdminService'
 import { downloadInvoicePdf } from '../utils/invoicePdfGenerator'
+import TablePagination from '../components/TablePagination'
+import BulkDeleteBar from '../components/BulkDeleteBar'
 import './OrdersManagement.css'
 
 /* ─────────────────────────────────────────
@@ -2783,8 +2785,8 @@ function OrdersManagement({ initialSearchQuery }) {
   const [statusFilter, setStatusFilter] = useState('')
   const [paymentFilter, setPaymentFilter] = useState('')
   const [summary, setSummary] = useState(null)
-  const [selectAll, setSelectAll] = useState(false)
-  const [selected, setSelected] = useState({})
+  const [selectedOrderIds, setSelectedOrderIds] = useState(new Set())
+  const [bulkDeleteLoading, setBulkDeleteLoading] = useState(false)
   const [viewedOrder, setViewedOrder] = useState(null)
   const [orderDetailLoading, setOrderDetailLoading] = useState(false)
   const [orderDetailError, setOrderDetailError] = useState(null)
@@ -2817,7 +2819,7 @@ function OrdersManagement({ initialSearchQuery }) {
 
   // Pagination state
   const [currentPage, setCurrentPage] = useState(1)
-  const itemsPerPage = 10
+  const [itemsPerPage, setItemsPerPage] = useState(10)
   const [paginationData, setPaginationData] = useState({
     currentPage: 1,
     totalPages: 1,
@@ -3002,7 +3004,7 @@ function OrdersManagement({ initialSearchQuery }) {
   // Fetch orders on mount and parameter changes
   useEffect(() => {
     fetchOrders()
-  }, [currentPage, statusFilter, paymentFilter])
+  }, [currentPage, itemsPerPage, statusFilter, paymentFilter])
 
   // Debounced search
   useEffect(() => {
@@ -3060,14 +3062,61 @@ function OrdersManagement({ initialSearchQuery }) {
 
   const handleSelectAll = (e) => {
     const checked = e.target.checked
-    setSelectAll(checked)
-    const newSelected = {}
-    if (checked) filteredOrders.forEach((o) => (newSelected[o.id] = true))
-    setSelected(newSelected)
+    setSelectedOrderIds(prev => {
+      const next = new Set(prev)
+      filteredOrders.forEach(o => {
+        const key = String(o._id || o.id || '')
+        if (!key) return
+        if (checked) next.add(key)
+        else next.delete(key)
+      })
+      return next
+    })
   }
 
-  const handleRowSelect = (id) => {
-    setSelected((prev) => ({ ...prev, [id]: !prev[id] }))
+  const handleRowSelect = (rowKey) => {
+    if (!rowKey) return
+    setSelectedOrderIds(prev => {
+      const next = new Set(prev)
+      if (next.has(rowKey)) next.delete(rowKey)
+      else next.add(rowKey)
+      return next
+    })
+  }
+
+  const handleBulkDeleteOrders = async () => {
+    const keys = Array.from(selectedOrderIds)
+    if (!keys.length) return
+    setBulkDeleteLoading(true)
+    let successCount = 0
+    let failCount = 0
+    let lastError = ''
+    const deletedSet = new Set()
+    try {
+      for (const key of keys) {
+        const ord = ordersList.find(o => String(o._id || o.id) === key)
+        const targetId = ord?._id || ord?.id || key
+        try {
+          await deleteOrder(targetId)
+          deletedSet.add(key)
+          successCount++
+        } catch (err) {
+          failCount++
+          lastError = err?.response?.data?.message || err?.message || lastError
+        }
+      }
+      if (deletedSet.size > 0) {
+        setOrdersList(prev => prev.filter(o => !deletedSet.has(String(o._id || o.id))))
+        setSelectedOrderIds(new Set())
+        await fetchOrders()
+        showToast(`${successCount} order${successCount === 1 ? '' : 's'} deleted successfully.`, 'success')
+      }
+      if (failCount > 0) {
+        showToast(lastError || `${failCount} order${failCount === 1 ? '' : 's'} could not be deleted.`, 'error')
+      }
+    } finally {
+      setBulkDeleteLoading(false)
+    }
   }
 
   // Update Order Status (PATCH /api/super-admin/orders/:id/status)
@@ -3453,11 +3502,29 @@ function OrdersManagement({ initialSearchQuery }) {
           </div>
         </div>
 
+        <BulkDeleteBar
+          selectedCount={selectedOrderIds.size}
+          itemLabel="order"
+          pluralLabel="orders"
+          loading={bulkDeleteLoading}
+          onDeleteConfirm={handleBulkDeleteOrders}
+          onClear={() => setSelectedOrderIds(new Set())}
+        />
+
         {/* Table */}
         <div className="admins-table-wrapper">
           <table className="admins-table orders-table">
             <thead>
               <tr>
+                <th style={{ width: '48px', textAlign: 'center' }}>
+                  <input
+                    type="checkbox"
+                    className="table-bulk-checkbox"
+                    aria-label="Select all orders on this page"
+                    checked={paginatedOrders.length > 0 && paginatedOrders.every(o => selectedOrderIds.has(String(o._id || o.id)))}
+                    onChange={handleSelectAll}
+                  />
+                </th>
                 <th style={{ width: '60px', textAlign: 'center' }}>Sr.No.</th>
                 <th>Order ID</th>
                 <th>Customer Name</th>
@@ -3471,7 +3538,7 @@ function OrdersManagement({ initialSearchQuery }) {
             <tbody>
               {loading && ordersList.length === 0 ? (
                 <tr>
-                  <td colSpan="8" style={{ textAlign: 'center', padding: '40px' }}>
+                  <td colSpan="9" style={{ textAlign: 'center', padding: '40px' }}>
                     <div className="orders-loading-state">
                       <RotateCw className="spin-animation" style={{ width: '28px', height: '28px', color: '#3b82f6' }} />
                       <span>Loading orders...</span>
@@ -3479,8 +3546,19 @@ function OrdersManagement({ initialSearchQuery }) {
                   </td>
                 </tr>
               ) : paginatedOrders.length > 0 ? (
-                paginatedOrders.map((order) => (
+                paginatedOrders.map((order) => {
+                  const ordRowKey = String(order._id || order.id || '')
+                  return (
                   <tr key={order.id || order._id}>
+                    <td style={{ textAlign: 'center' }}>
+                      <input
+                        type="checkbox"
+                        className="table-bulk-checkbox"
+                        aria-label={`Select order ${order.id || ''}`}
+                        checked={selectedOrderIds.has(ordRowKey)}
+                        onChange={() => handleRowSelect(ordRowKey)}
+                      />
+                    </td>
                     <td style={{ textAlign: 'center', fontWeight: '500', color: '#64748b' }}>
                       {order.serialNumber}
                     </td>
@@ -3509,10 +3587,11 @@ function OrdersManagement({ initialSearchQuery }) {
                       </button>
                     </td>
                   </tr>
-                ))
+                  )
+                })
               ) : (
                 <tr>
-                  <td colSpan="8" style={{ textAlign: 'center', padding: '32px', color: '#90a4ae' }}>
+                  <td colSpan="9" style={{ textAlign: 'center', padding: '32px', color: '#90a4ae' }}>
                     {fetchError ? `Unable to load orders: ${fetchError}` : 'No orders found matching criteria.'}
                   </td>
                 </tr>
@@ -3522,47 +3601,19 @@ function OrdersManagement({ initialSearchQuery }) {
         </div>
 
         {/* Footer Entries and Pagination */}
-        <div className="offers-table-footer">
-          <div className="footer-entries-text">
-            Showing {totalItems ? startIndex + 1 : 0} to {Math.min(startIndex + paginationData.limit, totalItems)} of {totalItems} Entries
-          </div>
-          <div className="offers-pagination">
-            <button 
-              className="pag-btn" 
-              onClick={() => currentPage > 1 && setCurrentPage(currentPage - 1)}
-              disabled={currentPage === 1}
-              style={{ opacity: currentPage === 1 ? 0.5 : 1, cursor: currentPage === 1 ? 'not-allowed' : 'pointer' }}
-              aria-label="Previous Page"
-            >
-              &lt;
-            </button>
-            {Array.from({ length: Math.min(totalPages, 7) }, (_, i) => {
-              let pageNum = i + 1
-              if (totalPages > 7 && currentPage > 4) {
-                pageNum = currentPage - 3 + i
-                if (pageNum > totalPages) pageNum = totalPages - (6 - i)
-              }
-              return (
-                <button 
-                  key={pageNum}
-                  className={`pag-btn ${currentPage === pageNum ? 'active' : ''}`}
-                  onClick={() => setCurrentPage(pageNum)}
-                >
-                  {pageNum}
-                </button>
-              )
-            })}
-            <button 
-              className="pag-btn" 
-              onClick={() => currentPage < totalPages && setCurrentPage(currentPage + 1)}
-              disabled={currentPage === totalPages}
-              style={{ opacity: currentPage === totalPages ? 0.5 : 1, cursor: currentPage === totalPages ? 'not-allowed' : 'pointer' }}
-              aria-label="Next Page"
-            >
-              &gt;
-            </button>
-          </div>
-        </div>
+        <TablePagination
+          currentPage={paginationData.currentPage || currentPage}
+          totalPages={totalPages}
+          totalItems={totalItems}
+          itemsPerPage={paginationData.limit || itemsPerPage}
+          onPageChange={setCurrentPage}
+          onItemsPerPageChange={(nextLimit) => {
+            setItemsPerPage(nextLimit)
+            setCurrentPage(1)
+          }}
+          loading={loading}
+          extraText={selectedOrderIds.size > 0 ? `${selectedOrderIds.size} selected` : ''}
+        />
       </div>
     </div>
   )

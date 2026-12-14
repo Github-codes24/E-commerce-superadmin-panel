@@ -1,6 +1,8 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react'
 import { Users, UserCheck, UserX, ShieldAlert, Eye, Edit, Trash2, Search, ArrowLeft, Calendar, DollarSign, Box, Gift, ChevronLeft, ChevronRight, X, ArrowDown, RotateCw, AlertCircle, CheckCircle2, MapPin, ShoppingBag, Camera } from 'lucide-react'
 import { getAllCustomers, getCustomerById, updateCustomer, updateCustomerStatus, deleteCustomer, getOrdersByCustomer } from '../services/superAdminService'
+import TablePagination from '../components/TablePagination'
+import BulkDeleteBar from '../components/BulkDeleteBar'
 import './CustomersManagement.css'
 
 // Helper for local persistence of customer status overrides
@@ -296,7 +298,7 @@ function CustomersManagement({ initialFilter = 'all' }) {
 
   // Pagination state
   const [currentPage, setCurrentPage] = useState(1)
-  const itemsPerPage = 10
+  const [itemsPerPage, setItemsPerPage] = useState(10)
   const [customersList, setCustomersList] = useState([])
   const [summary, setSummary] = useState(null)
   const [loading, setLoading] = useState(true)
@@ -776,6 +778,9 @@ function CustomersManagement({ initialFilter = 'all' }) {
     }
   }
 
+  const [selectedCustomerIds, setSelectedCustomerIds] = useState(new Set())
+  const [bulkDeleteLoading, setBulkDeleteLoading] = useState(false)
+
   // Confirm delete customer (DELETE /api/superadmin/customers/:id)
   const handleDeleteConfirm = async () => {
     if (!deletingCustomerId) return
@@ -788,6 +793,11 @@ function CustomersManagement({ initialFilter = 'all' }) {
       if (viewedCustomer?._id === targetId) {
         setViewedCustomer(null)
       }
+      setSelectedCustomerIds(prev => {
+        const next = new Set(prev)
+        next.delete(String(targetId))
+        return next
+      })
       setDeletingCustomerId(null)
       await fetchCustomers()
       showToast('Customer deleted successfully.', 'success')
@@ -796,6 +806,36 @@ function CustomersManagement({ initialFilter = 'all' }) {
       showToast(err?.response?.data?.message || err?.message || 'Failed to delete customer.', 'error')
     } finally {
       setDeleteLoading(false)
+    }
+  }
+
+  const handleBulkDeleteCustomers = async () => {
+    const ids = Array.from(selectedCustomerIds)
+    if (!ids.length) return
+    setBulkDeleteLoading(true)
+    let successCount = 0
+    let failCount = 0
+    try {
+      requireSuperAdminSession()
+      for (const id of ids) {
+        try {
+          await deleteCustomer(id)
+          successCount++
+          if (viewedCustomer?._id === id) setViewedCustomer(null)
+        } catch {
+          failCount++
+        }
+      }
+      if (successCount > 0) {
+        setSelectedCustomerIds(new Set())
+        await fetchCustomers()
+        showToast(`${successCount} customer${successCount === 1 ? '' : 's'} deleted successfully.`, 'success')
+      }
+      if (failCount > 0) {
+        showToast(`${failCount} customer${failCount === 1 ? '' : 's'} could not be deleted.`, 'error')
+      }
+    } finally {
+      setBulkDeleteLoading(false)
     }
   }
 
@@ -1664,11 +1704,41 @@ function CustomersManagement({ initialFilter = 'all' }) {
           </div>
         </div>
 
+        <BulkDeleteBar
+          selectedCount={selectedCustomerIds.size}
+          itemLabel="customer"
+          pluralLabel="customers"
+          loading={bulkDeleteLoading}
+          onDeleteConfirm={handleBulkDeleteCustomers}
+          onClear={() => setSelectedCustomerIds(new Set())}
+        />
+
         {/* Customer Records Table */}
         <div className="admins-table-wrapper">
           <table className="admins-table">
             <thead>
               <tr>
+                <th style={{ width: '48px', textAlign: 'center' }}>
+                  <input
+                    type="checkbox"
+                    className="table-bulk-checkbox"
+                    aria-label="Select all customers on this page"
+                    checked={paginatedCustomers.length > 0 && paginatedCustomers.every(c => selectedCustomerIds.has(String(c._id || c.id)))}
+                    onChange={(e) => {
+                      const checked = e.target.checked
+                      setSelectedCustomerIds(prev => {
+                        const next = new Set(prev)
+                        paginatedCustomers.forEach(c => {
+                          const key = String(c._id || c.id || '')
+                          if (!key) return
+                          if (checked) next.add(key)
+                          else next.delete(key)
+                        })
+                        return next
+                      })
+                    }}
+                  />
+                </th>
                 <th style={{ width: '60px', textAlign: 'center' }}>S.No.</th>
                 <th>Customer Name</th>
                 <th>Mobile Number</th>
@@ -1681,7 +1751,7 @@ function CustomersManagement({ initialFilter = 'all' }) {
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan="7" style={{ textAlign: 'center', padding: '40px', color: '#64748b' }}>
+                  <td colSpan="8" style={{ textAlign: 'center', padding: '40px', color: '#64748b' }}>
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '10px' }}>
                       <RotateCw style={{ width: '18px', height: '18px', animation: 'spin 1s linear infinite' }} />
                       <span>Loading customers...</span>
@@ -1689,8 +1759,27 @@ function CustomersManagement({ initialFilter = 'all' }) {
                   </td>
                 </tr>
               ) : paginatedCustomers.length > 0 ? (
-                paginatedCustomers.map((customer) => (
+                paginatedCustomers.map((customer) => {
+                  const rowKey = String(customer._id || customer.id || '')
+                  return (
                   <tr key={customer._id}>
+                    <td style={{ textAlign: 'center' }}>
+                      <input
+                        type="checkbox"
+                        className="table-bulk-checkbox"
+                        aria-label={`Select ${customer.fullName || 'customer'}`}
+                        checked={selectedCustomerIds.has(rowKey)}
+                        onChange={() => {
+                          if (!rowKey) return
+                          setSelectedCustomerIds(prev => {
+                            const next = new Set(prev)
+                            if (next.has(rowKey)) next.delete(rowKey)
+                            else next.add(rowKey)
+                            return next
+                          })
+                        }}
+                      />
+                    </td>
                     <td style={{ textAlign: 'center', fontWeight: '500', color: '#64748b' }}>
                       {customer.serialNumber ?? '—'}
                     </td>
@@ -1802,10 +1891,11 @@ function CustomersManagement({ initialFilter = 'all' }) {
                       </div>
                     </td>
                   </tr>
-                ))
+                  )
+                })
               ) : (
                 <tr>
-                  <td colSpan="7" style={{ textAlign: 'center', padding: '32px', color: '#90a4ae' }}>
+                  <td colSpan="8" style={{ textAlign: 'center', padding: '32px', color: '#90a4ae' }}>
                     {fetchError ? 'Customers could not be loaded. Please retry.' : 'No customers found matching criteria.'}
                   </td>
                 </tr>
@@ -1815,39 +1905,19 @@ function CustomersManagement({ initialFilter = 'all' }) {
         </div>
 
         {/* Footer Entries and Pagination */}
-        <div className="offers-table-footer">
-          <div className="footer-entries-text">
-            Showing {Math.min(startIndex + 1, totalItems)} to {Math.min(startIndex + pageLimit, totalItems)} of {totalItems} Entries
-          </div>
-          <div className="offers-pagination">
-            <button 
-              className="pag-btn" 
-              onClick={() => displayedPage > 1 && setCurrentPage(displayedPage - 1)}
-              disabled={loading || displayedPage <= 1}
-              style={{ opacity: loading || displayedPage <= 1 ? 0.5 : 1, cursor: loading || displayedPage <= 1 ? 'not-allowed' : 'pointer' }}
-            >
-              &lt;
-            </button>
-            {Array.from({ length: totalPages }, (_, i) => i + 1).map((pageNum) => (
-              <button 
-                key={pageNum}
-                className={`pag-btn ${displayedPage === pageNum ? 'active' : ''}`}
-                onClick={() => setCurrentPage(pageNum)}
-                disabled={loading}
-              >
-                {pageNum}
-              </button>
-            ))}
-            <button 
-              className="pag-btn" 
-              onClick={() => displayedPage < totalPages && setCurrentPage(displayedPage + 1)}
-              disabled={loading || displayedPage >= totalPages}
-              style={{ opacity: loading || displayedPage >= totalPages ? 0.5 : 1, cursor: loading || displayedPage >= totalPages ? 'not-allowed' : 'pointer' }}
-            >
-              &gt;
-            </button>
-          </div>
-        </div>
+        <TablePagination
+          currentPage={displayedPage}
+          totalPages={totalPages}
+          totalItems={totalItems}
+          itemsPerPage={pageLimit}
+          onPageChange={setCurrentPage}
+          onItemsPerPageChange={(nextLimit) => {
+            setItemsPerPage(nextLimit)
+            setCurrentPage(1)
+          }}
+          loading={loading}
+          extraText={selectedCustomerIds.size > 0 ? `${selectedCustomerIds.size} selected` : ''}
+        />
       </div>
 
       {/* Edit Customer Modal Overlay */}

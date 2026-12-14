@@ -1240,6 +1240,31 @@ export const refundOrderPayment = async (orderId, { amount, reason, speed = 'nor
   }
 };
 
+// 42.2 Delete Order (DELETE /api/superadmin/orders/:id with fallbacks)
+export const deleteOrder = async (id) => {
+  const routes = [
+    `/superadmin/orders/${id}`,
+    `/super-admin/orders/${id}`,
+    `/orders/${id}`,
+    `/admin/orders/${id}`,
+  ];
+  let lastErr = null;
+  for (const route of routes) {
+    try {
+      const response = await api.delete(route);
+      return response.data;
+    } catch (err) {
+      const status = err?.response?.status;
+      if (status === 404 || status === 405) {
+        lastErr = err;
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastErr || new Error('Delete order endpoint not found');
+};
+
 // 43. Get Orders By Customer (GET /api/superadmin/orders or /superadmin/orders/customer/:customerId)
 export const getOrdersByCustomer = async (customerId, params = {}) => {
   // 1. Try dedicated customer orders endpoint if available
@@ -1893,6 +1918,31 @@ export const getPaymentByOrderId = async (orderId) => {
 };
 
 export const getPaymentByOrder = getPaymentByOrderId;
+
+// 61.1 Delete Payment (DELETE /api/super-admin/payments/:id with fallbacks)
+export const deletePayment = async (id) => {
+  const routes = [
+    `/super-admin/payments/${id}`,
+    `/superadmin/payments/${id}`,
+    `/payments/${id}`,
+    `/admin/payments/${id}`,
+  ];
+  let lastErr = null;
+  for (const route of routes) {
+    try {
+      const response = await api.delete(route);
+      return response.data;
+    } catch (err) {
+      const status = err?.response?.status;
+      if (status === 404 || status === 405) {
+        lastErr = err;
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastErr || new Error('Delete payment endpoint not found');
+};
 
 // 62. Get Sales Report (GET /api/super-admin/reports/sales)
 export const getSalesReport = async (params = {}) => {
