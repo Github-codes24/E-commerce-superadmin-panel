@@ -1473,6 +1473,7 @@ const dataUrlToImageFile = (dataUrl, filename = 'offer-image.jpg') => {
 
 const buildOfferCouponPayload = (data = {}, { includeDefaultDates = false, defaultStatus } = {}) => {
   const { type = 'OFFER', title, discount, status = defaultStatus, imageFile, ...extra } = data;
+  const normalizedType = type ? type.toUpperCase() : 'OFFER';
 
   let finalStatus = status;
   if (finalStatus === undefined || finalStatus === null) {
@@ -1487,7 +1488,7 @@ const buildOfferCouponPayload = (data = {}, { includeDefaultDates = false, defau
   const defaultEndStr = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
 
   const payload = {
-    type: type ? type.toUpperCase() : 'OFFER',
+    type: normalizedType,
     title: itemTitle,
     offerName: (extra.offerName || itemTitle).trim(),
     name: (extra.name || itemTitle).trim(),
@@ -1500,6 +1501,15 @@ const buildOfferCouponPayload = (data = {}, { includeDefaultDates = false, defau
     ...(finalStatus ? { status: finalStatus } : {}),
     ...extra,
   };
+
+  if (normalizedType === 'COUPON') {
+    delete payload.isExclusive;
+    delete payload.exclusive;
+    delete payload.offerType;
+    delete payload.kind;
+  } else if (payload.isExclusive !== undefined) {
+    payload.isExclusive = payload.isExclusive === true || payload.isExclusive === 'true';
+  }
 
   return { payload, imageFile };
 };
