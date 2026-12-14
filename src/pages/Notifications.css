@@ -68,17 +68,17 @@
 }
 
 .filter-chip.active {
-  background-color: rgba(168, 204, 106, 0.25);
-  color: #33691e;
-  border-color: rgba(168, 204, 106, 0.6);
+  background-color: var(--primary-soft, #ede9fe);
+  color: var(--primary-dark, #6d28d9);
+  border-color: var(--primary-light, #d8c2ff);
 }
 
 .mark-read-btn {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  background-color: transparent;
-  border: 1px solid #cbd5e1;
+  background-color: var(--bg-card, #ffffff);
+  border: 1px solid var(--border-light, #cbd5e1);
   color: #475569;
   padding: 6px 14px;
   border-radius: 8px;
@@ -88,10 +88,15 @@
   transition: all 0.2s ease;
 }
 
-.mark-read-btn:hover {
-  background-color: #f8fafc;
-  border-color: #94a3b8;
-  color: #0f172a;
+.mark-read-btn:hover:not(:disabled) {
+  background-color: var(--primary-soft, #ede9fe);
+  border-color: var(--primary-light, #d8c2ff);
+  color: var(--primary-dark, #6d28d9);
+}
+
+.mark-read-btn:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
 }
 
 /* Notifications List */
@@ -109,13 +114,13 @@
   padding: 16px 20px;
   transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
   cursor: pointer;
-  border: 1px solid #e2e8f0;
-  background-color: #ffffff;
+  border: 1px solid var(--border-light, #e2e8f0);
+  background-color: var(--bg-card, #ffffff);
 }
 
 .notification-card.unread {
-  background-color: #f7fee7;
-  border-color: #d9f99d;
+  background-color: #faf5ff;
+  border-color: var(--primary-light, #d8c2ff);
 }
 
 .notification-card:hover {
@@ -124,7 +129,8 @@
 }
 
 .notification-card.unread:hover {
-  border-color: #bef264;
+  border-color: var(--primary-color, #8b5cf6);
+  box-shadow: 0 6px 18px rgba(139, 92, 246, 0.12);
 }
 
 .notification-left-content {
@@ -138,11 +144,11 @@
   width: 42px;
   height: 42px;
   border-radius: 12px;
-  background-color: rgba(168, 204, 106, 0.2);
+  background-color: var(--primary-soft, #ede9fe);
   display: flex;
   align-items: center;
   justify-content: center;
-  color: #33691e;
+  color: var(--primary-dark, #6d28d9);
   flex-shrink: 0;
   margin-top: 2px;
 }
@@ -186,7 +192,7 @@
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background-color: #65a30d;
+  background-color: var(--primary-color, #8b5cf6);
   display: inline-block;
 }
 
@@ -223,8 +229,8 @@
 }
 
 .notification-card.unread .notification-relative-badge {
-  background-color: rgba(168, 204, 106, 0.25);
-  color: #33691e;
+  background-color: var(--primary-soft, #ede9fe);
+  color: var(--primary-dark, #6d28d9);
 }
 
 .notification-exact-time {

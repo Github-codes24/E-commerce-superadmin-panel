@@ -9,6 +9,8 @@ import {
   getSuperAdminSubcategories, getSuperAdminSubcategoryById, createSuperAdminSubcategory, updateSuperAdminSubcategory,
   updateSuperAdminSubcategoryStatus, deleteSuperAdminSubcategory
 } from '../services/superAdminService'
+import TablePagination from '../components/TablePagination'
+import BulkDeleteBar from '../components/BulkDeleteBar'
 import './CategoryManagement.css'
 
 // Universal safe string & number extractors to guarantee NO object can ever be rendered as a React child (prevents React Minified Error #31)
@@ -345,7 +347,7 @@ function CategoryManagement() {
   const [searchQuery, setSearchQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState('all')
   const [categoryPage, setCategoryPage] = useState(1)
-  const categoryItemsPerPage = 10
+  const [categoryItemsPerPage, setCategoryItemsPerPage] = useState(10)
 
   const [categoriesList, setCategoriesList] = useState([])
 
@@ -604,7 +606,7 @@ function CategoryManagement() {
   const [associatedProdSearch, setAssociatedProdSearch] = useState('')
   const [associatedProdStatusFilter, setAssociatedProdStatusFilter] = useState('all')
   const [associatedProdPage, setAssociatedProdPage] = useState(1)
-  const associatedProdItemsPerPage = 10
+  const [associatedProdItemsPerPage, setAssociatedProdItemsPerPage] = useState(10)
 
   // Get live accurate subcategory count for any category
   const getCategorySubcatsCount = useCallback((cat) => {
@@ -705,13 +707,13 @@ function CategoryManagement() {
   const [subcatStatusFilter, setSubcatStatusFilter] = useState('all')
   const [subcatSort, setSubcatSort] = useState('displayOrder')
   const [subcatPage, setSubcatPage] = useState(1)
-  const subcatItemsPerPage = 10
+  const [subcatItemsPerPage, setSubcatItemsPerPage] = useState(10)
 
   // Filter & pagination states for Products inside Expanded Sub-Category
   const [prodSearch, setProdSearch] = useState('')
   const [prodStatusFilter, setProdStatusFilter] = useState('all')
   const [prodPage, setProdPage] = useState(1)
-  const prodItemsPerPage = 10
+  const [prodItemsPerPage, setProdItemsPerPage] = useState(10)
 
   // Form input states for Parent Category Form
   const [formData, setFormData] = useState({
@@ -1698,6 +1700,82 @@ function CategoryManagement() {
       }
       setDeletingCategoryId(null)
       setDeleteLoading(false)
+    }
+  }
+
+  const [selectedCategoryIds, setSelectedCategoryIds] = useState(new Set())
+  const [bulkCatDeleteLoading, setBulkCatDeleteLoading] = useState(false)
+  const [selectedSubcatIds, setSelectedSubcatIds] = useState(new Set())
+  const [bulkSubcatDeleteLoading, setBulkSubcatDeleteLoading] = useState(false)
+
+  const handleBulkDeleteCategories = async () => {
+    const ids = Array.from(selectedCategoryIds)
+    if (!ids.length) return
+    setBulkCatDeleteLoading(true)
+    let successCount = 0
+    let failCount = 0
+    try {
+      for (const rowKey of ids) {
+        const catObj = categoriesList.find(c => String(c.rawId || c._id || c.id) === rowKey)
+        const catId = catObj?.rawId || catObj?._id || catObj?.id || rowKey
+        const isMongo = typeof catId === 'string' && /^[0-9a-fA-F]{24}$/.test(catId)
+        try {
+          if (isMongo) await deleteCategory(catId)
+          successCount++
+        } catch (err) {
+          if (err?.response?.status === 404) successCount++
+          else failCount++
+        }
+      }
+      if (successCount > 0) {
+        setSelectedCategoryIds(new Set())
+        await fetchCategories()
+        setSuccessToast(`${successCount} categor${successCount === 1 ? 'y' : 'ies'} deleted successfully.`)
+        setTimeout(() => setSuccessToast(''), 4000)
+      }
+      if (failCount > 0) {
+        setDeleteError(`${failCount} categor${failCount === 1 ? 'y' : 'ies'} could not be deleted.`)
+      }
+    } finally {
+      setBulkCatDeleteLoading(false)
+    }
+  }
+
+  const handleBulkDeleteSubcategories = async () => {
+    const ids = Array.from(selectedSubcatIds)
+    if (!ids.length) return
+    setBulkSubcatDeleteLoading(true)
+    let successCount = 0
+    let failCount = 0
+    try {
+      const deletedSet = new Set()
+      for (const key of ids) {
+        const subcat = subcategoriesData.find(s => String(s.id || s._id) === key)
+        if (!subcat) continue
+        try {
+          if (subcat._id && /^[0-9a-fA-F]{24}$/.test(String(subcat._id))) {
+            if (isParentCategoryItem(subcat)) await deleteSuperAdminParentCategory(subcat._id)
+            else await deleteSuperAdminSubcategory(subcat._id)
+          }
+          deletedSet.add(String(subcat.id || subcat._id))
+          successCount++
+        } catch {
+          failCount++
+        }
+      }
+      if (deletedSet.size > 0) {
+        setSubcategoriesData(prev => prev.filter(item => !deletedSet.has(String(item.id || item._id))))
+        setSelectedSubcatIds(new Set())
+      }
+      if (failCount > 0) {
+        setSubcatError(`${failCount} sub-categor${failCount === 1 ? 'y' : 'ies'} could not be deleted.`)
+      }
+      if (successCount > 0) {
+        setSuccessToast(`${successCount} sub-categor${successCount === 1 ? 'y' : 'ies'} deleted successfully.`)
+        setTimeout(() => setSuccessToast(''), 4000)
+      }
+    } finally {
+      setBulkSubcatDeleteLoading(false)
     }
   }
 
@@ -2702,11 +2780,41 @@ function CategoryManagement() {
             </div>
           </div>
 
+          <BulkDeleteBar
+            selectedCount={selectedSubcatIds.size}
+            itemLabel="sub-category"
+            pluralLabel="sub-categories"
+            loading={bulkSubcatDeleteLoading}
+            onDeleteConfirm={handleBulkDeleteSubcategories}
+            onClear={() => setSelectedSubcatIds(new Set())}
+          />
+
           {/* Sub-categories Table */}
           <div className="admins-table-wrapper">
             <table className="admins-table">
               <thead>
                 <tr>
+                  <th style={{ width: '48px', textAlign: 'center' }}>
+                    <input
+                      type="checkbox"
+                      className="table-bulk-checkbox"
+                      aria-label="Select all sub-categories on this page"
+                      checked={paginatedSubcats.length > 0 && paginatedSubcats.every(sc => selectedSubcatIds.has(String(sc.id || sc._id)))}
+                      onChange={(e) => {
+                        const checked = e.target.checked
+                        setSelectedSubcatIds(prev => {
+                          const next = new Set(prev)
+                          paginatedSubcats.forEach(sc => {
+                            const key = String(sc.id || sc._id || '')
+                            if (!key) return
+                            if (checked) next.add(key)
+                            else next.delete(key)
+                          })
+                          return next
+                        })
+                      }}
+                    />
+                  </th>
                   <th style={{ width: '60px', textAlign: 'center' }}>Expand</th>
                   <th>Parent Category Name</th>
                   <th>Subcategories</th>
@@ -2717,10 +2825,11 @@ function CategoryManagement() {
               </thead>
               <tbody>
                 {subcatListLoading && paginatedSubcats.length === 0 ? (
-                  <tr><td colSpan="6" style={{ textAlign: 'center', padding: '30px', color: '#64748b' }}>Loading sub-categories…</td></tr>
+                  <tr><td colSpan="7" style={{ textAlign: 'center', padding: '30px', color: '#64748b' }}>Loading sub-categories…</td></tr>
                 ) : paginatedSubcats.length > 0 ? (
                   paginatedSubcats.map(sc => {
                     const isExpanded = expandedSubcatId === sc.id
+                    const subcatRowKey = String(sc.id || sc._id || '')
 
                     // Filter products for this subcat
                     const rawProducts = productsData.filter(p => 
@@ -2742,6 +2851,23 @@ function CategoryManagement() {
                     return (
                       <React.Fragment key={sc.id}>
                         <tr>
+                          <td style={{ textAlign: 'center' }}>
+                            <input
+                              type="checkbox"
+                              className="table-bulk-checkbox"
+                              aria-label={`Select ${toSafeString(sc.name) || 'sub-category'}`}
+                              checked={selectedSubcatIds.has(subcatRowKey)}
+                              onChange={() => {
+                                if (!subcatRowKey) return
+                                setSelectedSubcatIds(prev => {
+                                  const next = new Set(prev)
+                                  if (next.has(subcatRowKey)) next.delete(subcatRowKey)
+                                  else next.add(subcatRowKey)
+                                  return next
+                                })
+                              }}
+                            />
+                          </td>
                           <td style={{ textAlign: 'center' }}>
                             <button
                               type="button"
@@ -2861,7 +2987,7 @@ function CategoryManagement() {
                         {/* Expanded products row details */}
                         {isExpanded && (
                           <tr>
-                            <td colSpan="6" style={{ backgroundColor: '#f8fafc', padding: '24px', borderBottom: '1px solid #cfd8dc' }}>
+                            <td colSpan="7" style={{ backgroundColor: '#f8fafc', padding: '24px', borderBottom: '1px solid #cfd8dc' }}>
                               <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
                                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                                   <h4 style={{ margin: 0, fontSize: '14px', fontWeight: '700', color: 'var(--text-dark)' }}>Products under {toSafeString(sc.name)}</h4>
@@ -2980,19 +3106,20 @@ function CategoryManagement() {
                                 </div>
 
                                 {/* Expanded Products Table Footer & Pagination */}
-                                {totalProdPages > 1 && (
-                                  <div className="offers-table-footer" style={{ borderTop: 'none', paddingTop: 0 }}>
-                                    <div className="footer-entries-text" style={{ fontSize: '11px' }}>
-                                      Showing {prodStartIndex + 1} to {Math.min(prodStartIndex + prodItemsPerPage, totalProdItems)} of {totalProdItems} Entries
-                                    </div>
-                                    <div className="offers-pagination">
-                                      <button className="pag-btn" onClick={() => prodPage > 1 && setProdPage(prodPage - 1)} disabled={prodPage === 1} style={{ opacity: prodPage === 1 ? 0.5 : 1, padding: '4px 8px', fontSize: '11px' }}>&lt;</button>
-                                      {Array.from({ length: totalProdPages }, (_, i) => i + 1).map(pageNum => (
-                                        <button key={pageNum} className={`pag-btn ${prodPage === pageNum ? 'active' : ''}`} onClick={() => setProdPage(pageNum)} style={{ padding: '4px 8px', fontSize: '11px' }}>{pageNum}</button>
-                                      ))}
-                                      <button className="pag-btn" onClick={() => prodPage < totalProdPages && setProdPage(prodPage + 1)} disabled={prodPage === totalProdPages} style={{ opacity: prodPage === totalProdPages ? 0.5 : 1, padding: '4px 8px', fontSize: '11px' }}>&gt;</button>
-                                    </div>
-                                  </div>
+                                {totalProdItems > 0 && (
+                                  <TablePagination
+                                    currentPage={prodPage}
+                                    totalPages={totalProdPages}
+                                    totalItems={totalProdItems}
+                                    itemsPerPage={prodItemsPerPage}
+                                    onPageChange={setProdPage}
+                                    onItemsPerPageChange={(nextLimit) => {
+                                      setProdItemsPerPage(nextLimit)
+                                      setProdPage(1)
+                                    }}
+                                    compact
+                                    style={{ borderTop: 'none', paddingTop: 0 }}
+                                  />
                                 )}
 
                               </div>
@@ -3004,7 +3131,7 @@ function CategoryManagement() {
                   })
                 ) : (
                   <tr>
-                    <td colSpan="6" style={{ textAlign: 'center', padding: '32px', color: '#90a4ae' }}>
+                    <td colSpan="7" style={{ textAlign: 'center', padding: '32px', color: '#90a4ae' }}>
                       No sub-categories found.
                     </td>
                   </tr>
@@ -3014,38 +3141,17 @@ function CategoryManagement() {
           </div>
 
           {/* Sub-categories Table Footer & Pagination */}
-          <div className="offers-table-footer">
-            <div className="footer-entries-text">
-              Showing {Math.min(subcatStartIndex + 1, totalSubcatItems)} to {Math.min(subcatStartIndex + subcatItemsPerPage, totalSubcatItems)} of {totalSubcatItems} Entries
-            </div>
-            <div className="offers-pagination">
-              <button
-                className="pag-btn"
-                onClick={() => subcatPage > 1 && setSubcatPage(subcatPage - 1)}
-                disabled={subcatPage === 1}
-                style={{ opacity: subcatPage === 1 ? 0.5 : 1, cursor: subcatPage === 1 ? 'not-allowed' : 'pointer' }}
-              >
-                &lt;
-              </button>
-              {Array.from({ length: totalSubcatPages }, (_, i) => i + 1).map((pageNum) => (
-                <button
-                  key={pageNum}
-                  className={`pag-btn ${subcatPage === pageNum ? 'active' : ''}`}
-                  onClick={() => setSubcatPage(pageNum)}
-                >
-                  {pageNum}
-                </button>
-              ))}
-              <button
-                className="pag-btn"
-                onClick={() => subcatPage < totalSubcatPages && setSubcatPage(subcatPage + 1)}
-                disabled={subcatPage === totalSubcatPages}
-                style={{ opacity: subcatPage === totalSubcatPages ? 0.5 : 1, cursor: subcatPage === totalSubcatPages ? 'not-allowed' : 'pointer' }}
-              >
-                &gt;
-              </button>
-            </div>
-          </div>
+          <TablePagination
+            currentPage={subcatPage}
+            totalPages={totalSubcatPages}
+            totalItems={totalSubcatItems}
+            itemsPerPage={subcatItemsPerPage}
+            onPageChange={setSubcatPage}
+            onItemsPerPageChange={(nextLimit) => {
+              setSubcatItemsPerPage(nextLimit)
+              setSubcatPage(1)
+            }}
+          />
         </div>
 
         {/* Associated Products Section */}
@@ -3152,39 +3258,19 @@ function CategoryManagement() {
           </div>
 
           {/* Associated Products Pagination */}
-          {totalAssocPages > 1 && (
-            <div className="offers-table-footer">
-              <div className="footer-entries-text">
-                Showing {assocStartIndex + 1} to {Math.min(assocStartIndex + associatedProdItemsPerPage, totalAssocItems)} of {totalAssocItems} Products
-              </div>
-              <div className="offers-pagination">
-                <button
-                  className="pag-btn"
-                  onClick={() => associatedProdPage > 1 && setAssociatedProdPage(associatedProdPage - 1)}
-                  disabled={associatedProdPage === 1}
-                  style={{ opacity: associatedProdPage === 1 ? 0.5 : 1, cursor: associatedProdPage === 1 ? 'not-allowed' : 'pointer' }}
-                >
-                  &lt;
-                </button>
-                {Array.from({ length: totalAssocPages }, (_, i) => i + 1).map((pageNum) => (
-                  <button
-                    key={pageNum}
-                    className={`pag-btn ${associatedProdPage === pageNum ? 'active' : ''}`}
-                    onClick={() => setAssociatedProdPage(pageNum)}
-                  >
-                    {pageNum}
-                  </button>
-                ))}
-                <button
-                  className="pag-btn"
-                  onClick={() => associatedProdPage < totalAssocPages && setAssociatedProdPage(associatedProdPage + 1)}
-                  disabled={associatedProdPage === totalAssocPages}
-                  style={{ opacity: associatedProdPage === totalAssocPages ? 0.5 : 1, cursor: associatedProdPage === totalAssocPages ? 'not-allowed' : 'pointer' }}
-                >
-                  &gt;
-                </button>
-              </div>
-            </div>
+          {totalAssocItems > 0 && (
+            <TablePagination
+              currentPage={associatedProdPage}
+              totalPages={totalAssocPages}
+              totalItems={totalAssocItems}
+              itemsPerPage={associatedProdItemsPerPage}
+              onPageChange={setAssociatedProdPage}
+              onItemsPerPageChange={(nextLimit) => {
+                setAssociatedProdItemsPerPage(nextLimit)
+                setAssociatedProdPage(1)
+              }}
+              itemLabel="Products"
+            />
           )}
         </div>
 
@@ -3725,11 +3811,41 @@ function CategoryManagement() {
           </div>
         </div>
 
+        <BulkDeleteBar
+          selectedCount={selectedCategoryIds.size}
+          itemLabel="category"
+          pluralLabel="categories"
+          loading={bulkCatDeleteLoading}
+          onDeleteConfirm={handleBulkDeleteCategories}
+          onClear={() => setSelectedCategoryIds(new Set())}
+        />
+
         {/* Categories Table */}
         <div className="admins-table-wrapper">
           <table className="admins-table">
             <thead>
               <tr>
+                <th style={{ width: '48px', textAlign: 'center' }}>
+                  <input
+                    type="checkbox"
+                    className="table-bulk-checkbox"
+                    aria-label="Select all categories on this page"
+                    checked={paginatedCategories.length > 0 && paginatedCategories.every(cat => selectedCategoryIds.has(String(cat.rawId || cat._id || cat.id)))}
+                    onChange={(e) => {
+                      const checked = e.target.checked
+                      setSelectedCategoryIds(prev => {
+                        const next = new Set(prev)
+                        paginatedCategories.forEach(cat => {
+                          const key = String(cat.rawId || cat._id || cat.id || '')
+                          if (!key) return
+                          if (checked) next.add(key)
+                          else next.delete(key)
+                        })
+                        return next
+                      })
+                    }}
+                  />
+                </th>
                 <th style={{ width: '60px', textAlign: 'center' }}>Sr.No.</th>
                 <th>Category Image</th>
                 <th>Category Name</th>
@@ -3743,7 +3859,7 @@ function CategoryManagement() {
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan="8" style={{ textAlign: 'center', padding: '48px', color: '#607d8b' }}>
+                  <td colSpan="9" style={{ textAlign: 'center', padding: '48px', color: '#607d8b' }}>
                     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '12px' }}>
                       <Loader2 className="spinning-loader" style={{ width: '32px', height: '32px', color: 'var(--primary-teal, #00897b)' }} />
                       <span style={{ fontSize: '14px', fontWeight: '500' }}>Fetching categories...</span>
@@ -3751,8 +3867,27 @@ function CategoryManagement() {
                   </td>
                 </tr>
               ) : paginatedCategories.length > 0 ? (
-                paginatedCategories.map((cat, idx) => (
+                paginatedCategories.map((cat, idx) => {
+                  const catRowKey = String(cat.rawId || cat._id || cat.id || '')
+                  return (
                   <tr key={cat.id || idx}>
+                    <td style={{ textAlign: 'center' }}>
+                      <input
+                        type="checkbox"
+                        className="table-bulk-checkbox"
+                        aria-label={`Select ${toSafeString(cat.name) || 'category'}`}
+                        checked={selectedCategoryIds.has(catRowKey)}
+                        onChange={() => {
+                          if (!catRowKey) return
+                          setSelectedCategoryIds(prev => {
+                            const next = new Set(prev)
+                            if (next.has(catRowKey)) next.delete(catRowKey)
+                            else next.add(catRowKey)
+                            return next
+                          })
+                        }}
+                      />
+                    </td>
                     <td style={{ textAlign: 'center', fontWeight: '500', color: '#64748b' }}>{cat.serialNumber ?? '—'}</td>
                     <td>
                       <img
@@ -3826,10 +3961,11 @@ function CategoryManagement() {
                       </div>
                     </td>
                   </tr>
-                ))
+                  )
+                })
               ) : (
                 <tr>
-                  <td colSpan="8" style={{ textAlign: 'center', padding: '32px', color: '#90a4ae' }}>
+                  <td colSpan="9" style={{ textAlign: 'center', padding: '32px', color: '#90a4ae' }}>
                     No categories found matching criteria.
                   </td>
                 </tr>
@@ -3839,39 +3975,20 @@ function CategoryManagement() {
         </div>
 
         {/* Categories Table Footer & Pagination */}
-        <div className="offers-table-footer" style={{ borderTop: 'none', paddingTop: '16px' }}>
-          <div className="footer-entries-text">
-            Showing {totalCatItems === 0 ? 0 : catStartIndex + 1} to {catStartIndex + paginatedCategories.length} of {totalCatItems} Entries
-          </div>
-          <div className="offers-pagination">
-            <button
-              className="pag-btn"
-              onClick={() => categoryPage > 1 && setCategoryPage(categoryPage - 1)}
-              disabled={categoryPage === 1 || loading}
-              style={{ opacity: categoryPage === 1 || loading ? 0.5 : 1, cursor: categoryPage === 1 || loading ? 'not-allowed' : 'pointer' }}
-            >
-              &lt;
-            </button>
-            {Array.from({ length: totalCatPages }, (_, i) => i + 1).map((pageNum) => (
-              <button
-                key={pageNum}
-                className={`pag-btn ${categoryPage === pageNum ? 'active' : ''}`}
-                onClick={() => setCategoryPage(pageNum)}
-                disabled={loading}
-              >
-                {pageNum}
-              </button>
-            ))}
-            <button
-              className="pag-btn"
-              onClick={() => categoryPage < totalCatPages && setCategoryPage(categoryPage + 1)}
-              disabled={categoryPage === totalCatPages || loading}
-              style={{ opacity: categoryPage === totalCatPages || loading ? 0.5 : 1, cursor: categoryPage === totalCatPages || loading ? 'not-allowed' : 'pointer' }}
-            >
-              &gt;
-            </button>
-          </div>
-        </div>
+        <TablePagination
+          currentPage={categoryPage}
+          totalPages={totalCatPages}
+          totalItems={totalCatItems}
+          itemsPerPage={categoryItemsPerPage}
+          onPageChange={setCategoryPage}
+          onItemsPerPageChange={(nextLimit) => {
+            setCategoryItemsPerPage(nextLimit)
+            setCategoryPage(1)
+          }}
+          loading={loading}
+          extraText={selectedCategoryIds.size > 0 ? `${selectedCategoryIds.size} selected` : ''}
+          style={{ borderTop: 'none', paddingTop: '16px' }}
+        />
       </div>
 
       {/* Delete Confirmation Modal Overlay */}

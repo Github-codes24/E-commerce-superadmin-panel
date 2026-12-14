@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react'
 import { Users, UserCheck, UserMinus, Search, MoreVertical, Plus, ArrowLeft, Upload, X, Edit, Trash2, RotateCw, Key, CheckCircle, CheckCircle2, XCircle, Clock, Shield, CheckSquare, Square } from 'lucide-react'
 import { registerAdmin, createSuperAdmin, getAllAdmins, getAdminById, updateAdmin, updateAdminStatus, approveAdmin, rejectAdmin, deleteAdmin, assignPermissions, getAllPermissions, getPermissionsByAdminId, updatePermissions, deletePermissions, checkModulePermission } from '../services/superAdminService'
+import TablePagination from '../components/TablePagination'
 import './AdminsManagement.css'
 
 const PERMISSION_MODULES = [
@@ -291,7 +292,7 @@ function AdminsManagement() {
   const [searchQuery, setSearchQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState('all')
   const [currentPage, setCurrentPage] = useState(1)
-  const itemsPerPage = 10
+  const [itemsPerPage, setItemsPerPage] = useState(10)
 
   // Fetch the current page and filters from the Admin Management API.
   const fetchAdmins = useCallback(async () => {
@@ -2367,6 +2368,15 @@ function AdminsManagement() {
           <table className="admins-table">
             <thead>
               <tr>
+                <th style={{ width: '48px', textAlign: 'center' }}>
+                  <input
+                    type="checkbox"
+                    className="table-bulk-checkbox"
+                    aria-label="Select all administrators on this page"
+                    checked={adminsList.length > 0 && adminsList.every((admin) => admin.checked)}
+                    onChange={handleSelectAll}
+                  />
+                </th>
                 <th style={{ width: '60px', textAlign: 'center' }}>Sr.No.</th>
                 <th>Admins Name</th>
                 <th>Email</th>
@@ -2381,7 +2391,7 @@ function AdminsManagement() {
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan="9" style={{ textAlign: 'center', padding: '40px', color: '#64748b' }}>
+                  <td colSpan="10" style={{ textAlign: 'center', padding: '40px', color: '#64748b' }}>
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '10px' }}>
                       <RotateCw style={{ width: '18px', height: '18px', animation: 'spin 1s linear infinite' }} />
                       <span>Loading administrators...</span>
@@ -2391,6 +2401,15 @@ function AdminsManagement() {
               ) : adminsList.length > 0 ? (
                 adminsList.map((admin, idx) => (
                   <tr key={admin.serialNumber || admin.id || idx}>
+                    <td style={{ textAlign: 'center' }}>
+                      <input
+                        type="checkbox"
+                        className="table-bulk-checkbox"
+                        aria-label={`Select ${admin.fullName || 'administrator'}`}
+                        checked={Boolean(admin.checked)}
+                        onChange={() => handleRowCheckbox(admin.id)}
+                      />
+                    </td>
                     <td style={{ textAlign: 'center', fontWeight: '500', color: '#64748b' }}>
                       {admin.serialNumber}
                     </td>
@@ -2532,7 +2551,7 @@ function AdminsManagement() {
                 ))
               ) : (
                 <tr>
-                  <td colSpan="9" style={{ textAlign: 'center', padding: '32px', color: '#90a4ae' }}>
+                  <td colSpan="10" style={{ textAlign: 'center', padding: '32px', color: '#90a4ae' }}>
                     {fetchError ? 'Unable to load administrators.' : 'No administrators found matching criteria.'}
                   </td>
                 </tr>
@@ -2542,39 +2561,19 @@ function AdminsManagement() {
         </div>
 
         {/* Footer Entries and Pagination */}
-        <div className="offers-table-footer">
-          <div className="footer-entries-text">
-            Showing {pagination.total === 0 ? 0 : (pagination.page - 1) * pagination.limit + 1} to {Math.min(pagination.page * pagination.limit, pagination.total)} of {pagination.total} Entries
-          </div>
-          <div className="offers-pagination">
-            <button
-              className="pag-btn"
-              onClick={() => pagination.page > 1 && setCurrentPage(pagination.page - 1)}
-              disabled={pagination.page <= 1 || loading}
-              style={{ opacity: pagination.page <= 1 || loading ? 0.5 : 1, cursor: pagination.page <= 1 || loading ? 'not-allowed' : 'pointer' }}
-            >
-              &lt;
-            </button>
-            {Array.from({ length: pagination.totalPages }, (_, i) => i + 1).map((pageNum) => (
-              <button
-                key={pageNum}
-                className={`pag-btn ${pagination.page === pageNum ? 'active' : ''}`}
-                onClick={() => setCurrentPage(pageNum)}
-                disabled={loading}
-              >
-                {pageNum}
-              </button>
-            ))}
-            <button
-              className="pag-btn"
-              onClick={() => pagination.page < pagination.totalPages && setCurrentPage(pagination.page + 1)}
-              disabled={pagination.page >= pagination.totalPages || loading}
-              style={{ opacity: pagination.page >= pagination.totalPages || loading ? 0.5 : 1, cursor: pagination.page >= pagination.totalPages || loading ? 'not-allowed' : 'pointer' }}
-            >
-              &gt;
-            </button>
-          </div>
-        </div>
+        <TablePagination
+          currentPage={pagination.page || currentPage}
+          totalPages={pagination.totalPages}
+          totalItems={pagination.total}
+          itemsPerPage={pagination.limit || itemsPerPage}
+          onPageChange={setCurrentPage}
+          onItemsPerPageChange={(nextLimit) => {
+            setItemsPerPage(nextLimit)
+            setCurrentPage(1)
+          }}
+          loading={loading}
+          extraText={adminsList.filter(a => a.checked).length > 0 ? `${adminsList.filter(a => a.checked).length} selected` : ''}
+        />
       </div>
 
       {/* Floating Bulk Actions Bar */}

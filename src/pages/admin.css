@@ -2165,6 +2165,168 @@ textarea {
   cursor: not-allowed;
 }
 
+/* ===========================
+   SHARED TABLE BULK DELETE UI
+   =========================== */
+.table-bulk-checkbox {
+  width: 16px;
+  height: 16px;
+  cursor: pointer;
+  accent-color: var(--primary-color, #8b5cf6);
+  vertical-align: middle;
+}
+
+.table-bulk-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  margin-bottom: 14px;
+  border: 1px solid var(--primary-light, #d8c2ff);
+  border-radius: 10px;
+  background-color: #faf5ff;
+}
+
+.table-bulk-count {
+  color: var(--primary-dark, #6d28d9);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.table-bulk-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.table-bulk-btn {
+  min-height: 32px;
+  border: 1px solid var(--primary-light, #d8c2ff);
+  border-radius: 8px;
+  background-color: #ffffff;
+  color: var(--primary-dark, #6d28d9);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 12px;
+  font-family: var(--admin-font);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.table-bulk-btn:hover:not(:disabled) {
+  background-color: var(--primary-soft, #ede9fe);
+}
+
+.table-bulk-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.table-bulk-btn.danger {
+  border-color: #fecaca;
+  color: #dc2626;
+}
+
+.table-bulk-btn.danger:hover:not(:disabled) {
+  background-color: #fef2f2;
+  border-color: #fca5a5;
+}
+
+.table-bulk-btn.clear {
+  border-color: #cbd5e1;
+  color: #475569;
+}
+
+.table-bulk-btn.clear:hover:not(:disabled) {
+  background-color: #f1f5f9;
+  color: #0f172a;
+}
+
+.bulk-delete-modal-overlay {
+  position: fixed;
+  inset: 0;
+  background-color: rgba(15, 23, 42, 0.45);
+  backdrop-filter: blur(2px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  z-index: 1200;
+}
+
+.bulk-delete-modal-box {
+  width: 100%;
+  max-width: 420px;
+  background-color: #ffffff;
+  border-radius: 16px;
+  padding: 24px;
+  box-shadow: 0 20px 50px rgba(15, 23, 42, 0.22);
+  border: 1px solid var(--border-light, #e2e8f0);
+}
+
+.bulk-delete-modal-title {
+  font-size: 18px;
+  font-weight: 700;
+  color: #0f172a;
+  margin-bottom: 8px;
+}
+
+.bulk-delete-modal-question {
+  font-size: 14px;
+  color: #475569;
+  line-height: 1.5;
+  margin-bottom: 20px;
+}
+
+.bulk-delete-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.bulk-delete-btn-cancel {
+  padding: 9px 18px;
+  border-radius: 8px;
+  border: 1px solid #cbd5e1;
+  background-color: #ffffff;
+  color: #334155;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.bulk-delete-btn-cancel:hover:not(:disabled) {
+  background-color: #f8fafc;
+}
+
+.bulk-delete-btn-confirm {
+  padding: 9px 18px;
+  border-radius: 8px;
+  border: none;
+  background-color: #dc2626;
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.bulk-delete-btn-confirm:hover:not(:disabled) {
+  background-color: #b91c1c;
+}
+
+.bulk-delete-btn-cancel:disabled,
+.bulk-delete-btn-confirm:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
 
 
 

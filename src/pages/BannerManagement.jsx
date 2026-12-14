@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Image, Layers, Plus, Search, Pencil, Trash2, X, Upload, ExternalLink, CalendarDays } from 'lucide-react'
 import { createSuperAdminBanner, deleteSuperAdminBanner, getAllCategories, getSuperAdminBanners, updateSuperAdminBanner, updateSuperAdminBannerStatus } from '../services/superAdminService'
+import BulkDeleteBar from '../components/BulkDeleteBar'
 import './BannerManagement.css'
 
 const blankBanner = { title: '', type: 'HOME', categoryId: '', category: '', order: 1, status: 'INACTIVE', startDate: '', endDate: '', url: '', image: '', imageFile: null }
@@ -163,6 +164,25 @@ export default function BannerManagement() {
     catch (err) { setError(errorMessage(err)) }
     finally { setBusyId(null) }
   }
+  const [selectedBannerIds, setSelectedBannerIds] = useState(new Set())
+  const [bulkDeleteLoading, setBulkDeleteLoading] = useState(false)
+  const bulkDeleteBanners = async () => {
+    const ids = Array.from(selectedBannerIds)
+    if (!ids.length) return
+    setBulkDeleteLoading(true); setError('')
+    let failed = 0
+    try {
+      for (const id of ids) {
+        try { await deleteSuperAdminBanner(id) }
+        catch { failed++ }
+      }
+      setSelectedBannerIds(new Set())
+      await loadBanners()
+      if (failed > 0) setError(`${failed} banner${failed === 1 ? '' : 's'} could not be deleted.`)
+    } finally {
+      setBulkDeleteLoading(false)
+    }
+  }
   const toggle = async banner => {
     const status = banner.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE'
     setBusyId(banner.id); setError('')
@@ -205,10 +225,39 @@ export default function BannerManagement() {
       <div className="banner-tabs" role="tablist"><button role="tab" aria-selected={section === 'HOME'} className={section === 'HOME' ? 'selected' : ''} onClick={() => setSection('HOME')}><Image size={17}/> Home Banners <span>{section === 'HOME' ? listed.length : ' '}</span></button><button role="tab" aria-selected={section === 'CATEGORY'} className={section === 'CATEGORY' ? 'selected' : ''} onClick={() => setSection('CATEGORY')}><Layers size={17}/> Category Banners <span>{section === 'CATEGORY' ? listed.length : ' '}</span></button></div>
       <div className="banner-toolbar"><div><h2>{section === 'HOME' ? 'Home Banner List' : 'Category Banner List'}</h2><p>{section === 'HOME' ? 'These banners appear in the homepage carousel.' : 'Banners are shown on their assigned category pages.'}</p></div><label className="banner-search"><Search size={16}/><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search banners"/></label></div>
       <div className="banner-table-section">
+        <BulkDeleteBar
+          selectedCount={selectedBannerIds.size}
+          itemLabel="banner"
+          pluralLabel="banners"
+          loading={bulkDeleteLoading}
+          onDeleteConfirm={bulkDeleteBanners}
+          onClear={() => setSelectedBannerIds(new Set())}
+        />
         <div className="admins-table-wrapper">
           <table className="admins-table banner-table">
             <thead>
               <tr>
+                <th style={{ width: '48px', textAlign: 'center' }}>
+                  <input
+                    type="checkbox"
+                    className="table-bulk-checkbox"
+                    aria-label="Select all banners in this section"
+                    checked={listed.length > 0 && listed.every(b => selectedBannerIds.has(String(b.id)))}
+                    onChange={e => {
+                      const checked = e.target.checked
+                      setSelectedBannerIds(prev => {
+                        const next = new Set(prev)
+                        listed.forEach(b => {
+                          const key = String(b.id || '')
+                          if (!key) return
+                          if (checked) next.add(key)
+                          else next.delete(key)
+                        })
+                        return next
+                      })
+                    }}
+                  />
+                </th>
                 <th style={{ width: '70px', textAlign: 'center' }}>Sr.No.</th>
                 <th style={{ width: '130px' }}>Banner</th>
                 <th>Banner Info</th>
@@ -222,13 +271,31 @@ export default function BannerManagement() {
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan="8" className="banner-table-empty">
+                  <td colSpan="9" className="banner-table-empty">
                     Loading banners…
                   </td>
                 </tr>
               ) : listed.length > 0 ? (
                 listed.map((b, idx) => (
                   <tr key={b.id}>
+                    <td style={{ textAlign: 'center' }}>
+                      <input
+                        type="checkbox"
+                        className="table-bulk-checkbox"
+                        aria-label={`Select ${displayTitle(b)}`}
+                        checked={selectedBannerIds.has(String(b.id))}
+                        onChange={() => {
+                          const key = String(b.id || '')
+                          if (!key) return
+                          setSelectedBannerIds(prev => {
+                            const next = new Set(prev)
+                            if (next.has(key)) next.delete(key)
+                            else next.add(key)
+                            return next
+                          })
+                        }}
+                      />
+                    </td>
                     <td style={{ textAlign: 'center', fontWeight: 500 }}>{idx + 1}</td>
                     <td>
                       <button
@@ -295,7 +362,7 @@ export default function BannerManagement() {
                 ))
               ) : (
                 <tr>
-                  <td colSpan="8" className="banner-table-empty">
+                  <td colSpan="9" className="banner-table-empty">
                     No {section.toLowerCase()} banners found. Add a banner to get started.
                   </td>
                 </tr>

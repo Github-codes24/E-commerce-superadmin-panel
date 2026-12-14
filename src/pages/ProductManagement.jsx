@@ -2,6 +2,8 @@ import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react'
 import { LayoutGrid, Eye, Edit, Trash2, Search, ArrowLeft, Upload, Plus, X, ChevronLeft, ChevronRight, ChevronDown, Palette, Calendar, Layers, Tag, Package, CheckCircle2, RotateCw, Mail, Phone, AlertCircle, Check, Maximize2, ZoomIn, ZoomOut, Star, ThumbsUp, MessageSquare, Filter, Sparkles, Truck, Clock, DollarSign, EyeOff, Share2 } from 'lucide-react'
 import { getAllProducts, getProductById, approveProduct, rejectProduct, createProduct, updateProduct, deleteProduct, updateProductStatus, getAllCategories, createCategory, getAllVendors } from '../services/superAdminService'
 import { uploadFileToS3 } from '../services/s3Service'
+import TablePagination from '../components/TablePagination'
+import BulkDeleteBar from '../components/BulkDeleteBar'
 import './ProductManagement.css'
 
 // Helper for local persistence of custom created / edited products
@@ -2296,7 +2298,7 @@ function ProductManagement() {
 
   // Pagination state
   const [currentPage, setCurrentPage] = useState(1)
-  const itemsPerPage = 10
+  const [itemsPerPage, setItemsPerPage] = useState(10)
 
   const fetchProducts = useCallback(async (requestedPage = currentPage) => {
     const requestId = ++productsRequestRef.current
@@ -3229,6 +3231,8 @@ function ProductManagement() {
 
   // Delete loading state
   const [deleteLoading, setDeleteLoading] = useState(false)
+  const [selectedProductIds, setSelectedProductIds] = useState(new Set())
+  const [bulkDeleteLoading, setBulkDeleteLoading] = useState(false)
 
   // Confirm delete product (DELETE /api/superadmin/products/:id)
   const handleDeleteConfirm = async () => {
@@ -3243,6 +3247,11 @@ function ProductManagement() {
       if (viewedProduct && (viewedProduct.id === deletingProductId || viewedProduct._id === deletingProductId)) {
         setViewedProduct(null)
       }
+      setSelectedProductIds(prev => {
+        const next = new Set(prev)
+        next.delete(String(deletingProductId))
+        return next
+      })
       setPaginationData(prev => ({
         ...prev,
         totalProducts: Math.max(0, prev.totalProducts - 1)
@@ -3256,6 +3265,43 @@ function ProductManagement() {
       showToast(err?.response?.data?.message || err?.message || 'Failed to delete product.', 'error')
     } finally {
       setDeleteLoading(false)
+    }
+  }
+
+  const handleBulkDeleteProducts = async () => {
+    const ids = Array.from(selectedProductIds)
+    if (!ids.length) return
+    setBulkDeleteLoading(true)
+    let successCount = 0
+    let failCount = 0
+    try {
+      requireSuperAdminSession()
+      const deletedSet = new Set()
+      for (const id of ids) {
+        try {
+          await deleteProduct(id)
+          successCount++
+          deletedSet.add(String(id))
+          if (viewedProduct && (String(viewedProduct.id) === String(id) || String(viewedProduct._id) === String(id))) {
+            setViewedProduct(null)
+          }
+        } catch {
+          failCount++
+        }
+      }
+      if (successCount > 0) {
+        const storedCustom = getStoredCustomProducts()
+        saveCustomProducts(storedCustom.filter(p => !deletedSet.has(String(p.id)) && !deletedSet.has(String(p._id))))
+        setSelectedProductIds(new Set())
+        showToast(`${successCount} product${successCount === 1 ? '' : 's'} deleted successfully.`, 'success')
+        await fetchProducts(currentPage)
+        await fetchUnfilteredProductStats()
+      }
+      if (failCount > 0) {
+        showToast(`${failCount} product${failCount === 1 ? '' : 's'} could not be deleted.`, 'error')
+      }
+    } finally {
+      setBulkDeleteLoading(false)
     }
   }
 
@@ -5420,11 +5466,41 @@ function ProductManagement() {
           </div>
         </div>
 
+        <BulkDeleteBar
+          selectedCount={selectedProductIds.size}
+          itemLabel="product"
+          pluralLabel="products"
+          loading={bulkDeleteLoading}
+          onDeleteConfirm={handleBulkDeleteProducts}
+          onClear={() => setSelectedProductIds(new Set())}
+        />
+
         {/* Products Table */}
         <div className="admins-table-wrapper">
           <table className="admins-table">
             <thead>
               <tr>
+                <th style={{ width: '48px', textAlign: 'center' }}>
+                  <input
+                    type="checkbox"
+                    className="table-bulk-checkbox"
+                    aria-label="Select all products on this page"
+                    checked={paginatedProducts.length > 0 && paginatedProducts.every(p => selectedProductIds.has(String(p._id || p.id)))}
+                    onChange={(e) => {
+                      const checked = e.target.checked
+                      setSelectedProductIds(prev => {
+                        const next = new Set(prev)
+                        paginatedProducts.forEach(p => {
+                          const key = String(p._id || p.id || '')
+                          if (!key) return
+                          if (checked) next.add(key)
+                          else next.delete(key)
+                        })
+                        return next
+                      })
+                    }}
+                  />
+                </th>
                 <th style={{ width: '60px', textAlign: 'center' }}>Sr.No.</th>
                 <th>Product Image</th>
                 <th>Product Name</th>
@@ -5442,7 +5518,7 @@ function ProductManagement() {
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan="12" style={{ textAlign: 'center', padding: '40px', color: '#64748b' }}>
+                  <td colSpan="13" style={{ textAlign: 'center', padding: '40px', color: '#64748b' }}>
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '10px' }}>
                       <RotateCw style={{ width: '18px', height: '18px', animation: 'spin 1s linear infinite' }} />
                       <span>Loading products...</span>
@@ -5453,8 +5529,26 @@ function ProductManagement() {
                 paginatedProducts.map((product) => {
                   const pricing = getProductPricingSummary(product)
                   const stockVal = product.stock !== '' && product.stock !== undefined && product.stock !== null ? Number(product.stock) : null
+                  const prodRowKey = String(product._id || product.id || '')
                   return (
                   <tr key={product._id}>
+                    <td style={{ textAlign: 'center' }}>
+                      <input
+                        type="checkbox"
+                        className="table-bulk-checkbox"
+                        aria-label={`Select ${product.productName || 'product'}`}
+                        checked={selectedProductIds.has(prodRowKey)}
+                        onChange={() => {
+                          if (!prodRowKey) return
+                          setSelectedProductIds(prev => {
+                            const next = new Set(prev)
+                            if (next.has(prodRowKey)) next.delete(prodRowKey)
+                            else next.add(prodRowKey)
+                            return next
+                          })
+                        }}
+                      />
+                    </td>
                     <td style={{ textAlign: 'center', fontWeight: '500', color: '#64748b' }}>{product.serialNumber ?? '—'}</td>
                     <td>
                       <div style={{ position: 'relative', width: '56px', height: '56px' }}>
@@ -5659,7 +5753,7 @@ function ProductManagement() {
                 })
               ) : (
                 <tr>
-                  <td colSpan="12" style={{ textAlign: 'center', padding: '60px 20px', color: '#64748b' }}>
+                  <td colSpan="13" style={{ textAlign: 'center', padding: '60px 20px', color: '#64748b' }}>
                     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '8px' }}>
                       <Search style={{ width: '42px', height: '42px', color: '#94a3b8', strokeWidth: 1.5, marginBottom: '4px' }} />
                       <div style={{ fontSize: '16px', fontWeight: '700', color: '#1e293b' }}>{fetchError ? 'Products could not be loaded' : 'No products found'}</div>
@@ -5674,39 +5768,19 @@ function ProductManagement() {
 
 
         {/* Footer Entries and Pagination */}
-        <div className="offers-table-footer">
-          <div className="footer-entries-text">
-            Showing {Math.min(startIndex + 1, totalItems)} to {Math.min(startIndex + pageLimit, totalItems)} of {totalItems} Entries
-          </div>
-          <div className="offers-pagination">
-            <button
-              className="pag-btn"
-              onClick={() => displayedPage > 1 && setCurrentPage(displayedPage - 1)}
-              disabled={loading || displayedPage <= 1}
-              style={{ opacity: loading || displayedPage <= 1 ? 0.5 : 1, cursor: loading || displayedPage <= 1 ? 'not-allowed' : 'pointer' }}
-            >
-              &lt;
-            </button>
-            {Array.from({ length: totalPages }, (_, i) => i + 1).map((pageNum) => (
-              <button
-                key={pageNum}
-                className={`pag-btn ${displayedPage === pageNum ? 'active' : ''}`}
-                onClick={() => setCurrentPage(pageNum)}
-                disabled={loading}
-              >
-                {pageNum}
-              </button>
-            ))}
-            <button
-              className="pag-btn"
-              onClick={() => displayedPage < totalPages && setCurrentPage(displayedPage + 1)}
-              disabled={loading || displayedPage >= totalPages}
-              style={{ opacity: loading || displayedPage >= totalPages ? 0.5 : 1, cursor: loading || displayedPage >= totalPages ? 'not-allowed' : 'pointer' }}
-            >
-              &gt;
-            </button>
-          </div>
-        </div>
+        <TablePagination
+          currentPage={displayedPage}
+          totalPages={totalPages}
+          totalItems={totalItems}
+          itemsPerPage={pageLimit}
+          onPageChange={setCurrentPage}
+          onItemsPerPageChange={(nextLimit) => {
+            setItemsPerPage(nextLimit)
+            setCurrentPage(1)
+          }}
+          loading={loading}
+          extraText={selectedProductIds.size > 0 ? `${selectedProductIds.size} selected` : ''}
+        />
       </div>
 
       {rejectingProduct && (

@@ -13,7 +13,9 @@ import {
   X,
   AlertCircle,
 } from 'lucide-react'
-import { getAllPayments, getPaymentStats, getFailedPayments, getPendingPayments, getPaymentRevenue, getPaymentByOrderId } from '../services/superAdminService'
+import { getAllPayments, getPaymentStats, getFailedPayments, getPendingPayments, getPaymentRevenue, getPaymentByOrderId, deletePayment } from '../services/superAdminService'
+import TablePagination from '../components/TablePagination'
+import BulkDeleteBar from '../components/BulkDeleteBar'
 import './PaymentMonitoring.css'
 
 /* ─────────────────────────────────────────
@@ -398,7 +400,9 @@ function PaymentMonitoring() {
 
   // Sliced Pagination
   const [currentPage, setCurrentPage] = useState(1)
-  const itemsPerPage = 10
+  const [itemsPerPage, setItemsPerPage] = useState(10)
+  const [selectedPaymentIds, setSelectedPaymentIds] = useState(new Set())
+  const [bulkDeleteLoading, setBulkDeleteLoading] = useState(false)
 
   // Selected payment for detail view
   const [viewedPayment, setViewedPayment] = useState(null)
@@ -737,12 +741,39 @@ function PaymentMonitoring() {
   const startIndex = (currentPage - 1) * itemsPerPage
   const paginatedPayments = filteredPayments.slice(startIndex, startIndex + itemsPerPage)
 
-  const handlePrevPage = () => {
-    if (currentPage > 1) setCurrentPage(currentPage - 1)
-  }
-
-  const handleNextPage = () => {
-    if (currentPage < totalPages) setCurrentPage(currentPage + 1)
+  const handleBulkDeletePayments = async () => {
+    const keys = Array.from(selectedPaymentIds)
+    if (!keys.length) return
+    setBulkDeleteLoading(true)
+    let successCount = 0
+    let failCount = 0
+    let lastError = ''
+    const deletedSet = new Set()
+    try {
+      for (const key of keys) {
+        const pay = paymentsList.find(p => String(p._id || p.id) === key)
+        const targetId = pay?._id || pay?.id || key
+        try {
+          await deletePayment(targetId)
+          deletedSet.add(key)
+          successCount++
+        } catch (err) {
+          failCount++
+          lastError = err?.response?.data?.message || err?.message || lastError
+        }
+      }
+      if (deletedSet.size > 0) {
+        setPaymentsList(prev => prev.filter(p => !deletedSet.has(String(p._id || p.id))))
+        setSelectedPaymentIds(new Set())
+        await fetchPayments(false)
+        showToast(`${successCount} payment${successCount === 1 ? '' : 's'} deleted successfully.`, 'success')
+      }
+      if (failCount > 0) {
+        showToast(lastError || `${failCount} payment${failCount === 1 ? '' : 's'} could not be deleted.`, 'error')
+      }
+    } finally {
+      setBulkDeleteLoading(false)
+    }
   }
 
   const handleViewPayment = async (paymentItem) => {
@@ -952,11 +983,41 @@ function PaymentMonitoring() {
           </div>
         </div>
 
+        <BulkDeleteBar
+          selectedCount={selectedPaymentIds.size}
+          itemLabel="payment"
+          pluralLabel="payments"
+          loading={bulkDeleteLoading}
+          onDeleteConfirm={handleBulkDeletePayments}
+          onClear={() => setSelectedPaymentIds(new Set())}
+        />
+
         {/* Table layout list */}
         <div className="admins-table-wrapper">
           <table className="admins-table payment-table">
             <thead>
               <tr>
+                <th style={{ width: '48px', textAlign: 'center' }}>
+                  <input
+                    type="checkbox"
+                    className="table-bulk-checkbox"
+                    aria-label="Select all payments on this page"
+                    checked={paginatedPayments.length > 0 && paginatedPayments.every(p => selectedPaymentIds.has(String(p._id || p.id)))}
+                    onChange={(e) => {
+                      const checked = e.target.checked
+                      setSelectedPaymentIds(prev => {
+                        const next = new Set(prev)
+                        paginatedPayments.forEach(p => {
+                          const key = String(p._id || p.id || '')
+                          if (!key) return
+                          if (checked) next.add(key)
+                          else next.delete(key)
+                        })
+                        return next
+                      })
+                    }}
+                  />
+                </th>
                 <th style={{ width: '80px' }}>Sr.No.</th>
                 <th>Payment ID</th>
                 <th>Order ID</th>
@@ -970,7 +1031,7 @@ function PaymentMonitoring() {
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan="8" style={{ textAlign: 'center', padding: '40px', color: '#607d8b' }}>
+                  <td colSpan="9" style={{ textAlign: 'center', padding: '40px', color: '#607d8b' }}>
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '10px' }}>
                       <Loader2 className="btn-spinner" size={20} color="var(--primary-color, #8b5cf6)" />
                       <span style={{ fontWeight: 500 }}>Loading payments...</span>
@@ -979,7 +1040,7 @@ function PaymentMonitoring() {
                 </tr>
               ) : fetchError ? (
                 <tr>
-                  <td colSpan="8" style={{ textAlign: 'center', padding: '36px', color: '#f43f5e' }}>
+                  <td colSpan="9" style={{ textAlign: 'center', padding: '36px', color: '#f43f5e' }}>
                     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px' }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                         <AlertCircle size={18} />
@@ -1005,8 +1066,27 @@ function PaymentMonitoring() {
                   </td>
                 </tr>
               ) : paginatedPayments.length > 0 ? (
-                paginatedPayments.map((p) => (
+                paginatedPayments.map((p) => {
+                  const payRowKey = String(p._id || p.id || '')
+                  return (
                   <tr key={p.id}>
+                    <td style={{ textAlign: 'center' }}>
+                      <input
+                        type="checkbox"
+                        className="table-bulk-checkbox"
+                        aria-label={`Select payment ${p.paymentId || ''}`}
+                        checked={selectedPaymentIds.has(payRowKey)}
+                        onChange={() => {
+                          if (!payRowKey) return
+                          setSelectedPaymentIds(prev => {
+                            const next = new Set(prev)
+                            if (next.has(payRowKey)) next.delete(payRowKey)
+                            else next.add(payRowKey)
+                            return next
+                          })
+                        }}
+                      />
+                    </td>
                     <td style={{ fontWeight: '500' }}>{p.srNo}</td>
                     <td style={{ fontWeight: '500' }}>{p.paymentId}</td>
                     <td style={{ fontWeight: '500', color: '#607d8b' }}>{p.orderId}</td>
@@ -1030,10 +1110,11 @@ function PaymentMonitoring() {
                       </div>
                     </td>
                   </tr>
-                ))
+                  )
+                })
               ) : (
                 <tr>
-                  <td colSpan="8" style={{ textAlign: 'center', padding: '32px', color: '#90a4ae' }}>
+                  <td colSpan="9" style={{ textAlign: 'center', padding: '32px', color: '#90a4ae' }}>
                     No payments found.
                   </td>
                 </tr>
@@ -1043,40 +1124,18 @@ function PaymentMonitoring() {
         </div>
 
         {/* Footer Entries and Pagination */}
-        <div className="offers-table-footer">
-          <span className="footer-entries-text">
-            Showing {totalItems > 0 ? startIndex + 1 : 0} to {Math.min(startIndex + itemsPerPage, totalItems)} of {totalItems} Entries
-          </span>
-          <div className="offers-pagination">
-            <button
-              className="pag-btn prev"
-              onClick={handlePrevPage}
-              disabled={currentPage === 1}
-              style={{ opacity: currentPage === 1 ? 0.5 : 1, cursor: currentPage === 1 ? 'not-allowed' : 'pointer' }}
-              aria-label="Previous page"
-            >
-              &lt;
-            </button>
-            {Array.from({ length: totalPages }, (_, idx) => idx + 1).map((pageNum) => (
-              <button
-                key={pageNum}
-                className={`pag-btn ${currentPage === pageNum ? 'active' : ''}`}
-                onClick={() => setCurrentPage(pageNum)}
-              >
-                {pageNum}
-              </button>
-            ))}
-            <button
-              className="pag-btn next"
-              onClick={handleNextPage}
-              disabled={currentPage === totalPages}
-              style={{ opacity: currentPage === totalPages ? 0.5 : 1, cursor: currentPage === totalPages ? 'not-allowed' : 'pointer' }}
-              aria-label="Next page"
-            >
-              &gt;
-            </button>
-          </div>
-        </div>
+        <TablePagination
+          currentPage={currentPage}
+          totalPages={totalPages}
+          totalItems={totalItems}
+          itemsPerPage={itemsPerPage}
+          onPageChange={setCurrentPage}
+          onItemsPerPageChange={(nextLimit) => {
+            setItemsPerPage(nextLimit)
+            setCurrentPage(1)
+          }}
+          extraText={selectedPaymentIds.size > 0 ? `${selectedPaymentIds.size} selected` : ''}
+        />
       </div>
     </div>
   )

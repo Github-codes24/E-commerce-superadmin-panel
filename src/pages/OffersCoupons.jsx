@@ -22,6 +22,8 @@ import {
 } from 'lucide-react'
 import { createOfferCoupon, getAllOffersCoupons, getOfferCouponById, updateOfferCoupon, updateOfferCouponStatus, deleteOfferCoupon } from '../services/superAdminService'
 import RichTextEditor from '../components/RichTextEditor'
+import TablePagination from '../components/TablePagination'
+import BulkDeleteBar from '../components/BulkDeleteBar'
 import './OffersCoupons.css'
 
 const INITIAL_COUPONS = [
@@ -500,7 +502,7 @@ function OffersCoupons() {
 
   // Pagination state
   const [currentPage, setCurrentPage] = useState(1)
-  const itemsPerPage = 10
+  const [itemsPerPage, setItemsPerPage] = useState(10)
 
   // View states
   const [viewedOffer, setViewedOffer] = useState(null)
@@ -1221,13 +1223,66 @@ function OffersCoupons() {
   // Delete Item
   const handleDeleteItem = (itemOrId, type) => {
     if (typeof itemOrId === 'object' && itemOrId !== null) {
+      const normalizedType = (type || itemOrId.type || 'OFFER').toLowerCase()
+      const displayName = normalizedType === 'coupon'
+        ? (itemOrId.code || itemOrId.name || itemOrId.title || 'Item')
+        : (itemOrId.name || itemOrId.title || itemOrId.code || 'Item')
       setDeletingItem({
         id: itemOrId._id || itemOrId.id,
-        name: itemOrId.name || itemOrId.title || itemOrId.code || 'Item',
-        type: (type || itemOrId.type || 'OFFER').toLowerCase(),
+        name: displayName,
+        type: normalizedType,
       })
     } else {
       setDeletingItem({ id: itemOrId, type: (type || 'OFFER').toLowerCase() })
+    }
+  }
+
+  const [selectedBulkIds, setSelectedBulkIds] = useState(new Set())
+  const [bulkDeleteLoading, setBulkDeleteLoading] = useState(false)
+
+  useEffect(() => {
+    setSelectedBulkIds(new Set())
+  }, [activeTab])
+
+  const handleBulkDeleteItems = async () => {
+    const ids = Array.from(selectedBulkIds)
+    if (!ids.length) return
+    const isOfferTab = activeTab === 'Offers' || activeTab === 'Exclusive Offers'
+    const itemType = isOfferTab ? 'OFFER' : 'COUPON'
+    setBulkDeleteLoading(true)
+    let successCount = 0
+    let failCount = 0
+    const deletedSet = new Set()
+    try {
+      for (const id of ids) {
+        try {
+          await deleteOfferCoupon(id, itemType)
+          deletedSet.add(String(id))
+          successCount++
+        } catch {
+          failCount++
+        }
+      }
+      if (deletedSet.size > 0) {
+        if (isOfferTab) {
+          setOffersList(prev => prev.filter(o => !deletedSet.has(String(o._id || o.id))))
+          if (viewedOffer && deletedSet.has(String(viewedOffer._id || viewedOffer.id))) {
+            setViewedOffer(null)
+          }
+        } else {
+          setCouponsList(prev => prev.filter(c => !deletedSet.has(String(c._id || c.id))))
+          if (viewedCoupon && deletedSet.has(String(viewedCoupon._id || viewedCoupon.id))) {
+            setViewedCoupon(null)
+          }
+        }
+        setSelectedBulkIds(new Set())
+        showToast(`${successCount} ${isOfferTab ? 'offer' : 'coupon'}${successCount === 1 ? '' : 's'} deleted successfully`, 'success')
+      }
+      if (failCount > 0) {
+        showToast(`${failCount} item${failCount === 1 ? '' : 's'} could not be deleted`, 'error')
+      }
+    } finally {
+      setBulkDeleteLoading(false)
     }
   }
 
@@ -1328,14 +1383,6 @@ function OffersCoupons() {
   const paginatedOffers = filteredOffers.slice(startIndex, startIndex + itemsPerPage)
   const paginatedCoupons = filteredCoupons.slice(startIndex, startIndex + itemsPerPage)
   const paginatedExclusiveOffers = filteredExclusiveOffers.slice(startIndex, startIndex + itemsPerPage)
-
-  const handlePrevPage = () => {
-    if (currentPage > 1) setCurrentPage(currentPage - 1)
-  }
-
-  const handleNextPage = () => {
-    if (currentPage < totalPages) setCurrentPage(currentPage + 1)
-  }
 
   if (viewedOffer) {
     return (
@@ -1600,6 +1647,15 @@ function OffersCoupons() {
           </div>
         )}
 
+        <BulkDeleteBar
+          selectedCount={selectedBulkIds.size}
+          itemLabel={activeTab === 'Coupons' ? 'coupon' : 'offer'}
+          pluralLabel={activeTab === 'Coupons' ? 'coupons' : 'offers'}
+          loading={bulkDeleteLoading}
+          onDeleteConfirm={handleBulkDeleteItems}
+          onClear={() => setSelectedBulkIds(new Set())}
+        />
+
         {/* Offers list rendering */}
         {activeTab === 'Exclusive Offers' ? (
           <div className="exclusive-offers-grid">
@@ -1645,6 +1701,27 @@ function OffersCoupons() {
             <table className="admins-table offers-table">
               <thead>
                 <tr>
+                  <th style={{ width: '48px', textAlign: 'center' }}>
+                    <input
+                      type="checkbox"
+                      className="table-bulk-checkbox"
+                      aria-label="Select all offers on this page"
+                      checked={paginatedOffers.length > 0 && paginatedOffers.every(o => selectedBulkIds.has(String(o._id || o.id)))}
+                      onChange={(e) => {
+                        const checked = e.target.checked
+                        setSelectedBulkIds(prev => {
+                          const next = new Set(prev)
+                          paginatedOffers.forEach(o => {
+                            const key = String(o._id || o.id || '')
+                            if (!key) return
+                            if (checked) next.add(key)
+                            else next.delete(key)
+                          })
+                          return next
+                        })
+                      }}
+                    />
+                  </th>
                   <th style={{ width: '80px' }}>Sr.No.</th>
                   <th>Offer Image</th>
                   <th>Offer Name</th>
@@ -1656,7 +1733,7 @@ function OffersCoupons() {
               <tbody>
                 {loading ? (
                   <tr>
-                    <td colSpan="6" style={{ textAlign: 'center', padding: '40px', color: '#607d8b' }}>
+                    <td colSpan="7" style={{ textAlign: 'center', padding: '40px', color: '#607d8b' }}>
                       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '10px' }}>
                         <Loader2 className="btn-spinner" size={20} color="#2e7d32" />
                         <span style={{ fontWeight: 500 }}>Loading offers & coupons...</span>
@@ -1664,8 +1741,27 @@ function OffersCoupons() {
                     </td>
                   </tr>
                 ) : paginatedOffers.length > 0 ? (
-                  paginatedOffers.map((o) => (
+                  paginatedOffers.map((o) => {
+                    const offerRowKey = String(o._id || o.id || '')
+                    return (
                     <tr key={o.id}>
+                      <td style={{ textAlign: 'center' }}>
+                        <input
+                          type="checkbox"
+                          className="table-bulk-checkbox"
+                          aria-label={`Select ${o.name || 'offer'}`}
+                          checked={selectedBulkIds.has(offerRowKey)}
+                          onChange={() => {
+                            if (!offerRowKey) return
+                            setSelectedBulkIds(prev => {
+                              const next = new Set(prev)
+                              if (next.has(offerRowKey)) next.delete(offerRowKey)
+                              else next.add(offerRowKey)
+                              return next
+                            })
+                          }}
+                        />
+                      </td>
                       <td style={{ fontWeight: '500' }}>{o.srNo}</td>
                       <td>
                         {o.image ? (
@@ -1730,10 +1826,11 @@ function OffersCoupons() {
                         </div>
                       </td>
                     </tr>
-                  ))
+                    )
+                  })
                 ) : (
                   <tr>
-                    <td colSpan="6" style={{ textAlign: 'center', padding: '32px', color: '#90a4ae' }}>
+                    <td colSpan="7" style={{ textAlign: 'center', padding: '32px', color: '#90a4ae' }}>
                       No offers found.
                     </td>
                   </tr>
@@ -1747,6 +1844,27 @@ function OffersCoupons() {
             <table className="admins-table coupons-table">
               <thead>
                 <tr>
+                  <th style={{ width: '48px', textAlign: 'center' }}>
+                    <input
+                      type="checkbox"
+                      className="table-bulk-checkbox"
+                      aria-label="Select all coupons on this page"
+                      checked={paginatedCoupons.length > 0 && paginatedCoupons.every(c => selectedBulkIds.has(String(c._id || c.id)))}
+                      onChange={(e) => {
+                        const checked = e.target.checked
+                        setSelectedBulkIds(prev => {
+                          const next = new Set(prev)
+                          paginatedCoupons.forEach(c => {
+                            const key = String(c._id || c.id || '')
+                            if (!key) return
+                            if (checked) next.add(key)
+                            else next.delete(key)
+                          })
+                          return next
+                        })
+                      }}
+                    />
+                  </th>
                   <th style={{ width: '80px' }}>Sr.No.</th>
                   <th>Coupon Code</th>
                   <th>Discount</th>
@@ -1759,7 +1877,7 @@ function OffersCoupons() {
               <tbody>
                 {loading ? (
                   <tr>
-                    <td colSpan="7" style={{ textAlign: 'center', padding: '40px', color: '#607d8b' }}>
+                    <td colSpan="8" style={{ textAlign: 'center', padding: '40px', color: '#607d8b' }}>
                       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '10px' }}>
                         <Loader2 className="btn-spinner" size={20} color="#2e7d32" />
                         <span style={{ fontWeight: 500 }}>Loading coupons...</span>
@@ -1767,8 +1885,27 @@ function OffersCoupons() {
                     </td>
                   </tr>
                 ) : paginatedCoupons.length > 0 ? (
-                  paginatedCoupons.map((c) => (
+                  paginatedCoupons.map((c) => {
+                    const couponRowKey = String(c._id || c.id || '')
+                    return (
                     <tr key={c.id}>
+                      <td style={{ textAlign: 'center' }}>
+                        <input
+                          type="checkbox"
+                          className="table-bulk-checkbox"
+                          aria-label={`Select ${c.code || 'coupon'}`}
+                          checked={selectedBulkIds.has(couponRowKey)}
+                          onChange={() => {
+                            if (!couponRowKey) return
+                            setSelectedBulkIds(prev => {
+                              const next = new Set(prev)
+                              if (next.has(couponRowKey)) next.delete(couponRowKey)
+                              else next.add(couponRowKey)
+                              return next
+                            })
+                          }}
+                        />
+                      </td>
                       <td style={{ fontWeight: '500' }}>{c.srNo}</td>
                       <td style={{ fontWeight: '700', color: '#2e7d32' }}>{c.code}</td>
                       <td style={{ fontWeight: '500' }}>{c.discount}</td>
@@ -1810,10 +1947,11 @@ function OffersCoupons() {
                         </div>
                       </td>
                     </tr>
-                  ))
+                    )
+                  })
                 ) : (
                   <tr>
-                    <td colSpan="7" style={{ textAlign: 'center', padding: '32px', color: '#90a4ae' }}>
+                    <td colSpan="8" style={{ textAlign: 'center', padding: '32px', color: '#90a4ae' }}>
                       No coupons found.
                     </td>
                   </tr>
@@ -1824,40 +1962,18 @@ function OffersCoupons() {
         )}
 
         {/* Footer Entries and Pagination */}
-        <div className="offers-table-footer">
-          <span className="footer-entries-text">
-            Showing {totalItems > 0 ? startIndex + 1 : 0} to {Math.min(startIndex + itemsPerPage, totalItems)} of {totalItems} Entries
-          </span>
-          <div className="offers-pagination">
-            <button 
-              className="pag-btn prev" 
-              onClick={handlePrevPage} 
-              disabled={currentPage === 1}
-              style={{ opacity: currentPage === 1 ? 0.5 : 1, cursor: currentPage === 1 ? 'not-allowed' : 'pointer' }}
-              aria-label="Previous page"
-            >
-              &lt;
-            </button>
-            {Array.from({ length: totalPages }, (_, idx) => idx + 1).map((pageNum) => (
-              <button
-                key={pageNum}
-                className={`pag-btn ${currentPage === pageNum ? 'active' : ''}`}
-                onClick={() => setCurrentPage(pageNum)}
-              >
-                {pageNum}
-              </button>
-            ))}
-            <button 
-              className="pag-btn next" 
-              onClick={handleNextPage} 
-              disabled={currentPage === totalPages}
-              style={{ opacity: currentPage === totalPages ? 0.5 : 1, cursor: currentPage === totalPages ? 'not-allowed' : 'pointer' }}
-              aria-label="Next page"
-            >
-              &gt;
-            </button>
-          </div>
-        </div>
+        <TablePagination
+          currentPage={currentPage}
+          totalPages={totalPages}
+          totalItems={totalItems}
+          itemsPerPage={itemsPerPage}
+          onPageChange={setCurrentPage}
+          onItemsPerPageChange={(nextLimit) => {
+            setItemsPerPage(nextLimit)
+            setCurrentPage(1)
+          }}
+          extraText={selectedBulkIds.size > 0 ? `${selectedBulkIds.size} selected` : ''}
+        />
       </div>
 
       {/* Add / Edit Form Modal Overlay */}
@@ -2220,34 +2336,75 @@ function OffersCoupons() {
       {/* Custom Delete Confirmation Modal */}
       {deletingItem && (
         <div className="modal-overlay" onClick={() => !isDeleting && setDeletingItem(null)}>
-          <div className="delete-modal-box" onClick={(e) => e.stopPropagation()}>
-            <h2 className="delete-modal-title">Delete {deletingItem.type === 'offer' ? 'Offer' : 'Coupon'}</h2>
-            <p className="delete-modal-question">
-              Are you sure you want to delete {deletingItem.name ? `"${deletingItem.name}"` : 'this item'}?
-            </p>
-            <div className="delete-modal-actions">
+          <div
+            className="offer-delete-modal-box"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="offer-delete-modal-title"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="offer-modal-header-row">
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <span className="offer-delete-header-icon">
+                  <Trash2 size={17} />
+                </span>
+                <h2 id="offer-delete-modal-title">
+                  Delete {deletingItem.type === 'offer' ? 'Offer' : 'Coupon'}
+                </h2>
+              </div>
               <button
-                className="delete-btn-cancel"
-                onClick={() => setDeletingItem(null)}
+                type="button"
+                className="offer-modal-circle-close"
+                onClick={() => !isDeleting && setDeletingItem(null)}
                 disabled={isDeleting}
+                aria-label="Close delete confirmation"
               >
-                Cancel
+                <X size={18} />
               </button>
-              <button
-                className="delete-btn-confirm"
-                onClick={handleConfirmDelete}
-                disabled={isDeleting}
-                style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
-              >
-                {isDeleting ? (
-                  <>
-                    <Loader2 className="btn-spinner" size={16} />
-                    <span>Deleting...</span>
-                  </>
+            </div>
+
+            <div className="offer-delete-modal-body">
+              <p className="delete-modal-question">
+                Are you sure you want to delete{' '}
+                {deletingItem.name ? (
+                  <strong style={{ color: 'var(--primary-dark, #6d28d9)' }}>
+                    &ldquo;{deletingItem.name}&rdquo;
+                  </strong>
                 ) : (
-                  'Delete'
+                  'this item'
                 )}
-              </button>
+                ?
+              </p>
+              <p className="offer-delete-modal-subtext">
+                This action cannot be undone.
+              </p>
+
+              <div className="delete-modal-actions">
+                <button
+                  type="button"
+                  className="delete-btn-cancel"
+                  onClick={() => setDeletingItem(null)}
+                  disabled={isDeleting}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="delete-btn-confirm"
+                  onClick={handleConfirmDelete}
+                  disabled={isDeleting}
+                  style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
+                >
+                  {isDeleting ? (
+                    <>
+                      <Loader2 className="btn-spinner" size={16} />
+                      <span>Deleting...</span>
+                    </>
+                  ) : (
+                    'Delete'
+                  )}
+                </button>
+              </div>
             </div>
           </div>
         </div>
