@@ -40,6 +40,10 @@ const QUICK_FEATURE_PRESETS = [
   '₹500 Free Ads Credit'
 ]
 
+const STORAGE_KEY = 'zyvora_vendor_business_plans'
+const VENDOR_PANEL_CACHE_KEY = 'zyvora_vendor_business_plans_cache'
+const BECOME_VENDOR_PLANS = []
+
 const DEFAULT_FORM_STATE = {
   planKey: 'STARTER',
   name: '',
