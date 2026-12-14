@@ -41,7 +41,6 @@ import BrandManagement from './BrandManagement'
 import OrdersManagement from './OrdersManagement'
 import PermissionsManagement from './PermissionsManagement'
 import OffersCoupons from './OffersCoupons'
-import HomepageOffersManagement from './HomepageOffersManagement'
 import BannerManagement from './BannerManagement'
 import CouponBannerManagement from './CouponBannerManagement'
 import CommissionManagement from './CommissionManagement'
@@ -156,7 +155,6 @@ function AdminLayout({ onLogout }) {
     { name: 'Order Management', path: ADMIN_ROUTES.orders, icon: ClipboardList },
     { name: 'Permission Management', path: ADMIN_ROUTES.permissions, icon: Key },
     { name: 'Offers & Coupons', path: ADMIN_ROUTES.offersCoupons, icon: Percent },
-    { name: 'Homepage Offers', path: ADMIN_ROUTES.homepageOffers, icon: Percent },
     { name: 'Banner Management', path: ADMIN_ROUTES.banners, icon: Image },
     { name: 'Coupon Banner Management', path: ADMIN_ROUTES.couponBanners, icon: Megaphone },
     { name: 'Commission Management', path: ADMIN_ROUTES.commissions, icon: Coins },
@@ -387,7 +385,6 @@ function AdminLayout({ onLogout }) {
             <Route path="permissions" element={<PermissionsManagement />} />
             <Route path="permission-management" element={<Navigate to={ADMIN_ROUTES.permissions} replace />} />
             <Route path="offers-coupons" element={<OffersCoupons />} />
-            <Route path="homepage-offers" element={<HomepageOffersManagement />} />
             <Route path="banners" element={<BannerManagement />} />
             <Route path="banner-management" element={<Navigate to={ADMIN_ROUTES.banners} replace />} />
             <Route path="coupon-banners" element={<CouponBannerManagement />} />
