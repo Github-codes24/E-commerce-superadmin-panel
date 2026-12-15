@@ -12,20 +12,20 @@ export function downloadInvoicePdf(order, d) {
         .replace(/[^\x20-\x7E]/g, ' ')
         .trim();
 
-    const invoiceNo = d?.orderNo || order?.invoiceId || `#INV-${order?.id?.replace('#', '') || '1001'}`;
-    const orderId = order?.id || order?._id || 'ORD_UNKNOWN';
+    const invoiceNo = d?.orderNo || order?.invoiceId || `#INV-${order?.id?.replace('#', '') || '—'}`;
+    const orderId = order?.id || order?._id || '—';
     const invoiceDate = order?.date || new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
-    const paymentStatus = order?.payment === 'Refund' ? 'Refunded' : (order?.payment || 'Paid');
-    const paymentMethod = order?.paymentMethod || 'Online';
-    const transactionId = order?.transactionId || 'TXN' + Math.floor(100000000 + Math.random() * 900000000);
+    const paymentStatus = order?.payment === 'Refund' ? 'Refunded' : (order?.payment || 'Pending');
+    const paymentMethod = order?.paymentMethod || '—';
+    const transactionId = order?.transactionId || '—';
 
     const customerName = d?.customer?.name || order?.customer || 'Customer';
-    const customerEmail = d?.customer?.email || 'customer@example.com';
-    const shippingAddress = d?.shipping || 'Delivery Address Not Specified';
+    const customerEmail = d?.customer?.email && d.customer.email !== '—' ? d.customer.email : 'Not Provided';
+    const shippingAddress = d?.shipping && d.shipping !== '—' ? d.shipping : 'Delivery Address Not Specified';
 
-    const vendorName = d?.vendor?.name || order?.vendor || 'ShopNow4U Seller';
-    const vendorGst = d?.vendor?.gst || '27AAAA0000A1Z5';
-    const vendorAddress = d?.vendor?.address || 'Registered Warehouse, Industrial Area';
+    const vendorName = d?.vendor?.name || order?.vendor || 'Seller';
+    const vendorGst = d?.vendor?.gst && d.vendor.gst !== '—' ? d.vendor.gst : 'Not Provided';
+    const vendorAddress = d?.vendor?.address && d.vendor.address !== '—' ? d.vendor.address : 'Not Provided';
 
     // Products list
     const items = d?.products && d.products.length > 0 
