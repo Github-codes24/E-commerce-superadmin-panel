@@ -2380,7 +2380,7 @@ function AdminsManagement() {
             <tbody>
               {loading ? (
                 <tr>
-                    <td colSpan="10" style={{ textAlign: 'center', padding: '40px', color: '#64748b' }}>
+                  <td colSpan="10" style={{ textAlign: 'center', padding: '40px', color: '#64748b' }}>
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '10px' }}>
                       <RotateCw style={{ width: '18px', height: '18px', animation: 'spin 1s linear infinite' }} />
                       <span>Loading administrators...</span>
@@ -2537,7 +2537,7 @@ function AdminsManagement() {
                 ))
               ) : (
                 <tr>
-                    <td colSpan="10" style={{ textAlign: 'center', padding: '32px', color: '#90a4ae' }}>
+                  <td colSpan="10" style={{ textAlign: 'center', padding: '32px', color: '#90a4ae' }}>
                     {fetchError ? 'Unable to load administrators.' : 'No administrators found matching criteria.'}
                   </td>
                 </tr>

@@ -2,8 +2,9 @@ import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react'
 import { LayoutGrid, Eye, Edit, Trash2, Search, ArrowLeft, Upload, Plus, X, ChevronLeft, ChevronRight, ChevronDown, Palette, Calendar, Layers, Tag, Package, CheckCircle2, RotateCw, Mail, Phone, AlertCircle, Check, Maximize2, ZoomIn, ZoomOut, Star, ThumbsUp, MessageSquare, Filter, Sparkles, Truck, Clock, DollarSign, EyeOff, Share2 } from 'lucide-react'
 import { getAllProducts, getProductById, approveProduct, rejectProduct, createProduct, updateProduct, deleteProduct, updateProductStatus, getAllCategories, getSuperAdminParentCategories, getSuperAdminParentCategorySubcategories, getSuperAdminMainCategorySubcategories, createCategory } from '../services/superAdminService'
 import { uploadFileToS3 } from '../services/s3Service'
+import TablePagination from '../components/TablePagination'
+import BulkDeleteBar from '../components/BulkDeleteBar'
 import './ProductManagement.css'
-import { CheckboxColumnHeader, CheckboxColumnCell, RecordListControls } from '../components/RecordListControls'
 
 // Helper for local persistence of custom created / edited products
 const getStoredCustomProducts = () => {
@@ -2485,7 +2486,6 @@ function ProductManagement() {
   // Pagination state
   const [currentPage, setCurrentPage] = useState(1)
   const [itemsPerPage, setItemsPerPage] = useState(10)
-  const [selectedIds, setSelectedIds] = useState(new Set())
 
   const fetchProducts = useCallback(async (requestedPage = currentPage) => {
     const requestId = ++productsRequestRef.current
@@ -2646,6 +2646,10 @@ function ProductManagement() {
     tag: '',
     returnPolicy: '',
     deliveryTime: 'Delivery within 3–5 business days',
+    weightKg: '0.5',
+    lengthCm: '20',
+    breadthCm: '15',
+    heightCm: '10',
     isActive: true,
     imagePreviews: [],
     imageFiles: []
@@ -2758,6 +2762,10 @@ function ProductManagement() {
       tag: '',
       returnPolicy: '',
       deliveryTime: 'Delivery within 3–5 business days',
+      weightKg: '0.5',
+      lengthCm: '20',
+      breadthCm: '15',
+      heightCm: '10',
       isActive: true,
       imagePreviews: [],
       imageFiles: []
@@ -3075,6 +3083,14 @@ function ProductManagement() {
         if (formData.subCategoryId) {
           updatePayload.subCategoryId = formData.subCategoryId
         }
+        if (formData.weightKg) {
+          updatePayload.weightKg = Number(formData.weightKg) || 0.5
+        }
+        updatePayload.dimensions = {
+          lengthCm: Number(formData.lengthCm) || 20,
+          breadthCm: Number(formData.breadthCm) || 15,
+          heightCm: Number(formData.heightCm) || 10,
+        }
         if (formData.category) {
           updatePayload.category = formData.category
         }
@@ -3236,6 +3252,14 @@ function ProductManagement() {
         if (targetSubCategoryId) {
           fd.append('subCategoryId', targetSubCategoryId)
         }
+        if (formData.weightKg) {
+          fd.append('weightKg', String(Number(formData.weightKg) || 0.5))
+        }
+        fd.append('dimensions', JSON.stringify({
+          lengthCm: Number(formData.lengthCm) || 20,
+          breadthCm: Number(formData.breadthCm) || 15,
+          heightCm: Number(formData.heightCm) || 10,
+        }))
         if (formData.category) {
           fd.append('categoryName', formData.category.trim())
         }
@@ -3267,8 +3291,14 @@ function ProductManagement() {
           color: formData.color ? formData.color.trim() : undefined,
           category: targetCategoryId || formData.category,
           categoryId: targetCategoryId || formData.category,
-          parentCategoryId: targetParentCategoryId || undefined,
-          subCategoryId: targetSubCategoryId || undefined,
+          ...(targetParentCategoryId ? { parentCategoryId: targetParentCategoryId } : {}),
+          ...(targetSubCategoryId ? { subCategoryId: targetSubCategoryId } : {}),
+          weightKg: Number(formData.weightKg) || 0.5,
+          dimensions: {
+            lengthCm: Number(formData.lengthCm) || 20,
+            breadthCm: Number(formData.breadthCm) || 15,
+            heightCm: Number(formData.heightCm) || 10,
+          },
           categoryName: formData.category,
           description: formData.desc ? formData.desc.trim() : undefined,
           desc: formData.desc ? formData.desc.trim() : undefined,
@@ -3472,6 +3502,10 @@ function ProductManagement() {
       tag: product.tag || '',
       returnPolicy: product.returnPolicy || '',
       deliveryTime: product.deliveryTime || product.estimatedDelivery || 'Delivery within 3–5 business days',
+      weightKg: product.weightKg ?? '0.5',
+      lengthCm: product.dimensions?.lengthCm ?? '20',
+      breadthCm: product.dimensions?.breadthCm ?? '15',
+      heightCm: product.dimensions?.heightCm ?? '10',
       isActive: product.status === 'active' || product.status === 'out-of-stock',
       imagePreviews: (Array.isArray(product.images) && product.images.length > 0 ? product.images : (product.image ? [product.image] : [])).map(img => getFullImageUrl(img) || img),
       imageFiles: []
@@ -3534,6 +3568,8 @@ function ProductManagement() {
 
   // Delete loading state
   const [deleteLoading, setDeleteLoading] = useState(false)
+  const [selectedProductIds, setSelectedProductIds] = useState(new Set())
+  const [bulkDeleteLoading, setBulkDeleteLoading] = useState(false)
 
   // Confirm delete product (DELETE /api/superadmin/products/:id)
   const handleDeleteConfirm = async () => {
@@ -3548,6 +3584,11 @@ function ProductManagement() {
       if (viewedProduct && (viewedProduct.id === deletingProductId || viewedProduct._id === deletingProductId)) {
         setViewedProduct(null)
       }
+      setSelectedProductIds(prev => {
+        const next = new Set(prev)
+        next.delete(String(deletingProductId))
+        return next
+      })
       setPaginationData(prev => ({
         ...prev,
         totalProducts: Math.max(0, prev.totalProducts - 1)
@@ -3564,23 +3605,41 @@ function ProductManagement() {
     }
   }
 
-  const handleBulkDelete = async (ids) => {
-    requireSuperAdminSession()
-    const storedCustom = getStoredCustomProducts()
-    const idSet = new Set(ids.map(String))
-    let remainingCustom = storedCustom
-    for (const id of ids) {
-      await deleteProduct(id)
-      remainingCustom = remainingCustom.filter(p => String(p.id || p._id) !== String(id))
+  const handleBulkDeleteProducts = async () => {
+    const ids = Array.from(selectedProductIds)
+    if (!ids.length) return
+    setBulkDeleteLoading(true)
+    let successCount = 0
+    let failCount = 0
+    try {
+      requireSuperAdminSession()
+      const deletedSet = new Set()
+      for (const id of ids) {
+        try {
+          await deleteProduct(id)
+          successCount++
+          deletedSet.add(String(id))
+          if (viewedProduct && (String(viewedProduct.id) === String(id) || String(viewedProduct._id) === String(id))) {
+            setViewedProduct(null)
+          }
+        } catch {
+          failCount++
+        }
+      }
+      if (successCount > 0) {
+        const storedCustom = getStoredCustomProducts()
+        saveCustomProducts(storedCustom.filter(p => !deletedSet.has(String(p.id)) && !deletedSet.has(String(p._id))))
+        setSelectedProductIds(new Set())
+        showToast(`${successCount} product${successCount === 1 ? '' : 's'} deleted successfully.`, 'success')
+        await fetchProducts(currentPage)
+        await fetchUnfilteredProductStats()
+      }
+      if (failCount > 0) {
+        showToast(`${failCount} product${failCount === 1 ? '' : 's'} could not be deleted.`, 'error')
+      }
+    } finally {
+      setBulkDeleteLoading(false)
     }
-    saveCustomProducts(remainingCustom)
-    if (viewedProduct && idSet.has(String(viewedProduct.id || viewedProduct._id))) {
-      setViewedProduct(null)
-    }
-    setSelectedIds(new Set())
-    showToast('Selected products deleted successfully.', 'success')
-    await fetchProducts(currentPage)
-    await fetchUnfilteredProductStats()
   }
 
   // Toggle / Update Product Status (PATCH /api/superadmin/products/:id/status)
@@ -5261,6 +5320,51 @@ function ProductManagement() {
               />
             </div>
 
+            {/* Shipping Weight */}
+            <div className="form-field-item">
+              <label htmlFor="product-weight-kg">Shipping Weight (kg)</label>
+              <input
+                id="product-weight-kg"
+                type="number"
+                min="0.01"
+                step="0.01"
+                placeholder="e.g. 0.5"
+                value={formData.weightKg}
+                onChange={(e) => setFormData(prev => ({ ...prev, weightKg: e.target.value }))}
+              />
+            </div>
+
+            {/* Shipping Dimensions */}
+            <div className="form-field-item">
+              <label>Package Dimensions L × B × H (cm)</label>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '8px' }}>
+                <input
+                  type="number"
+                  min="1"
+                  step="0.1"
+                  placeholder="L (cm)"
+                  value={formData.lengthCm}
+                  onChange={(e) => setFormData(prev => ({ ...prev, lengthCm: e.target.value }))}
+                />
+                <input
+                  type="number"
+                  min="1"
+                  step="0.1"
+                  placeholder="B (cm)"
+                  value={formData.breadthCm}
+                  onChange={(e) => setFormData(prev => ({ ...prev, breadthCm: e.target.value }))}
+                />
+                <input
+                  type="number"
+                  min="1"
+                  step="0.1"
+                  placeholder="H (cm)"
+                  value={formData.heightCm}
+                  onChange={(e) => setFormData(prev => ({ ...prev, heightCm: e.target.value }))}
+                />
+              </div>
+            </div>
+
           </div>
 
           {/* Description */}
@@ -5814,17 +5918,39 @@ function ProductManagement() {
           </div>
         </div>
 
+        <BulkDeleteBar
+          selectedCount={selectedProductIds.size}
+          itemLabel="product"
+          pluralLabel="products"
+          loading={bulkDeleteLoading}
+          onDeleteConfirm={handleBulkDeleteProducts}
+          onClear={() => setSelectedProductIds(new Set())}
+        />
+
         {/* Products Table */}
         <div className="admins-table-wrapper products-table-wrapper">
           <table className="admins-table products-table">
             <thead>
               <tr>
                 <th className="col-check">
-                  <CheckboxColumnHeader
-                    items={paginatedProducts}
-                    getId={(p) => p._id || p.id}
-                    selectedIds={selectedIds}
-                    onSelectAll={setSelectedIds}
+                  <input
+                    type="checkbox"
+                    className="table-bulk-checkbox"
+                    aria-label="Select all products on this page"
+                    checked={paginatedProducts.length > 0 && paginatedProducts.every(p => selectedProductIds.has(String(p._id || p.id)))}
+                    onChange={(e) => {
+                      const checked = e.target.checked
+                      setSelectedProductIds(prev => {
+                        const next = new Set(prev)
+                        paginatedProducts.forEach(p => {
+                          const key = String(p._id || p.id || '')
+                          if (!key) return
+                          if (checked) next.add(key)
+                          else next.delete(key)
+                        })
+                        return next
+                      })
+                    }}
                   />
                 </th>
                 <th className="col-sr">Sr.No.</th>
@@ -5855,14 +5981,24 @@ function ProductManagement() {
                 paginatedProducts.map((product) => {
                   const pricing = getProductPricingSummary(product)
                   const stockVal = product.stock !== '' && product.stock !== undefined && product.stock !== null ? Number(product.stock) : null
+                  const prodRowKey = String(product._id || product.id || '')
                   return (
                   <tr key={product._id || product.id}>
                     <td className="col-check">
-                      <CheckboxColumnCell
-                        item={product}
-                        getId={(p) => p._id || p.id}
-                        selectedIds={selectedIds}
-                        onRowChange={setSelectedIds}
+                      <input
+                        type="checkbox"
+                        className="table-bulk-checkbox"
+                        aria-label={`Select ${product.productName || 'product'}`}
+                        checked={selectedProductIds.has(prodRowKey)}
+                        onChange={() => {
+                          if (!prodRowKey) return
+                          setSelectedProductIds(prev => {
+                            const next = new Set(prev)
+                            if (next.has(prodRowKey)) next.delete(prodRowKey)
+                            else next.add(prodRowKey)
+                            return next
+                          })
+                        }}
                       />
                     </td>
                     <td className="col-sr" style={{ fontWeight: '500', color: '#64748b' }}>{product.serialNumber ?? '—'}</td>
@@ -6052,28 +6188,19 @@ function ProductManagement() {
         </div>
 
 
-        <RecordListControls
-          items={paginatedProducts}
-          getId={(p) => p._id || p.id}
-          selectedIds={selectedIds}
-          page={displayedPage}
+        {/* Footer Entries and Pagination */}
+        <TablePagination
+          currentPage={displayedPage}
           totalPages={totalPages}
           totalItems={totalItems}
-          limit={pageLimit}
-          onPageChange={(nextPage) => {
-            setSelectedIds(new Set())
-            setCurrentPage(nextPage)
-          }}
-          onLimitChange={(val) => {
-            setSelectedIds(new Set())
-            setItemsPerPage(val)
+          itemsPerPage={pageLimit}
+          onPageChange={setCurrentPage}
+          onItemsPerPageChange={(nextLimit) => {
+            setItemsPerPage(nextLimit)
             setCurrentPage(1)
           }}
-          onDeleteSelected={handleBulkDelete}
           loading={loading}
-          labelPlural="products"
-          deleteConfirmTitle="Delete Selected Products"
-          deleteConfirmSubtitle={(count) => `Are you sure you want to delete ${count} product${count === 1 ? '' : 's'}?`}
+          extraText={selectedProductIds.size > 0 ? `${selectedProductIds.size} selected` : ''}
         />
       </div>
 

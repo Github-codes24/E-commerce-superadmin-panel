@@ -21,7 +21,8 @@ import {
   deleteCommission,
   getAllCategories,
 } from '../services/superAdminService'
-import { CheckboxColumnHeader, CheckboxColumnCell, RecordListControls } from '../components/RecordListControls'
+import TablePagination from '../components/TablePagination'
+import BulkDeleteBar from '../components/BulkDeleteBar'
 import './CommissionManagement.css'
 
 /* ─────────────────────────────────────────
@@ -70,7 +71,6 @@ function CommissionManagement() {
   // Pagination state from API
   const [currentPage, setCurrentPage] = useState(1)
   const [itemsPerPage, setItemsPerPage] = useState(10)
-  const [selectedIds, setSelectedIds] = useState(new Set())
   const [paginationInfo, setPaginationInfo] = useState({
     total: 0,
     page: 1,
@@ -496,6 +496,9 @@ function CommissionManagement() {
     }
   }
 
+  const [selectedCommissionIds, setSelectedCommissionIds] = useState(new Set())
+  const [bulkDeleteLoading, setBulkDeleteLoading] = useState(false)
+
   // Delete operation (DELETE /api/super-admin/commissions/:id)
   const handleConfirmDelete = async () => {
     if (!deletingItem) return
@@ -542,22 +545,49 @@ function CommissionManagement() {
     }
   }
 
-  const handleSelectAll = (next) => setSelectedIds(next)
-  const handleRowSelect = (next) => setSelectedIds(next)
-
-  const handleBulkDelete = async (ids) => {
-    setDeleteError(null)
-    let failed = 0
-    for (const id of ids) {
-      try {
-        if (String(id).startsWith('temp-')) continue
-        await deleteCommission(id)
-      } catch { failed++ }
+  const handleBulkDeleteCommissions = async () => {
+    const ids = Array.from(selectedCommissionIds)
+    if (!ids.length) return
+    setBulkDeleteLoading(true)
+    let successCount = 0
+    let failCount = 0
+    try {
+      const deletedSet = new Set()
+      for (const id of ids) {
+        if (String(id).startsWith('temp-')) {
+          deletedSet.add(String(id))
+          successCount++
+          continue
+        }
+        try {
+          await deleteCommission(id)
+          deletedSet.add(String(id))
+          successCount++
+        } catch {
+          failCount++
+        }
+      }
+      if (deletedSet.size > 0) {
+        try {
+          const storedCustom = JSON.parse(localStorage.getItem('custom_commissions_list') || '[]')
+          localStorage.setItem(
+            'custom_commissions_list',
+            JSON.stringify(storedCustom.filter(c => !deletedSet.has(String(c._id || c.id))))
+          )
+        } catch {}
+        setCommissionsList(prev => prev.filter(item => !deletedSet.has(String(item._id || item.id))))
+        setSelectedCommissionIds(new Set())
+        fetchCommissions()
+      }
+      if (successCount > 0) {
+        showToast(`${successCount} commission${successCount === 1 ? '' : 's'} deleted successfully.`, 'success')
+      }
+      if (failCount > 0) {
+        showToast(`${failCount} commission${failCount === 1 ? '' : 's'} could not be deleted.`, 'error')
+      }
+    } finally {
+      setBulkDeleteLoading(false)
     }
-    if (failed) { setDeleteError(`Failed to delete ${failed} commission(s).`); fetchCommissions(); return }
-    setSelectedIds(new Set())
-    fetchCommissions()
-    showToast('Selected commission(s) deleted successfully.', 'success')
   }
 
   // Filtering (Search query & status if filtering client-side)
@@ -584,18 +614,6 @@ function CommissionManagement() {
   const displayList = isApiLoaded
     ? filteredList
     : filteredList.slice(startIndex, startIndex + itemsPerPage)
-
-  const handlePrevPage = () => {
-    if (currentPage > 1) {
-      setCurrentPage((prev) => prev - 1)
-    }
-  }
-
-  const handleNextPage = () => {
-    if (currentPage < totalPages) {
-      setCurrentPage((prev) => prev + 1)
-    }
-  }
 
   const formatDate = (dateStr) => {
     if (!dateStr) return 'N/A'
@@ -686,13 +704,40 @@ function CommissionManagement() {
           </div>
         </div>
 
+        <BulkDeleteBar
+          selectedCount={selectedCommissionIds.size}
+          itemLabel="commission"
+          pluralLabel="commissions"
+          loading={bulkDeleteLoading}
+          onDeleteConfirm={handleBulkDeleteCommissions}
+          onClear={() => setSelectedCommissionIds(new Set())}
+        />
+
         {/* Table wrapper */}
         <div className="admins-table-wrapper">
           <table className="admins-table commission-table">
             <thead>
               <tr>
-                <th style={{ width: '44px', textAlign: 'center' }}>
-                  <CheckboxColumnHeader items={displayList} getId={(item) => item._id || item.id} selectedIds={selectedIds} onSelectAll={handleSelectAll} selectAllLabel='Select All' />
+                <th style={{ width: '48px', textAlign: 'center' }}>
+                  <input
+                    type="checkbox"
+                    className="table-bulk-checkbox"
+                    aria-label="Select all commissions on this page"
+                    checked={displayList.length > 0 && displayList.every(item => selectedCommissionIds.has(String(item._id || item.id)))}
+                    onChange={(e) => {
+                      const checked = e.target.checked
+                      setSelectedCommissionIds(prev => {
+                        const next = new Set(prev)
+                        displayList.forEach(item => {
+                          const key = String(item._id || item.id || '')
+                          if (!key) return
+                          if (checked) next.add(key)
+                          else next.delete(key)
+                        })
+                        return next
+                      })
+                    }}
+                  />
                 </th>
                 <th style={{ width: '70px' }}>Sr.No.</th>
                 <th>Category</th>
@@ -721,9 +766,27 @@ function CommissionManagement() {
                   const itemRateNum = item.rawRateNumber !== undefined ? item.rawRateNumber : (parseFloat(String(item.rate).replace('%', '')) || 0)
                   const calculatedCommPrice = item.commissionPrice !== undefined ? item.commissionPrice : (itemProdPrice * itemRateNum) / 100
 
+                  const commRowKey = String(item._id || item.id || '')
+
                   return (
                     <tr key={item._id || item.id || idx}>
-                      <td style={{ textAlign: 'center' }}><CheckboxColumnCell item={item} getId={(it) => it._id || it.id} selectedIds={selectedIds} onRowChange={handleRowSelect} /></td>
+                      <td style={{ textAlign: 'center' }}>
+                        <input
+                          type="checkbox"
+                          className="table-bulk-checkbox"
+                          aria-label={`Select ${item.category || 'commission'}`}
+                          checked={selectedCommissionIds.has(commRowKey)}
+                          onChange={() => {
+                            if (!commRowKey) return
+                            setSelectedCommissionIds(prev => {
+                              const next = new Set(prev)
+                              if (next.has(commRowKey)) next.delete(commRowKey)
+                              else next.add(commRowKey)
+                              return next
+                            })
+                          }}
+                        />
+                      </td>
                       <td style={{ fontWeight: '500' }}>{item.srNo || idx + 1}</td>
                       <td style={{ fontWeight: '600', color: 'var(--text-dark)' }}>{item.category}</td>
                       <td style={{ fontWeight: '600', color: 'var(--primary-dark, #6d28d9)' }}>{item.rate}</td>
@@ -803,24 +866,19 @@ function CommissionManagement() {
           </table>
         </div>
 
-        <RecordListControls
-          items={displayList}
-          getId={(item) => item._id || item.id}
-          selectedIds={selectedIds}
-          page={currentPage}
-          totalPages={paginationInfo.totalPages || 1}
-          totalItems={paginationInfo.total || 0}
-          limit={itemsPerPage}
+        {/* Footer Entries and Pagination */}
+        <TablePagination
+          currentPage={currentPage}
+          totalPages={totalPages}
+          totalItems={totalItems}
+          itemsPerPage={itemsPerPage}
           onPageChange={setCurrentPage}
-          onLimitChange={(val) => { setItemsPerPage(val); setCurrentPage(1) }}
-          onDeleteSelected={handleBulkDelete}
-          showActivate={false}
-          showDeactivate={false}
-          showDelete={true}
+          onItemsPerPageChange={(nextLimit) => {
+            setItemsPerPage(nextLimit)
+            setCurrentPage(1)
+          }}
           loading={loading}
-          labelPlural="commissions"
-          deleteConfirmTitle="Delete Selected Commissions"
-          deleteConfirmSubtitle={(count) => `Delete ${count} selected commission${count === 1 ? '' : 's'}? This cannot be undone.`}
+          extraText={selectedCommissionIds.size > 0 ? `${selectedCommissionIds.size} selected` : ''}
         />
       </div>
 

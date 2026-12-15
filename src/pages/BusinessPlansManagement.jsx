@@ -25,7 +25,8 @@ import {
   deleteVendorBusinessPlan,
   updateVendorBusinessPlanStatus
 } from '../services/superAdminService'
-import { CheckboxColumnHeader, CheckboxColumnCell, RecordListControls } from '../components/RecordListControls'
+import TablePagination from '../components/TablePagination'
+import BulkDeleteBar from '../components/BulkDeleteBar'
 import './BusinessPlansManagement.css'
 
 const QUICK_FEATURE_PRESETS = [
@@ -103,7 +104,6 @@ export default function BusinessPlansManagement({ onNavigate }) {
   const [pagination, setPagination] = useState({ page: 1, limit: 10, total: 0, totalPages: 0 })
   const [currentPage, setCurrentPage] = useState(1)
   const [itemsPerPage, setItemsPerPage] = useState(10)
-  const [selectedIds, setSelectedIds] = useState(new Set())
 
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
@@ -192,7 +192,7 @@ export default function BusinessPlansManagement({ onNavigate }) {
         setRefreshing(false)
       }
     }
-  }, [currentPage, cycleFilter, searchQuery, showAlert, statusFilter])
+  }, [currentPage, cycleFilter, itemsPerPage, searchQuery, showAlert, statusFilter])
 
   useEffect(() => {
     fetchPlans()
@@ -464,6 +464,9 @@ export default function BusinessPlansManagement({ onNavigate }) {
     }
   }
 
+  const [selectedPlanIds, setSelectedPlanIds] = useState(new Set())
+  const [bulkDeleteLoading, setBulkDeleteLoading] = useState(false)
+
   // Delete Plan
   const handleDeletePlanConfirm = async () => {
     if (!deletingPlan) return
@@ -471,6 +474,11 @@ export default function BusinessPlansManagement({ onNavigate }) {
     if (!idToDelete) return
     try {
       await deleteVendorBusinessPlan(idToDelete)
+      setSelectedPlanIds(prev => {
+        const next = new Set(prev)
+        next.delete(String(idToDelete))
+        return next
+      })
       await fetchPlans()
       showAlert(`Business Plan "${deletingPlan.name}" deleted.`, 'success')
       setDeletingPlan(null)
@@ -479,31 +487,32 @@ export default function BusinessPlansManagement({ onNavigate }) {
     }
   }
 
-  const handleSelectAll = (next) => setSelectedIds(next)
-  const handleRowSelect = (next) => setSelectedIds(next)
-
-  const handleBulkDelete = async (ids) => {
-    let failed = 0
-    for (const id of ids) {
-      try { await deleteVendorBusinessPlan(id) } catch { failed++ }
-    }
-    if (failed) { showAlert(`Failed to delete ${failed} plan(s).`, 'error'); await fetchPlans(); return }
-    setSelectedIds(new Set())
-    await fetchPlans()
-    showAlert('Selected plan(s) deleted successfully.', 'success')
-  }
-
-  const handleBulkStatusChange = async (isActive) => {
-    const ids = filteredPlans.filter(p => selectedIds.has(String(p._id || p.id))).map(p => p._id || p.id)
+  const handleBulkDeletePlans = async () => {
+    const ids = Array.from(selectedPlanIds)
     if (!ids.length) return
-    let failed = 0
-    for (const id of ids) {
-      try { await updateVendorBusinessPlanStatus(id, isActive) } catch { failed++ }
+    setBulkDeleteLoading(true)
+    let successCount = 0
+    let failCount = 0
+    try {
+      for (const id of ids) {
+        try {
+          await deleteVendorBusinessPlan(id)
+          successCount++
+        } catch {
+          failCount++
+        }
+      }
+      if (successCount > 0) {
+        setSelectedPlanIds(new Set())
+        await fetchPlans()
+        showAlert(`${successCount} business plan${successCount === 1 ? '' : 's'} deleted.`, 'success')
+      }
+      if (failCount > 0) {
+        showAlert(`${failCount} business plan${failCount === 1 ? '' : 's'} could not be deleted.`, 'error')
+      }
+    } finally {
+      setBulkDeleteLoading(false)
     }
-    if (failed) { showAlert(`Failed to update ${failed} plan(s).`, 'error'); await fetchPlans(); return }
-    setSelectedIds(new Set())
-    await fetchPlans()
-    showAlert(isActive ? 'Selected plan(s) activated.' : 'Selected plan(s) deactivated.', 'success')
   }
 
   return (
@@ -816,14 +825,41 @@ export default function BusinessPlansManagement({ onNavigate }) {
         </div>
       ) : (
         /* Data Table View */
-        <div className="plans-table-container">
-          <table className="plans-table">
-            <thead>
-              <tr>
-                <th style={{ width: '44px', textAlign: 'center' }}>
-                  <CheckboxColumnHeader items={filteredPlans} getId={(p) => p._id || p.id} selectedIds={selectedIds} onSelectAll={handleSelectAll} selectAllLabel='Select All' />
-                </th>
-                <th>Plan Name & Key</th>
+        <div>
+          <BulkDeleteBar
+            selectedCount={selectedPlanIds.size}
+            itemLabel="plan"
+            pluralLabel="plans"
+            loading={bulkDeleteLoading}
+            onDeleteConfirm={handleBulkDeletePlans}
+            onClear={() => setSelectedPlanIds(new Set())}
+          />
+          <div className="plans-table-container">
+            <table className="plans-table">
+              <thead>
+                <tr>
+                  <th style={{ width: '48px', textAlign: 'center' }}>
+                    <input
+                      type="checkbox"
+                      className="table-bulk-checkbox"
+                      aria-label="Select all plans on this page"
+                      checked={filteredPlans.length > 0 && filteredPlans.every(p => selectedPlanIds.has(String(p._id || p.id)))}
+                      onChange={(e) => {
+                        const checked = e.target.checked
+                        setSelectedPlanIds(prev => {
+                          const next = new Set(prev)
+                          filteredPlans.forEach(p => {
+                            const key = String(p._id || p.id || '')
+                            if (!key) return
+                            if (checked) next.add(key)
+                            else next.delete(key)
+                          })
+                          return next
+                        })
+                      }}
+                    />
+                  </th>
+                  <th>Plan Name & Key</th>
                 <th>Billing Cycle</th>
                 <th>Price</th>
                 <th>Commission</th>
@@ -835,9 +871,27 @@ export default function BusinessPlansManagement({ onNavigate }) {
               </tr>
             </thead>
             <tbody>
-              {filteredPlans.map((plan, planIndex) => (
+              {filteredPlans.map((plan, planIndex) => {
+                const planRowKey = String(plan._id || plan.id || '')
+                return (
                 <tr key={`plan-row-${planIndex}-${plan._id || plan.id || ''}`}>
-                  <td style={{ textAlign: 'center' }}><CheckboxColumnCell item={plan} getId={(p) => p._id || p.id} selectedIds={selectedIds} onRowChange={handleRowSelect} /></td>
+                  <td style={{ textAlign: 'center' }}>
+                    <input
+                      type="checkbox"
+                      className="table-bulk-checkbox"
+                      aria-label={`Select ${plan.name || 'plan'}`}
+                      checked={selectedPlanIds.has(planRowKey)}
+                      onChange={() => {
+                        if (!planRowKey) return
+                        setSelectedPlanIds(prev => {
+                          const next = new Set(prev)
+                          if (next.has(planRowKey)) next.delete(planRowKey)
+                          else next.add(planRowKey)
+                          return next
+                        })
+                      }}
+                    />
+                  </td>
                   <td>
                     <div className="table-plan-title">{plan.name}</div>
                     <span className="table-plan-key">{plan.planKey} • {plan.durationDays} Days</span>
@@ -895,34 +949,31 @@ export default function BusinessPlansManagement({ onNavigate }) {
                     </div>
                   </td>
                 </tr>
-              ))}
+                )
+              })}
             </tbody>
           </table>
+          </div>
         </div>
       )}
 
       {!loading && !fetchError && (
-        <RecordListControls
-          items={filteredPlans}
-          getId={(p) => p._id || p.id}
-          selectedIds={selectedIds}
-          page={currentPage}
-          totalPages={pagination.totalPages || 1}
-          totalItems={pagination.total || 0}
-          limit={itemsPerPage}
-          onPageChange={setCurrentPage}
-          onLimitChange={(val) => { setItemsPerPage(val); setCurrentPage(1) }}
-          onDeleteSelected={handleBulkDelete}
-          onActivate={(ids) => handleBulkStatusChange(true)}
-          onDeactivate={(ids) => handleBulkStatusChange(false)}
-          showActivate={true}
-          showDeactivate={true}
-          showDelete={true}
-          loading={loading || refreshing}
-          labelPlural="plans"
-          deleteConfirmTitle="Delete Selected Plans"
-          deleteConfirmSubtitle={(count) => `Delete ${count} selected plan${count === 1 ? '' : 's'}? This cannot be undone.`}
-        />
+        <div className="dashboard-card-panel" style={{ padding: '12px 24px', borderRadius: '14px' }}>
+          <TablePagination
+            currentPage={pagination.page || currentPage}
+            totalPages={pagination.totalPages}
+            totalItems={pagination.total}
+            itemsPerPage={pagination.limit || itemsPerPage}
+            onPageChange={setCurrentPage}
+            onItemsPerPageChange={(nextLimit) => {
+              setItemsPerPage(nextLimit)
+              setCurrentPage(1)
+            }}
+            loading={loading}
+            extraText={selectedPlanIds.size > 0 ? `${selectedPlanIds.size} selected` : ''}
+            style={{ borderTop: 'none', paddingTop: 0 }}
+          />
+        </div>
       )}
 
       {/* CREATE / EDIT PLAN MODAL */}

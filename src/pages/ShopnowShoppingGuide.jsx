@@ -30,6 +30,8 @@ import {
 import './ShopnowShoppingGuide.css'
 import { createBlog, getAllBlogs, getBlogById, updateBlog, updateBlogStatus, deleteBlog, extractBlogCoverImage } from '../services/superAdminService'
 import RichTextEditor from '../components/RichTextEditor'
+import TablePagination from '../components/TablePagination'
+import BulkDeleteBar from '../components/BulkDeleteBar'
 
 // Helper to strip HTML tags for clean text previews & card excerpts
 const stripHtml = (html) => {
@@ -904,6 +906,39 @@ export default function ShopnowShoppingGuide() {
     }
   }
 
+  const [selectedGuideIds, setSelectedGuideIds] = useState(new Set())
+  const [bulkDeleteLoading, setBulkDeleteLoading] = useState(false)
+
+  const handleBulkDeleteGuides = async () => {
+    const ids = Array.from(selectedGuideIds)
+    if (!ids.length) return
+    setBulkDeleteLoading(true)
+    let count = 0
+    const deletedSet = new Set()
+    try {
+      for (const id of ids) {
+        const guide = guides.find(g => String(g._id || g.id) === id)
+        try {
+          if (guide?._id || String(id).length >= 24) {
+            await deleteBlog(guide?._id || id)
+          }
+        } catch {
+          // Local deletion fallback mirrors single delete behavior
+        }
+        deletedSet.add(String(id))
+        count++
+      }
+      if (deletedSet.size > 0) {
+        setGuides(prev => prev.filter(g => !deletedSet.has(String(g._id || g.id))))
+        setTotalBlogs(prev => Math.max(0, prev - count))
+        setSelectedGuideIds(new Set())
+        triggerToast(`Deleted ${count} guide${count === 1 ? '' : 's'} successfully`, 'success')
+      }
+    } finally {
+      setBulkDeleteLoading(false)
+    }
+  }
+
   // Handle Delete with Backend Integration (DELETE /api/super-admin/blogs/:id)
   const handleConfirmDelete = async () => {
     if (!deleteConfirmGuide) return
@@ -1325,12 +1360,42 @@ export default function ShopnowShoppingGuide() {
         </div>
       ) : (
         /* Table View */
-        <div className="sg-table-container">
-          <div className="sg-table-responsive">
-            <table className="sg-table">
-              <thead>
-                <tr>
-                  <th>Blog / Guide Title</th>
+        <div>
+          <BulkDeleteBar
+            selectedCount={selectedGuideIds.size}
+            itemLabel="guide"
+            pluralLabel="guides"
+            loading={bulkDeleteLoading}
+            onDeleteConfirm={handleBulkDeleteGuides}
+            onClear={() => setSelectedGuideIds(new Set())}
+          />
+          <div className="sg-table-container">
+            <div className="sg-table-responsive">
+              <table className="sg-table">
+                <thead>
+                  <tr>
+                    <th style={{ width: '48px', textAlign: 'center' }}>
+                      <input
+                        type="checkbox"
+                        className="table-bulk-checkbox"
+                        aria-label="Select all guides on this page"
+                        checked={displayedGuides.length > 0 && displayedGuides.every(g => selectedGuideIds.has(String(g._id || g.id)))}
+                        onChange={(e) => {
+                          const checked = e.target.checked
+                          setSelectedGuideIds(prev => {
+                            const next = new Set(prev)
+                            displayedGuides.forEach(g => {
+                              const key = String(g._id || g.id || '')
+                              if (!key) return
+                              if (checked) next.add(key)
+                              else next.delete(key)
+                            })
+                            return next
+                          })
+                        }}
+                      />
+                    </th>
+                    <th>Blog / Guide Title</th>
                   <th>Category</th>
                   <th>Author</th>
                   <th>Date</th>
@@ -1341,8 +1406,27 @@ export default function ShopnowShoppingGuide() {
                 </tr>
               </thead>
               <tbody>
-                {displayedGuides.map(guide => (
+                {displayedGuides.map(guide => {
+                  const guideKey = String(guide._id || guide.id || '')
+                  return (
                   <tr key={guide.id}>
+                    <td style={{ textAlign: 'center' }}>
+                      <input
+                        type="checkbox"
+                        className="table-bulk-checkbox"
+                        aria-label={`Select ${guide.title || 'guide'}`}
+                        checked={selectedGuideIds.has(guideKey)}
+                        onChange={() => {
+                          if (!guideKey) return
+                          setSelectedGuideIds(prev => {
+                            const next = new Set(prev)
+                            if (next.has(guideKey)) next.delete(guideKey)
+                            else next.add(guideKey)
+                            return next
+                          })
+                        }}
+                      />
+                    </td>
                     <td>
                       <div className="sg-table-blog-cell">
                         <img
@@ -1408,63 +1492,34 @@ export default function ShopnowShoppingGuide() {
                       </div>
                     </td>
                   </tr>
-                ))}
+                  )
+                })}
               </tbody>
             </table>
           </div>
+        </div>
         </div>
       )}
 
       {/* ─────────────────────────────────────────
           Pagination Controls (/api/super-admin/blogs?page=1&limit=10)
       ───────────────────────────────────────── */}
-      <div className="sg-pagination-wrapper">
-        <div className="sg-pagination-info">
-          Showing {filteredGuides.length > 0 ? (currentPage - 1) * pageSize + 1 : 0} to{' '}
-          {Math.min(currentPage * pageSize, Math.max(totalBlogs, filteredGuides.length))} of{' '}
-          {Math.max(totalBlogs, filteredGuides.length)} Blogs
-        </div>
-
-        <div className="sg-pagination-controls">
-          <button
-            className="sg-pag-btn"
-            onClick={() => {
-              if (currentPage > 1) {
-                setCurrentPage(currentPage - 1)
-              }
-            }}
-            disabled={currentPage <= 1 || isLoadingBlogs}
-            title="Previous Page"
-          >
-            &lt;
-          </button>
-
-          {Array.from({ length: Math.max(totalPages || 1, 1) }, (_, i) => i + 1).map(pageNum => (
-            <button
-              key={pageNum}
-              className={`sg-pag-btn ${currentPage === pageNum ? 'active' : ''}`}
-              onClick={() => {
-                setCurrentPage(pageNum)
-              }}
-              disabled={isLoadingBlogs}
-            >
-              {pageNum}
-            </button>
-          ))}
-
-          <button
-            className="sg-pag-btn"
-            onClick={() => {
-              if (currentPage < (totalPages || 1)) {
-                setCurrentPage(currentPage + 1)
-              }
-            }}
-            disabled={currentPage >= (totalPages || 1) || isLoadingBlogs}
-            title="Next Page"
-          >
-            &gt;
-          </button>
-        </div>
+      <div className="dashboard-card-panel" style={{ padding: '12px 20px', borderRadius: '14px', marginTop: '20px' }}>
+        <TablePagination
+          currentPage={currentPage}
+          totalPages={Math.max(totalPages || 1, 1)}
+          totalItems={Math.max(totalBlogs, filteredGuides.length)}
+          itemsPerPage={pageSize}
+          onPageChange={setCurrentPage}
+          onItemsPerPageChange={(nextLimit) => {
+            setPageSize(nextLimit)
+            setCurrentPage(1)
+          }}
+          loading={isLoadingBlogs}
+          itemLabel="Blogs"
+          extraText={selectedGuideIds.size > 0 ? `${selectedGuideIds.size} selected` : ''}
+          style={{ borderTop: 'none', paddingTop: 0 }}
+        />
       </div>
 
       {/* ─────────────────────────────────────────

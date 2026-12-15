@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react'
 import { Users, UserCheck, UserMinus, Search, MoreVertical, Plus, Minus, ArrowLeft, Upload, Calendar, X, Edit2, Trash2, DollarSign, Box, ShoppingCart, Mail, Phone, Package, Store, RotateCw, AlertCircle, CheckCircle2, XCircle, Power, Briefcase, Eye, EyeOff, ChevronDown, ChevronLeft, ChevronRight, FileText, ExternalLink } from 'lucide-react'
 import { getAllVendors, getVendorById, createVendor, registerVendor, updateVendorBusinessProfile, updateVendor, approveVendor, rejectVendor, updateVendorStatus, deleteVendor, getOrdersByVendor, getProductsByVendor, getAllProducts, getAllOrders, getCloudVendorSync, saveCloudVendorSync } from '../services/superAdminService'
+import TablePagination from '../components/TablePagination'
 import './VendorsManagement.css'
 
 // Helper to check if URL is an automatic default Unsplash or placeholder URL
@@ -605,9 +606,9 @@ function VendorsManagement({ onNavigateToPlans }) {
   const [tabEndDate, setTabEndDate] = useState(null)
   const [tabSearchQuery, setTabSearchQuery] = useState('')
   const [vendorProductPage, setVendorProductPage] = useState(1)
-  const vendorProductPageSize = 5
+  const [vendorProductPageSize, setVendorProductPageSize] = useState(5)
   const [vendorOrderPage, setVendorOrderPage] = useState(1)
-  const vendorOrderPageSize = 5
+  const [vendorOrderPageSize, setVendorOrderPageSize] = useState(5)
   const [previewProductModal, setPreviewProductModal] = useState(null)
   const [previewOrderModal, setPreviewOrderModal] = useState(null)
   const [editProductModal, setEditProductModal] = useState(null)
@@ -812,14 +813,6 @@ function VendorsManagement({ onNavigateToPlans }) {
     return filteredVendorProducts.slice(prodStartIndex, prodEndIndex)
   }, [filteredVendorProducts, prodStartIndex, prodEndIndex])
 
-  const prodPageNumbers = useMemo(() => {
-    const pages = []
-    for (let i = 1; i <= totalProductPages; i++) {
-      pages.push(i)
-    }
-    return pages
-  }, [totalProductPages])
-
   // Pagination for Vendor Orders Tab
   const totalOrderPages = Math.max(1, Math.ceil(filteredVendorOrders.length / vendorOrderPageSize))
   const currentOrdPage = Math.min(Math.max(1, vendorOrderPage), totalOrderPages)
@@ -828,14 +821,6 @@ function VendorsManagement({ onNavigateToPlans }) {
   const paginatedVendorOrders = useMemo(() => {
     return filteredVendorOrders.slice(ordStartIndex, ordEndIndex)
   }, [filteredVendorOrders, ordStartIndex, ordEndIndex])
-
-  const ordPageNumbers = useMemo(() => {
-    const pages = []
-    for (let i = 1; i <= totalOrderPages; i++) {
-      pages.push(i)
-    }
-    return pages
-  }, [totalOrderPages])
 
   const handleDownloadInvoice = (ordOrNo) => {
     const no = typeof ordOrNo === 'object' && ordOrNo !== null
@@ -2550,24 +2535,6 @@ function VendorsManagement({ onNavigateToPlans }) {
   const startIndex = (paginationData.page - 1) * paginationData.limit
   const selectedVendorCount = selectedVendorIds.size
 
-  const getVisiblePageNumbers = () => {
-    const totalPages = paginationData.totalPages || 1
-    const activePage = paginationData.page || 1
-    if (totalPages <= 7) return Array.from({ length: totalPages }, (_, index) => index + 1)
-
-    const pages = new Set([1, totalPages, activePage])
-    if (activePage > 1) pages.add(activePage - 1)
-    if (activePage < totalPages) pages.add(activePage + 1)
-
-    const sorted = Array.from(pages).sort((a, b) => a - b)
-    const result = []
-    sorted.forEach((page, index) => {
-      if (index > 0 && page - sorted[index - 1] > 1) result.push('...')
-      result.push(page)
-    })
-    return result
-  }
-
   // Delete Confirmation Modal Overlay (shared across table view and single vendor view)
   const renderDeleteModal = () => {
     if (!deletingVendorId && !deletingVendor) return null
@@ -4114,41 +4081,20 @@ function VendorsManagement({ onNavigateToPlans }) {
                       </table>
                     </div>
 
-                    {/* Custom Table Pagination Footer matching screenshot */}
-                    <div className="vendor-prod-table-footer">
-                      <div className="vendor-prod-footer-info">
-                        Showing <strong>{filteredVendorProducts.length > 0 ? prodStartIndex + 1 : 0}</strong> to <strong>{prodEndIndex}</strong> of <strong>{filteredVendorProducts.length}</strong> items
-                      </div>
-                      <div className="vendor-prod-footer-pagination">
-                        <button
-                          type="button"
-                          className="vendor-prod-page-nav-btn"
-                          disabled={currentProdPage <= 1}
-                          onClick={() => setVendorProductPage(p => Math.max(1, p - 1))}
-                          aria-label="Previous Page"
-                        >
-                          <ChevronLeft size={16} />
-                        </button>
-                        {prodPageNumbers.map(pageNum => (
-                          <button
-                            key={pageNum}
-                            type="button"
-                            className={`vendor-prod-page-num-btn ${pageNum === currentProdPage ? 'active' : ''}`}
-                            onClick={() => setVendorProductPage(pageNum)}
-                          >
-                            {pageNum}
-                          </button>
-                        ))}
-                        <button
-                          type="button"
-                          className="vendor-prod-page-nav-btn"
-                          disabled={currentProdPage >= totalProductPages}
-                          onClick={() => setVendorProductPage(p => Math.min(totalProductPages, p + 1))}
-                          aria-label="Next Page"
-                        >
-                          <ChevronRight size={16} />
-                        </button>
-                      </div>
+                    <div style={{ padding: '12px 20px', borderTop: '1px solid var(--border-light, #e2e8f0)' }}>
+                      <TablePagination
+                        currentPage={currentProdPage}
+                        totalPages={totalProductPages}
+                        totalItems={filteredVendorProducts.length}
+                        itemsPerPage={vendorProductPageSize}
+                        onPageChange={setVendorProductPage}
+                        onItemsPerPageChange={(nextLimit) => {
+                          setVendorProductPageSize(nextLimit)
+                          setVendorProductPage(1)
+                        }}
+                        itemLabel="items"
+                        style={{ borderTop: 'none', paddingTop: 0 }}
+                      />
                     </div>
                   </div>
                 ) : (
@@ -4327,41 +4273,20 @@ function VendorsManagement({ onNavigateToPlans }) {
                       </table>
                     </div>
 
-                    {/* Custom Table Pagination Footer matching screenshot */}
-                    <div className="vendor-prod-table-footer">
-                      <div className="vendor-prod-footer-info">
-                        Showing <strong>{filteredVendorOrders.length > 0 ? ordStartIndex + 1 : 0}</strong> to <strong>{ordEndIndex}</strong> of <strong>{filteredVendorOrders.length}</strong> items
-                      </div>
-                      <div className="vendor-prod-footer-pagination">
-                        <button
-                          type="button"
-                          className="vendor-prod-page-nav-btn"
-                          disabled={currentOrdPage <= 1}
-                          onClick={() => setVendorOrderPage(p => Math.max(1, p - 1))}
-                          aria-label="Previous Page"
-                        >
-                          <ChevronLeft size={16} />
-                        </button>
-                        {ordPageNumbers.map(pageNum => (
-                          <button
-                            key={pageNum}
-                            type="button"
-                            className={`vendor-prod-page-num-btn ${pageNum === currentOrdPage ? 'active' : ''}`}
-                            onClick={() => setVendorOrderPage(pageNum)}
-                          >
-                            {pageNum}
-                          </button>
-                        ))}
-                        <button
-                          type="button"
-                          className="vendor-prod-page-nav-btn"
-                          disabled={currentOrdPage >= totalOrderPages}
-                          onClick={() => setVendorOrderPage(p => Math.min(totalOrderPages, p + 1))}
-                          aria-label="Next Page"
-                        >
-                          <ChevronRight size={16} />
-                        </button>
-                      </div>
+                    <div style={{ padding: '12px 20px', borderTop: '1px solid var(--border-light, #e2e8f0)' }}>
+                      <TablePagination
+                        currentPage={currentOrdPage}
+                        totalPages={totalOrderPages}
+                        totalItems={filteredVendorOrders.length}
+                        itemsPerPage={vendorOrderPageSize}
+                        onPageChange={setVendorOrderPage}
+                        onItemsPerPageChange={(nextLimit) => {
+                          setVendorOrderPageSize(nextLimit)
+                          setVendorOrderPage(1)
+                        }}
+                        itemLabel="items"
+                        style={{ borderTop: 'none', paddingTop: 0 }}
+                      />
                     </div>
                   </div>
                 ) : (
@@ -4886,60 +4811,19 @@ function VendorsManagement({ onNavigateToPlans }) {
         </div>
 
         {/* Footer Entries and Pagination */}
-        <div className="offers-table-footer">
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-            <div className="footer-entries-text">
-              Showing {totalItems === 0 ? 0 : startIndex + 1} to {Math.min(startIndex + paginationData.limit, totalItems)} of {totalItems} Entries
-              {selectedVendorCount > 0 && ` • ${selectedVendorCount} selected`}
-            </div>
-            <select
-              className="status-select"
-              aria-label="Rows per page"
-              value={itemsPerPage}
-              onChange={(e) => {
-                setItemsPerPage(Number(e.target.value))
-                setCurrentPage(1)
-              }}
-              style={{ width: '78px', minWidth: '78px' }}
-            >
-              {[5, 10, 20, 30, 40, 50].map((option) => (
-                <option key={option} value={option}>{option}</option>
-              ))}
-            </select>
-          </div>
-          <div className="offers-pagination">
-            <button
-              className="pag-btn"
-              onClick={() => paginationData.page > 1 && setCurrentPage(paginationData.page - 1)}
-              disabled={paginationData.page <= 1 || loading}
-              style={{ width: 'auto', padding: '0 10px', opacity: paginationData.page <= 1 || loading ? 0.5 : 1, cursor: paginationData.page <= 1 || loading ? 'not-allowed' : 'pointer' }}
-            >
-              Previous
-            </button>
-            {getVisiblePageNumbers().map((pageNum, index) => (
-              pageNum === '...' ? (
-                <span key={`ellipsis-${index}`} style={{ padding: '0 4px', color: '#64748b' }}>...</span>
-              ) : (
-                <button
-                  key={pageNum}
-                  className={`pag-btn ${paginationData.page === pageNum ? 'active' : ''}`}
-                  onClick={() => setCurrentPage(pageNum)}
-                  disabled={loading}
-                >
-                  {pageNum}
-                </button>
-              )
-            ))}
-            <button
-              className="pag-btn"
-              onClick={() => paginationData.page < paginationData.totalPages && setCurrentPage(paginationData.page + 1)}
-              disabled={paginationData.page >= paginationData.totalPages || loading}
-              style={{ width: 'auto', padding: '0 10px', opacity: paginationData.page >= paginationData.totalPages || loading ? 0.5 : 1, cursor: paginationData.page >= paginationData.totalPages || loading ? 'not-allowed' : 'pointer' }}
-            >
-              Next
-            </button>
-          </div>
-        </div>
+        <TablePagination
+          currentPage={paginationData.page || currentPage}
+          totalPages={paginationData.totalPages}
+          totalItems={totalItems}
+          itemsPerPage={paginationData.limit || itemsPerPage}
+          onPageChange={setCurrentPage}
+          onItemsPerPageChange={(nextLimit) => {
+            setItemsPerPage(nextLimit)
+            setCurrentPage(1)
+          }}
+          loading={loading}
+          extraText={selectedVendorCount > 0 ? `${selectedVendorCount} selected` : ''}
+        />
       </div>
 
       {bulkDeleteConfirm && (

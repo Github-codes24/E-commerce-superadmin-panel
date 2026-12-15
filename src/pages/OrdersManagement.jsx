@@ -41,8 +41,10 @@ import {
   Send,
   Truck
 } from 'lucide-react'
-import { getAllOrders, getOrderById, updateOrderStatus, cancelOrder, refundOrderPayment } from '../services/superAdminService'
+import { getAllOrders, getOrderById, updateOrderStatus, cancelOrder, refundOrderPayment, deleteOrder } from '../services/superAdminService'
 import { downloadInvoicePdf } from '../utils/invoicePdfGenerator'
+import TablePagination from '../components/TablePagination'
+import BulkDeleteBar from '../components/BulkDeleteBar'
 import './OrdersManagement.css'
 
 /* ─────────────────────────────────────────
@@ -293,7 +295,13 @@ const formatOrderItem = (item, index = 0, currentPage = 1, pageLimit = 10) => {
   // Shipping
   const rawShip = item.shippingAddress || item.shipping || item.deliveryAddress || item.address
   const shippingAddress = typeof rawShip === 'object' && rawShip !== null
-    ? `${rawShip.street || rawShip.addressLine1 || ''} ${rawShip.city || ''}, ${rawShip.state || ''} - ${rawShip.pincode || rawShip.zipCode || ''}`.trim()
+    ? [
+        rawShip.address || rawShip.flat || rawShip.houseBuilding || rawShip.street || rawShip.addressLine1,
+        rawShip.landmark,
+        rawShip.city,
+        rawShip.state,
+        rawShip.pincode || rawShip.zipCode || rawShip.pin
+      ].filter(Boolean).join(', ') || '—'
     : (typeof rawShip === 'string' && rawShip.trim() ? rawShip : '—')
 
   const rawCreated = item.createdAt || item.date || item.orderDate || null
@@ -444,116 +452,40 @@ export const mapBackendToFrontendStatus = (status) => {
 const getEnrichedProductDetails = (prod, defaultVendor = null) => {
   if (!prod) return null
   const name = prod.name || prod.productName || prod.title || 'Product'
-  const nameLower = name.toLowerCase()
 
-  // Match against localStorage custom products if created
-  let matched = null
-  try {
-    const custom = JSON.parse(localStorage.getItem('zyvora_custom_products') || '[]')
-    matched = custom.find(p => 
-      (p.name && p.name.toLowerCase() === nameLower) ||
-      (p.productName && p.productName.toLowerCase() === nameLower) ||
-      (p.id && prod.id && String(p.id) === String(prod.id)) ||
-      (p.sku && prod.sku && p.sku.toLowerCase() === prod.sku.toLowerCase())
-    )
-  } catch (e) {}
+  const gallery = Array.isArray(prod.images) && prod.images.length > 0
+    ? prod.images
+    : (prod.image ? [prod.image] : [])
 
-  // Contextual gallery generation
-  let gallery = []
-  if (Array.isArray(prod.images) && prod.images.length > 0) {
-    gallery = prod.images
-  } else if (matched && Array.isArray(matched.images) && matched.images.length > 0) {
-    gallery = matched.images
-  } else if (prod.image) {
-    if (nameLower.includes('camera') || nameLower.includes('sony')) {
-      gallery = [
-        prod.image,
-        'https://images.unsplash.com/photo-1502920917128-1aa500764cbd?auto=format&fit=crop&q=80&w=400&h=400',
-        'https://images.unsplash.com/photo-1512790182412-b19e6d62bc39?auto=format&fit=crop&q=80&w=400&h=400'
-      ]
-    } else if (nameLower.includes('lamp') || nameLower.includes('light')) {
-      gallery = [
-        prod.image,
-        'https://images.unsplash.com/photo-1513506003901-1e6a229e2d15?auto=format&fit=crop&q=80&w=400&h=400',
-        'https://images.unsplash.com/photo-1534073828943-f801091bb18c?auto=format&fit=crop&q=80&w=400&h=400'
-      ]
-    } else if (nameLower.includes('shirt') || nameLower.includes('fashion') || nameLower.includes('cloth') || nameLower.includes('dress')) {
-      gallery = [
-        prod.image,
-        'https://images.unsplash.com/photo-1602810318383-e386cc2a3ccf?auto=format&fit=crop&q=80&w=400&h=400',
-        'https://images.unsplash.com/photo-1620012253295-c05cb3e65df4?auto=format&fit=crop&q=80&w=400&h=400'
-      ]
-    } else if (nameLower.includes('headphone') || nameLower.includes('audio') || nameLower.includes('sound') || nameLower.includes('earphone')) {
-      gallery = [
-        prod.image,
-        'https://images.unsplash.com/photo-1546435770-a3e426bf472b?auto=format&fit=crop&q=80&w=400&h=400',
-        'https://images.unsplash.com/photo-1583394838336-acd977736f90?auto=format&fit=crop&q=80&w=400&h=400'
-      ]
-    } else if (nameLower.includes('tv') || nameLower.includes('screen')) {
-      gallery = [
-        prod.image,
-        'https://images.unsplash.com/photo-1461151351977-2244026b8f83?auto=format&fit=crop&q=80&w=400&h=400',
-        'https://images.unsplash.com/photo-1552820728-8b83bb6b773f?auto=format&fit=crop&q=80&w=400&h=400'
-      ]
-    } else {
-      gallery = [
-        prod.image,
-        'https://images.unsplash.com/photo-1526170375885-4d8ecf77b99f?auto=format&fit=crop&q=80&w=400&h=400',
-        'https://images.unsplash.com/photo-1505740420928-5e560c06d30e?auto=format&fit=crop&q=80&w=400&h=400'
-      ]
-    }
-  }
-
-  // Pricing calculations
-  const priceStr = prod.price || matched?.price || '₹ 7,198'
-  const discountPercent = prod.discount !== undefined ? prod.discount : (matched?.discount || 64)
-  const numericPrice = typeof priceStr === 'number' ? priceStr : (parseInt(String(priceStr).replace(/[^\d]/g, '')) || 7198)
-  const originalPriceNum = Math.round(numericPrice / (1 - (discountPercent / 100))) || Math.round(numericPrice * 2.5)
+  const priceStr = prod.price ?? '—'
+  const discountPercent = prod.discount !== undefined ? prod.discount : 0
+  const numericPrice = typeof priceStr === 'number' ? priceStr : (parseInt(String(priceStr).replace(/[^\d]/g, '')) || 0)
+  const originalPriceNum = discountPercent > 0 && discountPercent < 100 && numericPrice > 0
+    ? Math.round(numericPrice / (1 - (discountPercent / 100)))
+    : numericPrice
   const savedAmountNum = Math.max(0, originalPriceNum - numericPrice)
 
-  // Determine category & brand
-  let category = prod.category || matched?.category
-  if (!category) {
-    if (nameLower.includes('camera') || nameLower.includes('tv') || nameLower.includes('headphone')) category = 'Electronics'
-    else if (nameLower.includes('lamp') || nameLower.includes('light') || nameLower.includes('chair')) category = 'Home & Living'
-    else if (nameLower.includes('shirt') || nameLower.includes('wear') || nameLower.includes('dress')) category = 'Fashion'
-    else if (nameLower.includes('neckless') || nameLower.includes('jewel')) category = 'Jewellery'
-    else category = 'General'
-  }
+  const category = prod.category || prod.categoryId?.name || 'General'
+  const brand = prod.brand || prod.brandName || '—'
+  const sku = prod.sku || '—'
+  const stock = prod.stock !== undefined ? prod.stock : '—'
+  const sales = prod.sales !== undefined ? prod.sales : '—'
+  const color = prod.color || '—'
+  const size = prod.size || '—'
+  const rating = prod.rating ?? '—'
+  const returnPolicy = prod.returnPolicy || 'Standard Return Policy'
+  const deliveryTime = prod.deliveryTime || 'Standard Delivery'
+  const description = prod.desc || prod.description || '—'
 
-  let brand = prod.brand || prod.brandName || matched?.brand || matched?.brandName
-  if (!brand) {
-    if (nameLower.includes('sony')) brand = 'Sony'
-    else if (nameLower.includes('lamp')) brand = 'City Lights'
-    else if (nameLower.includes('shirt')) brand = 'A.K.Fashion'
-    else brand = 'Premium Brand'
-  }
+  const tags = prod.tag
+    ? (Array.isArray(prod.tag) ? prod.tag : String(prod.tag).split(',').map(s => s.trim()).filter(Boolean))
+    : [category]
 
-  const sku = prod.sku || matched?.sku || `SKU-${name.replace(/[^a-zA-Z0-9]/g, '').slice(0, 4).toUpperCase() || 'PROD'}-${Math.abs(name.split('').reduce((a,b)=>(((a<<5)-a)+b.charCodeAt(0))|0, 0)) % 9000 + 1000}`
-  const stock = prod.stock !== undefined ? prod.stock : (matched?.stock !== undefined ? matched.stock : 48)
-  const sales = prod.sales !== undefined ? prod.sales : (matched?.sales !== undefined ? matched.sales : 128)
-  const color = prod.color || matched?.color || 'Standard'
-  const size = prod.size || matched?.size || 'Free Size'
-  const rating = prod.rating || matched?.rating || 4.8
-  const returnPolicy = prod.returnPolicy || matched?.returnPolicy || '7 Days Replacement'
-  const deliveryTime = prod.deliveryTime || matched?.deliveryTime || (category.toLowerCase().includes('furniture') ? 'Delivery within 5–7 business days' : category.toLowerCase().includes('jewel') ? 'Delivery within 2–3 business days' : 'Delivery within 3–5 business days')
-  const description = prod.desc || prod.description || matched?.desc || matched?.description || `High-performance ${name} crafted with premium components and industry-grade engineering for maximum reliability and user satisfaction.`
-  
-  let tags = []
-  if (prod.tag) {
-    tags = Array.isArray(prod.tag) ? prod.tag : prod.tag.split(',').map(s => s.trim())
-  } else if (matched?.tag) {
-    tags = Array.isArray(matched.tag) ? matched.tag : matched.tag.split(',').map(s => s.trim())
-  } else {
-    tags = [category, brand, 'Official Warranty', 'Verified Product', 'Top Rated']
-  }
-
-  const vendorName = prod.vendor?.name || prod.vendor || defaultVendor?.name || matched?.vendor || 'Authorized Platform Vendor'
-  const vendorAddress = prod.vendor?.address || defaultVendor?.address || '456, Business Bay, T. Nagar, Pune, Maharashtra – 987654'
-  const vendorGst = prod.vendor?.gst || defaultVendor?.gst || '27AAAA0000A1Z5'
+  const vendorName = prod.vendor?.name || prod.vendor || defaultVendor?.name || '—'
+  const vendorAddress = prod.vendor?.address || defaultVendor?.address || '—'
+  const vendorGst = prod.vendor?.gst || defaultVendor?.gst || '—'
 
   return {
-    ...matched,
     ...prod,
     name,
     productName: name,
@@ -565,23 +497,23 @@ const getEnrichedProductDetails = (prod, defaultVendor = null) => {
     color,
     size,
     rating,
-    price: `₹ ${numericPrice.toLocaleString('en-IN')}`,
-    originalPrice: `₹ ${originalPriceNum.toLocaleString('en-IN')}`,
-    saved: `₹ ${savedAmountNum.toLocaleString('en-IN')}`,
+    price: numericPrice > 0 ? `₹ ${numericPrice.toLocaleString('en-IN')}` : String(priceStr),
+    originalPrice: originalPriceNum > numericPrice ? `₹ ${originalPriceNum.toLocaleString('en-IN')}` : '',
+    saved: savedAmountNum > 0 ? `₹ ${savedAmountNum.toLocaleString('en-IN')}` : '',
     discount: discountPercent,
     returnPolicy,
     deliveryTime,
     description,
     tags,
     images: gallery,
-    image: gallery[0] || prod.image,
+    image: gallery[0] || prod.image || '',
     vendorDetails: {
       name: vendorName,
       address: vendorAddress,
       gst: vendorGst
     },
-    status: stock > 0 ? 'active' : 'out-of-stock',
-    addedDate: matched?.joinedOn || '15 March 2026'
+    status: typeof stock === 'number' && stock === 0 ? 'out-of-stock' : 'active',
+    addedDate: prod.createdAt ? new Date(prod.createdAt).toLocaleDateString('en-IN') : '—'
   }
 }
 
@@ -832,11 +764,27 @@ function OrderDetailView({
     shipping: order.shipping || fallback.shipping,
   }
 
-  // Dynamic timeline generator reflecting the current order status
+  // Use real backend order.timeline when available, otherwise derive from status
   const getTimelineSteps = (status) => {
+    const rawTimeline = Array.isArray(order.raw?.timeline) ? order.raw.timeline : (Array.isArray(order.timeline) ? order.timeline : [])
+    if (rawTimeline.length > 0) {
+      return rawTimeline.map((entry) => {
+        const s = String(entry.status || '').toUpperCase()
+        const label = mapBackendToFrontendStatus(s) || s
+        const dt = entry.timestamp ? new Date(entry.timestamp).toLocaleString('en-IN') : '—'
+        return {
+          label,
+          done: true,
+          desc: entry.message || `Status updated to ${label}`,
+          date: dt,
+          isRed: s === 'CANCELLED',
+        }
+      })
+    }
+
     if (status === 'Cancelled') {
       return [
-        { label: 'Ordered', done: true, desc: 'Order placed.', date: '—' },
+        { label: 'Ordered', done: true, desc: 'Order placed.', date: order.date || '—' },
         { label: 'Cancelled', done: true, desc: 'Order cancelled.', date: '—', isRed: true },
       ]
     }
@@ -853,7 +801,7 @@ function OrderDetailView({
     if (status === 'Delivered') activeIndex = 4
 
     return [
-      { label: 'Ordered', done: activeIndex >= 0, desc: 'Order placed.', date: '—' },
+      { label: 'Ordered', done: activeIndex >= 0, desc: 'Order placed.', date: order.date || '—' },
       { label: 'Processing', done: activeIndex >= 1, desc: 'Order is being processed.', date: '—' },
       { label: 'Shipped', done: activeIndex >= 2, desc: 'Order shipped.', date: '—' },
       { label: 'Out for Delivery', done: activeIndex >= 3, desc: 'Order is out for delivery.', date: '—' },
@@ -862,6 +810,7 @@ function OrderDetailView({
   }
 
   const timelineSteps = getTimelineSteps(d.status)
+  const isCodOrder = ['COD', 'CASH ON DELIVERY'].includes(String(order.paymentMethod || '').trim().toUpperCase())
 
   // Raise Complaint / Enquiry Handler
   const handleRaiseComplaint = (e) => {
@@ -1184,13 +1133,13 @@ function OrderDetailView({
       {showApproveModal && (
         <div className="orders-modal-overlay" onClick={() => setShowApproveModal(false)}>
           <div className="orders-modal" onClick={(e) => e.stopPropagation()}>
-            <h3>{order.paymentMethod === 'Cash on Delivery' ? 'Approve COD Refund' : 'Approve Online Refund'}</h3>
+            <h3>{isCodOrder ? 'Approve COD Refund' : 'Approve Online Refund'}</h3>
             <p>Are you sure you want to approve this refund?</p>
             <div className="orders-modal-details">
               <div>Refund Amount: <strong>{order.complaint?.requestedAmount}</strong></div>
               <div>Reason: <strong>{order.complaint?.reason}</strong></div>
               <div>Payment Method: <strong>{order.paymentMethod}</strong></div>
-              {order.paymentMethod === 'Cash on Delivery' ? (
+              {isCodOrder ? (
                 <div>Refund Method: <strong>{order.complaint?.refundMethod || 'Managed by backend'}</strong></div>
               ) : (
                 <div>Refund Destination: <strong>Original payment method</strong></div>
@@ -1555,7 +1504,7 @@ function OrderDetailView({
             <div>Order Status: <strong style={{ color: 'var(--text-dark)' }}>{order.status}</strong></div>
             <div>Payment Method: <strong style={{ color: 'var(--text-dark)' }}>{order.paymentMethod}</strong></div>
             
-            {order.paymentMethod === 'Cash on Delivery' && (
+            {isCodOrder && (
               <div>Refund Method: <strong style={{ color: 'var(--text-dark)' }}>{order.complaint.refundMethod || 'Managed by backend'}</strong></div>
             )}
             
@@ -1640,7 +1589,7 @@ function OrderDetailView({
                     src={prod.image}
                     alt={prod.name}
                     className="orders-product-img"
-                    onError={(e) => { e.target.src = 'https://images.unsplash.com/photo-1555041469-a586c61ea9bc?auto=format&fit=crop&q=80&w=200&h=200' }}
+                    onError={(e) => { e.currentTarget.style.display = 'none' }}
                   />
                   <div className="orders-product-info">
                     <span className="orders-product-category-tag">ITEM #{pIdx + 1}</span>
@@ -1762,7 +1711,7 @@ function OrderDetailView({
                   </div>
                 )}
 
-                {order.paymentMethod !== 'Cash on Delivery' && (
+                {!isCodOrder && (
                   <button 
                     type="button"
                     className="orders-refund-btn"
@@ -2028,6 +1977,60 @@ function OrderDetailView({
               </div>
             </div>
           </div>
+
+          {/* RoutikQ Shipping & Courier Card (Ready for RoutikQ API integration) */}
+          <div className="orders-side-card" style={{ borderColor: '#c7d2fe', backgroundColor: '#fafaff' }}>
+            <div className="orders-side-card-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                <Truck style={{ width: '16px', height: '16px', color: '#4f46e5' }} />
+                Courier &amp; Shipping (RoutikQ)
+              </span>
+              <span style={{ fontSize: '10px', fontWeight: '700', padding: '2px 8px', borderRadius: '999px', backgroundColor: '#e0e7ff', color: '#3730a3' }}>
+                {order.raw?.shipping?.shipmentStatus || (order.raw?.awbCode ? 'AWB ASSIGNED' : 'READY')}
+              </span>
+            </div>
+            <div className="orders-side-content" style={{ fontSize: '12px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <span style={{ color: 'var(--text-muted)' }}>Method</span>
+                <strong style={{ textTransform: 'uppercase' }}>{order.raw?.shippingMethod || 'standard'}</strong>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <span style={{ color: 'var(--text-muted)' }}>Courier Partner</span>
+                <strong>{order.raw?.courierName || order.raw?.shipping?.courierName || 'Pending Assignment'}</strong>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <span style={{ color: 'var(--text-muted)' }}>AWB Number</span>
+                <strong style={{ fontFamily: 'monospace' }}>{order.raw?.awbCode || order.raw?.shipping?.awb || 'Not generated'}</strong>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <span style={{ color: 'var(--text-muted)' }}>Weight / Box</span>
+                <strong>
+                  {order.raw?.shipping?.weightKg || 0.5} kg •{' '}
+                  {order.raw?.shipping?.dimensions
+                    ? `${order.raw.shipping.dimensions.lengthCm || 20}×${order.raw.shipping.dimensions.breadthCm || 15}×${order.raw.shipping.dimensions.heightCm || 10} cm`
+                    : '20×15×10 cm'}
+                </strong>
+              </div>
+              <div className="side-card-actions" style={{ marginTop: '8px', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="side-card-btn"
+                  style={{ backgroundColor: '#4f46e5', color: '#ffffff', borderColor: '#4f46e5' }}
+                  onClick={() => triggerToast('RoutikQ Shipment API will be connected in the shipping setup step.')}
+                >
+                  Ship via RoutikQ
+                </button>
+                <button
+                  type="button"
+                  className="side-card-btn"
+                  disabled={!order.raw?.shipping?.labelUrl}
+                  onClick={() => order.raw?.shipping?.labelUrl && window.open(order.raw.shipping.labelUrl, '_blank', 'noopener,noreferrer')}
+                >
+                  Label PDF
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -2279,7 +2282,40 @@ function OrderDetailView({
                     <span>({selectedProductModal.reviewCount ?? 0} Customer Reviews)</span>
                   </div>
 
-                  {/* Stats Cards */}
+                  {/* RoutikQ Logistics & Wallet UI Banner (Ready for Integration) */}
+      <div
+        style={{
+          display: 'flex',
+          flexWrap: 'wrap',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: '12px',
+          padding: '14px 18px',
+          marginBottom: '18px',
+          backgroundColor: '#f8fafc',
+          border: '1px solid #e2e8f0',
+          borderRadius: '12px'
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+          <div style={{ width: '38px', height: '38px', borderRadius: '10px', backgroundColor: '#eef2ff', color: '#4f46e5', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <Truck style={{ width: '20px', height: '20px' }} />
+          </div>
+          <div>
+            <div style={{ fontSize: '14px', fontWeight: '700', color: '#0f172a' }}>
+              RoutikQ Courier &amp; Fulfillment Hub
+            </div>
+            <div style={{ fontSize: '12px', color: '#64748b' }}>
+              Wallet Balance: <strong>—</strong> • Default Mode: <strong>Surface / Air</strong> • Pickup Warehouse: <strong>Ready for Sync</strong>
+            </div>
+          </div>
+        </div>
+        <span style={{ fontSize: '11.5px', fontWeight: '700', padding: '5px 12px', borderRadius: '999px', backgroundColor: '#e0e7ff', color: '#3730a3' }}>
+          Shipping UI Ready (Pending API Keys)
+        </span>
+      </div>
+
+      {/* Stats Cards */}
                   <div className="orders-product-stat-cards">
                     <div className="orders-product-stat-box">
                       <span className="orders-product-stat-val">{selectedProductModal.stock ?? '—'} units</span>
@@ -2783,8 +2819,8 @@ function OrdersManagement({ initialSearchQuery }) {
   const [statusFilter, setStatusFilter] = useState('')
   const [paymentFilter, setPaymentFilter] = useState('')
   const [summary, setSummary] = useState(null)
-  const [selectAll, setSelectAll] = useState(false)
-  const [selected, setSelected] = useState({})
+  const [selectedOrderIds, setSelectedOrderIds] = useState(new Set())
+  const [bulkDeleteLoading, setBulkDeleteLoading] = useState(false)
   const [viewedOrder, setViewedOrder] = useState(null)
   const [orderDetailLoading, setOrderDetailLoading] = useState(false)
   const [orderDetailError, setOrderDetailError] = useState(null)
@@ -2817,7 +2853,7 @@ function OrdersManagement({ initialSearchQuery }) {
 
   // Pagination state
   const [currentPage, setCurrentPage] = useState(1)
-  const itemsPerPage = 10
+  const [itemsPerPage, setItemsPerPage] = useState(10)
   const [paginationData, setPaginationData] = useState({
     currentPage: 1,
     totalPages: 1,
@@ -3002,7 +3038,7 @@ function OrdersManagement({ initialSearchQuery }) {
   // Fetch orders on mount and parameter changes
   useEffect(() => {
     fetchOrders()
-  }, [currentPage, statusFilter, paymentFilter])
+  }, [currentPage, itemsPerPage, statusFilter, paymentFilter])
 
   // Debounced search
   useEffect(() => {
@@ -3060,14 +3096,61 @@ function OrdersManagement({ initialSearchQuery }) {
 
   const handleSelectAll = (e) => {
     const checked = e.target.checked
-    setSelectAll(checked)
-    const newSelected = {}
-    if (checked) filteredOrders.forEach((o) => (newSelected[o.id] = true))
-    setSelected(newSelected)
+    setSelectedOrderIds(prev => {
+      const next = new Set(prev)
+      filteredOrders.forEach(o => {
+        const key = String(o._id || o.id || '')
+        if (!key) return
+        if (checked) next.add(key)
+        else next.delete(key)
+      })
+      return next
+    })
   }
 
-  const handleRowSelect = (id) => {
-    setSelected((prev) => ({ ...prev, [id]: !prev[id] }))
+  const handleRowSelect = (rowKey) => {
+    if (!rowKey) return
+    setSelectedOrderIds(prev => {
+      const next = new Set(prev)
+      if (next.has(rowKey)) next.delete(rowKey)
+      else next.add(rowKey)
+      return next
+    })
+  }
+
+  const handleBulkDeleteOrders = async () => {
+    const keys = Array.from(selectedOrderIds)
+    if (!keys.length) return
+    setBulkDeleteLoading(true)
+    let successCount = 0
+    let failCount = 0
+    let lastError = ''
+    const deletedSet = new Set()
+    try {
+      for (const key of keys) {
+        const ord = ordersList.find(o => String(o._id || o.id) === key)
+        const targetId = ord?._id || ord?.id || key
+        try {
+          await deleteOrder(targetId)
+          deletedSet.add(key)
+          successCount++
+        } catch (err) {
+          failCount++
+          lastError = err?.response?.data?.message || err?.message || lastError
+        }
+      }
+      if (deletedSet.size > 0) {
+        setOrdersList(prev => prev.filter(o => !deletedSet.has(String(o._id || o.id))))
+        setSelectedOrderIds(new Set())
+        await fetchOrders()
+        showToast(`${successCount} order${successCount === 1 ? '' : 's'} deleted successfully.`, 'success')
+      }
+      if (failCount > 0) {
+        showToast(lastError || `${failCount} order${failCount === 1 ? '' : 's'} could not be deleted.`, 'error')
+      }
+    } finally {
+      setBulkDeleteLoading(false)
+    }
   }
 
   // Update Order Status (PATCH /api/super-admin/orders/:id/status)
@@ -3380,6 +3463,39 @@ function OrdersManagement({ initialSearchQuery }) {
         </div>
       )}
 
+      {/* RoutikQ Logistics & Wallet UI Banner (Ready for Integration) */}
+      <div
+        style={{
+          display: 'flex',
+          flexWrap: 'wrap',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: '12px',
+          padding: '14px 18px',
+          marginBottom: '18px',
+          backgroundColor: '#f8fafc',
+          border: '1px solid #e2e8f0',
+          borderRadius: '12px'
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+          <div style={{ width: '38px', height: '38px', borderRadius: '10px', backgroundColor: '#eef2ff', color: '#4f46e5', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <Truck style={{ width: '20px', height: '20px' }} />
+          </div>
+          <div>
+            <div style={{ fontSize: '14px', fontWeight: '700', color: '#0f172a' }}>
+              RoutikQ Courier &amp; Fulfillment Hub
+            </div>
+            <div style={{ fontSize: '12px', color: '#64748b' }}>
+              Wallet Balance: <strong>—</strong> • Default Mode: <strong>Surface / Air</strong> • Pickup Warehouse: <strong>Ready for Sync</strong>
+            </div>
+          </div>
+        </div>
+        <span style={{ fontSize: '11.5px', fontWeight: '700', padding: '5px 12px', borderRadius: '999px', backgroundColor: '#e0e7ff', color: '#3730a3' }}>
+          Shipping UI Ready (Pending API Keys)
+        </span>
+      </div>
+
       {/* Stats Cards */}
       <div className="orders-stats-grid">
         {stats.map((s) => {
@@ -3453,11 +3569,29 @@ function OrdersManagement({ initialSearchQuery }) {
           </div>
         </div>
 
+        <BulkDeleteBar
+          selectedCount={selectedOrderIds.size}
+          itemLabel="order"
+          pluralLabel="orders"
+          loading={bulkDeleteLoading}
+          onDeleteConfirm={handleBulkDeleteOrders}
+          onClear={() => setSelectedOrderIds(new Set())}
+        />
+
         {/* Table */}
         <div className="admins-table-wrapper">
           <table className="admins-table orders-table">
             <thead>
               <tr>
+                <th style={{ width: '48px', textAlign: 'center' }}>
+                  <input
+                    type="checkbox"
+                    className="table-bulk-checkbox"
+                    aria-label="Select all orders on this page"
+                    checked={paginatedOrders.length > 0 && paginatedOrders.every(o => selectedOrderIds.has(String(o._id || o.id)))}
+                    onChange={handleSelectAll}
+                  />
+                </th>
                 <th style={{ width: '60px', textAlign: 'center' }}>Sr.No.</th>
                 <th>Order ID</th>
                 <th>Customer Name</th>
@@ -3471,7 +3605,7 @@ function OrdersManagement({ initialSearchQuery }) {
             <tbody>
               {loading && ordersList.length === 0 ? (
                 <tr>
-                  <td colSpan="8" style={{ textAlign: 'center', padding: '40px' }}>
+                  <td colSpan="9" style={{ textAlign: 'center', padding: '40px' }}>
                     <div className="orders-loading-state">
                       <RotateCw className="spin-animation" style={{ width: '28px', height: '28px', color: '#3b82f6' }} />
                       <span>Loading orders...</span>
@@ -3479,8 +3613,19 @@ function OrdersManagement({ initialSearchQuery }) {
                   </td>
                 </tr>
               ) : paginatedOrders.length > 0 ? (
-                paginatedOrders.map((order) => (
+                paginatedOrders.map((order) => {
+                  const ordRowKey = String(order._id || order.id || '')
+                  return (
                   <tr key={order.id || order._id}>
+                    <td style={{ textAlign: 'center' }}>
+                      <input
+                        type="checkbox"
+                        className="table-bulk-checkbox"
+                        aria-label={`Select order ${order.id || ''}`}
+                        checked={selectedOrderIds.has(ordRowKey)}
+                        onChange={() => handleRowSelect(ordRowKey)}
+                      />
+                    </td>
                     <td style={{ textAlign: 'center', fontWeight: '500', color: '#64748b' }}>
                       {order.serialNumber}
                     </td>
@@ -3509,10 +3654,11 @@ function OrdersManagement({ initialSearchQuery }) {
                       </button>
                     </td>
                   </tr>
-                ))
+                  )
+                })
               ) : (
                 <tr>
-                  <td colSpan="8" style={{ textAlign: 'center', padding: '32px', color: '#90a4ae' }}>
+                  <td colSpan="9" style={{ textAlign: 'center', padding: '32px', color: '#90a4ae' }}>
                     {fetchError ? `Unable to load orders: ${fetchError}` : 'No orders found matching criteria.'}
                   </td>
                 </tr>
@@ -3522,47 +3668,19 @@ function OrdersManagement({ initialSearchQuery }) {
         </div>
 
         {/* Footer Entries and Pagination */}
-        <div className="offers-table-footer">
-          <div className="footer-entries-text">
-            Showing {totalItems ? startIndex + 1 : 0} to {Math.min(startIndex + paginationData.limit, totalItems)} of {totalItems} Entries
-          </div>
-          <div className="offers-pagination">
-            <button 
-              className="pag-btn" 
-              onClick={() => currentPage > 1 && setCurrentPage(currentPage - 1)}
-              disabled={currentPage === 1}
-              style={{ opacity: currentPage === 1 ? 0.5 : 1, cursor: currentPage === 1 ? 'not-allowed' : 'pointer' }}
-              aria-label="Previous Page"
-            >
-              &lt;
-            </button>
-            {Array.from({ length: Math.min(totalPages, 7) }, (_, i) => {
-              let pageNum = i + 1
-              if (totalPages > 7 && currentPage > 4) {
-                pageNum = currentPage - 3 + i
-                if (pageNum > totalPages) pageNum = totalPages - (6 - i)
-              }
-              return (
-                <button 
-                  key={pageNum}
-                  className={`pag-btn ${currentPage === pageNum ? 'active' : ''}`}
-                  onClick={() => setCurrentPage(pageNum)}
-                >
-                  {pageNum}
-                </button>
-              )
-            })}
-            <button 
-              className="pag-btn" 
-              onClick={() => currentPage < totalPages && setCurrentPage(currentPage + 1)}
-              disabled={currentPage === totalPages}
-              style={{ opacity: currentPage === totalPages ? 0.5 : 1, cursor: currentPage === totalPages ? 'not-allowed' : 'pointer' }}
-              aria-label="Next Page"
-            >
-              &gt;
-            </button>
-          </div>
-        </div>
+        <TablePagination
+          currentPage={paginationData.currentPage || currentPage}
+          totalPages={totalPages}
+          totalItems={totalItems}
+          itemsPerPage={paginationData.limit || itemsPerPage}
+          onPageChange={setCurrentPage}
+          onItemsPerPageChange={(nextLimit) => {
+            setItemsPerPage(nextLimit)
+            setCurrentPage(1)
+          }}
+          loading={loading}
+          extraText={selectedOrderIds.size > 0 ? `${selectedOrderIds.size} selected` : ''}
+        />
       </div>
     </div>
   )

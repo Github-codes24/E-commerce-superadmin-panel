@@ -1,8 +1,9 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react'
 import { Users, UserCheck, UserX, ShieldAlert, Eye, Edit, Trash2, Search, ArrowLeft, Calendar, DollarSign, Box, Gift, ChevronLeft, ChevronRight, X, ArrowDown, RotateCw, AlertCircle, CheckCircle2, MapPin, ShoppingBag, Camera } from 'lucide-react'
 import { getAllCustomers, getCustomerById, updateCustomer, updateCustomerStatus, deleteCustomer, getOrdersByCustomer } from '../services/superAdminService'
+import TablePagination from '../components/TablePagination'
+import BulkDeleteBar from '../components/BulkDeleteBar'
 import './CustomersManagement.css'
-import { CheckboxColumnHeader, CheckboxColumnCell, RecordListControls } from '../components/RecordListControls'
 
 // Helper for local persistence of customer status overrides
 export const getStoredCustomerStatusOverrides = () => {
@@ -298,7 +299,6 @@ function CustomersManagement({ initialFilter = 'all' }) {
   // Pagination state
   const [currentPage, setCurrentPage] = useState(1)
   const [itemsPerPage, setItemsPerPage] = useState(10)
-  const [selectedIds, setSelectedIds] = useState(new Set())
   const [customersList, setCustomersList] = useState([])
   const [summary, setSummary] = useState(null)
   const [loading, setLoading] = useState(true)
@@ -778,6 +778,9 @@ function CustomersManagement({ initialFilter = 'all' }) {
     }
   }
 
+  const [selectedCustomerIds, setSelectedCustomerIds] = useState(new Set())
+  const [bulkDeleteLoading, setBulkDeleteLoading] = useState(false)
+
   // Confirm delete customer (DELETE /api/superadmin/customers/:id)
   const handleDeleteConfirm = async () => {
     if (!deletingCustomerId) return
@@ -790,6 +793,11 @@ function CustomersManagement({ initialFilter = 'all' }) {
       if (viewedCustomer?._id === targetId) {
         setViewedCustomer(null)
       }
+      setSelectedCustomerIds(prev => {
+        const next = new Set(prev)
+        next.delete(String(targetId))
+        return next
+      })
       setDeletingCustomerId(null)
       await fetchCustomers()
       showToast('Customer deleted successfully.', 'success')
@@ -801,14 +809,34 @@ function CustomersManagement({ initialFilter = 'all' }) {
     }
   }
 
-  const handleBulkDelete = async (ids) => {
-    requireSuperAdminSession()
-    for (const id of ids) {
-      await deleteCustomer(id)
+  const handleBulkDeleteCustomers = async () => {
+    const ids = Array.from(selectedCustomerIds)
+    if (!ids.length) return
+    setBulkDeleteLoading(true)
+    let successCount = 0
+    let failCount = 0
+    try {
+      requireSuperAdminSession()
+      for (const id of ids) {
+        try {
+          await deleteCustomer(id)
+          successCount++
+          if (viewedCustomer?._id === id) setViewedCustomer(null)
+        } catch {
+          failCount++
+        }
+      }
+      if (successCount > 0) {
+        setSelectedCustomerIds(new Set())
+        await fetchCustomers()
+        showToast(`${successCount} customer${successCount === 1 ? '' : 's'} deleted successfully.`, 'success')
+      }
+      if (failCount > 0) {
+        showToast(`${failCount} customer${failCount === 1 ? '' : 's'} could not be deleted.`, 'error')
+      }
+    } finally {
+      setBulkDeleteLoading(false)
     }
-    setSelectedIds(new Set())
-    await fetchCustomers()
-    showToast('Selected customers deleted successfully.', 'success')
   }
 
   const totalItems = Number(paginationData.total) || 0
@@ -1676,17 +1704,39 @@ function CustomersManagement({ initialFilter = 'all' }) {
           </div>
         </div>
 
+        <BulkDeleteBar
+          selectedCount={selectedCustomerIds.size}
+          itemLabel="customer"
+          pluralLabel="customers"
+          loading={bulkDeleteLoading}
+          onDeleteConfirm={handleBulkDeleteCustomers}
+          onClear={() => setSelectedCustomerIds(new Set())}
+        />
+
         {/* Customer Records Table */}
         <div className="admins-table-wrapper">
           <table className="admins-table">
             <thead>
               <tr>
-                <th style={{ width: '44px', textAlign: 'center' }}>
-                  <CheckboxColumnHeader
-                    items={customersList}
-                    getId={(c) => c.id || c._id}
-                    selectedIds={selectedIds}
-                    onSelectAll={setSelectedIds}
+                <th style={{ width: '48px', textAlign: 'center' }}>
+                  <input
+                    type="checkbox"
+                    className="table-bulk-checkbox"
+                    aria-label="Select all customers on this page"
+                    checked={paginatedCustomers.length > 0 && paginatedCustomers.every(c => selectedCustomerIds.has(String(c._id || c.id)))}
+                    onChange={(e) => {
+                      const checked = e.target.checked
+                      setSelectedCustomerIds(prev => {
+                        const next = new Set(prev)
+                        paginatedCustomers.forEach(c => {
+                          const key = String(c._id || c.id || '')
+                          if (!key) return
+                          if (checked) next.add(key)
+                          else next.delete(key)
+                        })
+                        return next
+                      })
+                    }}
                   />
                 </th>
                 <th style={{ width: '60px', textAlign: 'center' }}>S.No.</th>
@@ -1709,14 +1759,25 @@ function CustomersManagement({ initialFilter = 'all' }) {
                   </td>
                 </tr>
               ) : paginatedCustomers.length > 0 ? (
-                paginatedCustomers.map((customer) => (
+                paginatedCustomers.map((customer) => {
+                  const rowKey = String(customer._id || customer.id || '')
+                  return (
                   <tr key={customer._id}>
                     <td style={{ textAlign: 'center' }}>
-                      <CheckboxColumnCell
-                        item={customer}
-                        getId={(c) => c.id || c._id}
-                        selectedIds={selectedIds}
-                        onRowChange={setSelectedIds}
+                      <input
+                        type="checkbox"
+                        className="table-bulk-checkbox"
+                        aria-label={`Select ${customer.fullName || 'customer'}`}
+                        checked={selectedCustomerIds.has(rowKey)}
+                        onChange={() => {
+                          if (!rowKey) return
+                          setSelectedCustomerIds(prev => {
+                            const next = new Set(prev)
+                            if (next.has(rowKey)) next.delete(rowKey)
+                            else next.add(rowKey)
+                            return next
+                          })
+                        }}
                       />
                     </td>
                     <td style={{ textAlign: 'center', fontWeight: '500', color: '#64748b' }}>
@@ -1830,7 +1891,8 @@ function CustomersManagement({ initialFilter = 'all' }) {
                       </div>
                     </td>
                   </tr>
-                ))
+                  )
+                })
               ) : (
                 <tr>
                   <td colSpan="8" style={{ textAlign: 'center', padding: '32px', color: '#90a4ae' }}>
@@ -1842,28 +1904,19 @@ function CustomersManagement({ initialFilter = 'all' }) {
           </table>
         </div>
 
-        <RecordListControls
-          items={customersList}
-          getId={(c) => c.id || c._id}
-          selectedIds={selectedIds}
-          page={displayedPage}
+        {/* Footer Entries and Pagination */}
+        <TablePagination
+          currentPage={displayedPage}
           totalPages={totalPages}
           totalItems={totalItems}
-          limit={pageLimit}
-          onPageChange={(nextPage) => {
-            setSelectedIds(new Set())
-            setCurrentPage(nextPage)
-          }}
-          onLimitChange={(val) => {
-            setSelectedIds(new Set())
-            setItemsPerPage(val)
+          itemsPerPage={pageLimit}
+          onPageChange={setCurrentPage}
+          onItemsPerPageChange={(nextLimit) => {
+            setItemsPerPage(nextLimit)
             setCurrentPage(1)
           }}
-          onDeleteSelected={handleBulkDelete}
           loading={loading}
-          labelPlural="customers"
-          deleteConfirmTitle="Delete Selected Customers"
-          deleteConfirmSubtitle={(count) => `Are you sure you want to delete ${count} customer${count === 1 ? '' : 's'}?`}
+          extraText={selectedCustomerIds.size > 0 ? `${selectedCustomerIds.size} selected` : ''}
         />
       </div>
 

@@ -978,31 +978,6 @@ export const deleteSuperAdminBrand = async (id) => {
   return response.data;
 };
 
-export const getHomepageOffers = async (params = {}) => {
-  const response = await api.get('/superadmin/homepage-offers', { params });
-  return response.data;
-};
-
-export const createHomepageOffer = async (formData) => {
-  const response = await api.post('/superadmin/homepage-offers', formData);
-  return response.data;
-};
-
-export const updateHomepageOffer = async (id, formData) => {
-  const response = await api.put(`/superadmin/homepage-offers/${encodeURIComponent(String(id))}`, formData);
-  return response.data;
-};
-
-export const updateHomepageOfferStatus = async (id, isActive) => {
-  const response = await api.patch(`/superadmin/homepage-offers/${encodeURIComponent(String(id))}/status`, { isActive: Boolean(isActive) });
-  return response.data;
-};
-
-export const deleteHomepageOffer = async (id) => {
-  const response = await api.delete(`/superadmin/homepage-offers/${encodeURIComponent(String(id))}`);
-  return response.data;
-};
-
 // 34. Create Main Category
 export const createCategory = async (categoryData) => {
   const isFormData = typeof FormData !== 'undefined' && categoryData instanceof FormData;
@@ -1263,6 +1238,31 @@ export const refundOrderPayment = async (orderId, { amount, reason, speed = 'nor
     }
     throw err;
   }
+};
+
+// 42.2 Delete Order (DELETE /api/superadmin/orders/:id with fallbacks)
+export const deleteOrder = async (id) => {
+  const routes = [
+    `/superadmin/orders/${id}`,
+    `/super-admin/orders/${id}`,
+    `/orders/${id}`,
+    `/admin/orders/${id}`,
+  ];
+  let lastErr = null;
+  for (const route of routes) {
+    try {
+      const response = await api.delete(route);
+      return response.data;
+    } catch (err) {
+      const status = err?.response?.status;
+      if (status === 404 || status === 405) {
+        lastErr = err;
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastErr || new Error('Delete order endpoint not found');
 };
 
 // 43. Get Orders By Customer (GET /api/superadmin/orders or /superadmin/orders/customer/:customerId)
@@ -1918,6 +1918,31 @@ export const getPaymentByOrderId = async (orderId) => {
 };
 
 export const getPaymentByOrder = getPaymentByOrderId;
+
+// 61.1 Delete Payment (DELETE /api/super-admin/payments/:id with fallbacks)
+export const deletePayment = async (id) => {
+  const routes = [
+    `/super-admin/payments/${id}`,
+    `/superadmin/payments/${id}`,
+    `/payments/${id}`,
+    `/admin/payments/${id}`,
+  ];
+  let lastErr = null;
+  for (const route of routes) {
+    try {
+      const response = await api.delete(route);
+      return response.data;
+    } catch (err) {
+      const status = err?.response?.status;
+      if (status === 404 || status === 405) {
+        lastErr = err;
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastErr || new Error('Delete payment endpoint not found');
+};
 
 // 62. Get Sales Report (GET /api/super-admin/reports/sales)
 export const getSalesReport = async (params = {}) => {
@@ -2660,6 +2685,31 @@ export const getNotifications = async (params = {}) => {
   throw lastError || new Error('Notifications endpoint not available');
 };
 
+// Coupon Banner Management (GET/PUT/POST /api/super-admin/coupon-banner)
+export const getCouponBanner = async () => {
+  const response = await api.get('/super-admin/coupon-banner');
+  return response.data;
+};
+
+export const saveCouponBanner = async ({ promotion1, promotion2, promotion3 }) => {
+  const payload = {
+    promotion1: String(promotion1 || '').trim(),
+    promotion2: String(promotion2 || '').trim(),
+    promotion3: String(promotion3 || '').trim(),
+  };
+  try {
+    const response = await api.put('/super-admin/coupon-banner', payload);
+    return response.data;
+  } catch (err) {
+    const status = err?.response?.status;
+    if (status === 404 || status === 405) {
+      const fallbackResponse = await api.post('/super-admin/coupon-banner', payload);
+      return fallbackResponse.data;
+    }
+    throw err;
+  }
+};
+
 export default {
   createSuperAdmin,
   loginSuperAdmin,
@@ -2790,6 +2840,8 @@ export default {
   updateBlogStatus,
   deleteBlog,
   extractBlogCoverImage,
+  getCouponBanner,
+  saveCouponBanner,
 };
 
 
