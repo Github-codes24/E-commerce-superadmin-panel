@@ -456,32 +456,34 @@ export const getProductById = async (id) => {
 // 17. Create Product (POST /api/superadmin/products or /api/products)
 export const createProduct = async (data, secondaryJson = null) => {
   const isFormData = typeof FormData !== 'undefined' && data instanceof FormData;
-  const primaryHeaders = isFormData ? { 'Content-Type': 'multipart/form-data' } : {};
+  const primaryConfig = isFormData ? undefined : {};
 
   // Try 1: Primary route with provided data
   try {
-    const response = await api.post('/superadmin/products', data, { headers: primaryHeaders });
+    const response = await api.post('/superadmin/products', data, primaryConfig);
     return response.data;
   } catch (err1) {
     const status1 = err1?.response?.status;
+    const hasFieldValidationErrors =
+      Array.isArray(err1?.response?.data?.data) && err1.response.data.data.length > 0;
 
     // If 404, fallback to /products or /admin/products
     if (status1 === 404) {
       try {
-        const fb1 = await api.post('/products', data, { headers: primaryHeaders });
+        const fb1 = await api.post('/products', data, primaryConfig);
         return fb1.data;
       } catch (errFb1) {
         if (errFb1?.response?.status === 404) {
           try {
-            const fb2 = await api.post('/admin/products', data, { headers: primaryHeaders });
+            const fb2 = await api.post('/admin/products', data, primaryConfig);
             return fb2.data;
           } catch { }
         }
       }
     }
 
-    // If multipart failed with 400, 415, 500, or if secondaryJson provided, try JSON payload
-    if (secondaryJson && isFormData) {
+    // If multipart failed with 415/500 (or 400 without field validation errors), try JSON payload
+    if (secondaryJson && isFormData && !hasFieldValidationErrors && (status1 === 415 || status1 === 500 || status1 === 400)) {
       const jsonRoutes = ['/superadmin/products', '/products', '/admin/products'];
       for (const route of jsonRoutes) {
         try {
@@ -498,13 +500,11 @@ export const createProduct = async (data, secondaryJson = null) => {
     }
 
     // If data was JSON and failed with 400/415, and secondaryFormData was provided, try FormData
-    if (!isFormData && secondaryJson && typeof FormData !== 'undefined' && secondaryJson instanceof FormData) {
+    if (!isFormData && secondaryJson && typeof FormData !== 'undefined' && secondaryJson instanceof FormData && !hasFieldValidationErrors) {
       const fdRoutes = ['/superadmin/products', '/products', '/admin/products'];
       for (const route of fdRoutes) {
         try {
-          const fdRes = await api.post(route, secondaryJson, {
-            headers: { 'Content-Type': 'multipart/form-data' },
-          });
+          const fdRes = await api.post(route, secondaryJson);
           return fdRes.data;
         } catch { }
       }

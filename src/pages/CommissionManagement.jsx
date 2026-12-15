@@ -304,6 +304,11 @@ function CommissionManagement() {
     setCurrentPage(1)
   }, [searchQuery, statusFilter])
 
+  // Clear selection when navigating pages
+  useEffect(() => {
+    setSelectedIds(new Set())
+  }, [currentPage])
+
   useEffect(() => {
     fetchCommissions()
     fetchCategories()
