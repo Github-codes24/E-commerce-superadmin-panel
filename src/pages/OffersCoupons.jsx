@@ -875,7 +875,7 @@ function OffersCoupons() {
       name: '',
       offerName: '',
       value: '',
-      location: 'Home',
+      ...(activeTab === 'Coupons' ? { location: 'Home' } : {}),
       tags: '',
       startDate: todayStr,
       endDate: nextMonthStr,
@@ -912,7 +912,6 @@ function OffersCoupons() {
         offerName: item.offerName || item.name || item.title || '',
         value: item.value || '',
         discount: item.discount !== undefined ? item.discount : (item.value ? item.value.replace(/[^0-9.]/g, '') : ''),
-        location: item.location || 'Home',
         tags: Array.isArray(item.tags) ? item.tags.join(', ') : (item.tags || ''),
         startDate: formatDateInput(item.startDate, todayStr),
         endDate: formatDateInput(item.endDate, nextMonthStr),
@@ -958,7 +957,6 @@ function OffersCoupons() {
               offerName: detail.offerName || detail.title || detail.name || prev.offerName,
               value: detail.value !== undefined ? detail.value : prev.value,
               discount: detail.discount !== undefined ? detail.discount : prev.discount,
-              location: detail.location || prev.location,
               tags: Array.isArray(detail.tags) ? detail.tags.join(', ') : (detail.tags !== undefined ? detail.tags : prev.tags),
               startDate: formatDateInput(detail.startDate, prev.startDate),
               endDate: formatDateInput(detail.endDate, prev.endDate),
@@ -1035,7 +1033,7 @@ function OffersCoupons() {
     const nextMonthStr = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0]
     const startDate = formData.startDate && formData.startDate !== '-' ? formData.startDate : todayStr
     const endDate = formData.endDate && formData.endDate !== '-' ? formData.endDate : nextMonthStr
-    const location = formData.location || 'Home'
+    const couponLocation = formData.location || 'Home'
     const statusVal = formData.status || 'Active'
     const valueStr = formData.value ? formData.value : (discountNum > 0 ? `${discountNum}% off` : `${itemTitle} Offer`)
     const descriptionStr = formData.description && formData.description.trim() ? formData.description.trim() : `${itemTitle} - ${valueStr}`
@@ -1050,7 +1048,7 @@ function OffersCoupons() {
         code: itemTitle,
         discount: discountNum,
         value: valueStr,
-        location,
+        ...(!isOffer ? { location: couponLocation } : {}),
         description: descriptionStr,
         startDate,
         endDate,
@@ -1076,7 +1074,7 @@ function OffersCoupons() {
           value: dataObj?.value || valueStr,
           discount: dataObj?.discount ?? discountNum,
           status: normalizeOfferStatus(dataObj?.status, statusVal),
-          location: dataObj?.location || location,
+          location: dataObj?.location || '',
           tags: formData.tags || '',
           startDate,
           endDate,
@@ -1095,7 +1093,7 @@ function OffersCoupons() {
           code: dataObj?.code || dataObj?.title || itemTitle,
           title: dataObj?.title || itemTitle,
           discount: `${dataObj?.discount ?? discountNum}%`,
-          location: dataObj?.location || location,
+          location: dataObj?.location || couponLocation,
           startDate,
           endDate,
           status: normalizeOfferStatus(dataObj?.status, statusVal),
@@ -1158,7 +1156,7 @@ function OffersCoupons() {
     const nextMonthStr = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0]
     const startDate = formData.startDate && formData.startDate !== '-' ? formData.startDate : todayStr
     const endDate = formData.endDate && formData.endDate !== '-' ? formData.endDate : nextMonthStr
-    const location = formData.location || 'Home'
+    const couponLocation = formData.location || 'Home'
     const statusVal = formData.status || 'Active'
     const valueStr = formData.value ? formData.value : (discountNum > 0 ? `${discountNum}% off` : `${itemTitle} Offer`)
     const descriptionStr = formData.description && formData.description.trim() ? formData.description.trim() : `${itemTitle} - ${valueStr}`
@@ -1173,7 +1171,7 @@ function OffersCoupons() {
         code: itemTitle,
         discount: discountNum,
         value: valueStr,
-        location,
+        ...(!isOffer ? { location: couponLocation } : {}),
         description: descriptionStr,
         startDate,
         endDate,
@@ -1198,7 +1196,7 @@ function OffersCoupons() {
                   isExclusive: dataObj?.isExclusive !== undefined ? isSpecialOfferItem(dataObj) : Boolean(formData.isExclusive),
                   value: dataObj?.value || valueStr,
                   discount: dataObj?.discount ?? discountNum,
-                  location: dataObj?.location || location,
+                  location: dataObj?.location || o.location || '',
                   tags: formData.tags !== undefined ? formData.tags : o.tags,
                   startDate,
                   endDate,
@@ -1220,7 +1218,7 @@ function OffersCoupons() {
                   code: dataObj?.code || dataObj?.title || itemTitle,
                   title: dataObj?.title || itemTitle,
                   discount: `${dataObj?.discount ?? discountNum}%`,
-                  location: dataObj?.location || location,
+                  location: dataObj?.location || couponLocation,
                   startDate,
                   endDate,
                   status: normalizeOfferStatus(dataObj?.status, statusVal),
@@ -2004,32 +2002,14 @@ function OffersCoupons() {
                     </div>
                   )}
 
-                  <div className="offer-modal-form-row">
-                    <div className="offer-modal-field flex-1">
-                      <label>Location</label>
-                      <div className="orders-select-wrapper">
-                        <select
-                          className="status-select"
-                          value={formData.location}
-                          onChange={(e) => setFormData({ ...formData, location: e.target.value })}
-                        >
-                          <option value="Home">Home</option>
-                          <option value="Electronics">Electronics</option>
-                          <option value="Fashion">Fashion</option>
-                        </select>
-                        <ChevronDown className="select-chevron" />
-                      </div>
-                    </div>
-
-                    <div className="offer-modal-field flex-1">
-                      <label>Tags</label>
-                      <input
-                        type="text"
-                        placeholder="e.g. Clothing, Sale, Summer"
-                        value={formData.tags}
-                        onChange={(e) => setFormData({ ...formData, tags: e.target.value })}
-                      />
-                    </div>
+                  <div className="offer-modal-field">
+                    <label>Tags</label>
+                    <input
+                      type="text"
+                      placeholder="e.g. Clothing, Sale, Summer"
+                      value={formData.tags}
+                      onChange={(e) => setFormData({ ...formData, tags: e.target.value })}
+                    />
                   </div>
 
                   <div className="offer-modal-field">
