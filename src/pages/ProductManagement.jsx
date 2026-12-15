@@ -2453,12 +2453,18 @@ function ProductManagement() {
     sku: '',
     category: '',
     categoryId: '',
+    parentCategoryId: '',
+    subCategoryId: '',
     vendor: '',
     vendorId: '',
     desc: '',
     tag: '',
     returnPolicy: '',
     deliveryTime: 'Delivery within 3–5 business days',
+    weightKg: '0.5',
+    lengthCm: '20',
+    breadthCm: '15',
+    heightCm: '10',
     isActive: true,
     imagePreviews: [],
     imageFiles: []
@@ -2584,12 +2590,18 @@ function ProductManagement() {
       sku: '',
       category: '',
       categoryId: '',
+      parentCategoryId: '',
+      subCategoryId: '',
       vendor: '',
       vendorId: '',
       desc: '',
       tag: '',
       returnPolicy: '',
       deliveryTime: 'Delivery within 3–5 business days',
+      weightKg: '0.5',
+      lengthCm: '20',
+      breadthCm: '15',
+      heightCm: '10',
       isActive: true,
       imagePreviews: [],
       imageFiles: []
@@ -2849,6 +2861,20 @@ function ProductManagement() {
         if (formData.categoryId) {
           updatePayload.categoryId = formData.categoryId
         }
+        if (formData.parentCategoryId) {
+          updatePayload.parentCategoryId = formData.parentCategoryId
+        }
+        if (formData.subCategoryId) {
+          updatePayload.subCategoryId = formData.subCategoryId
+        }
+        if (formData.weightKg) {
+          updatePayload.weightKg = Number(formData.weightKg) || 0.5
+        }
+        updatePayload.dimensions = {
+          lengthCm: Number(formData.lengthCm) || 20,
+          breadthCm: Number(formData.breadthCm) || 15,
+          heightCm: Number(formData.heightCm) || 10,
+        }
         if (formData.category) {
           updatePayload.category = formData.category
         }
@@ -3026,6 +3052,20 @@ function ProductManagement() {
           fd.append('category', targetCategoryId)
           fd.append('categoryId', targetCategoryId)
         }
+        if (formData.parentCategoryId) {
+          fd.append('parentCategoryId', formData.parentCategoryId)
+        }
+        if (formData.subCategoryId) {
+          fd.append('subCategoryId', formData.subCategoryId)
+        }
+        if (formData.weightKg) {
+          fd.append('weightKg', String(Number(formData.weightKg) || 0.5))
+        }
+        fd.append('dimensions', JSON.stringify({
+          lengthCm: Number(formData.lengthCm) || 20,
+          breadthCm: Number(formData.breadthCm) || 15,
+          heightCm: Number(formData.heightCm) || 10,
+        }))
         if (formData.category) {
           fd.append('categoryName', formData.category.trim())
         }
@@ -3065,6 +3105,14 @@ function ProductManagement() {
           color: formData.color ? formData.color.trim() : undefined,
           category: targetCategoryId || formData.category,
           categoryId: targetCategoryId || formData.category,
+          ...(formData.parentCategoryId ? { parentCategoryId: formData.parentCategoryId } : {}),
+          ...(formData.subCategoryId ? { subCategoryId: formData.subCategoryId } : {}),
+          weightKg: Number(formData.weightKg) || 0.5,
+          dimensions: {
+            lengthCm: Number(formData.lengthCm) || 20,
+            breadthCm: Number(formData.breadthCm) || 15,
+            heightCm: Number(formData.heightCm) || 10,
+          },
           categoryName: formData.category,
           vendor: targetVendorId || undefined,
           vendorId: targetVendorId || undefined,
@@ -3200,12 +3248,18 @@ function ProductManagement() {
       sku: effectiveSku || fallbackSku,
       category: product.category || '',
       categoryId: product.categoryId?._id || product.categoryId || '',
+      parentCategoryId: product.parentCategoryId?._id || product.parentCategoryId || '',
+      subCategoryId: product.subCategoryId?._id || product.subCategoryId || product.subcategoryId?._id || product.subcategoryId || '',
       vendor: product.vendor || '',
       vendorId: product.vendorId?._id || product.vendorId || '',
       desc: product.description || product.desc || '',
       tag: product.tag || '',
       returnPolicy: product.returnPolicy || '',
       deliveryTime: product.deliveryTime || product.estimatedDelivery || 'Delivery within 3–5 business days',
+      weightKg: product.weightKg ?? '0.5',
+      lengthCm: product.dimensions?.lengthCm ?? '20',
+      breadthCm: product.dimensions?.breadthCm ?? '15',
+      heightCm: product.dimensions?.heightCm ?? '10',
       isActive: product.status === 'active' || product.status === 'out-of-stock',
       imagePreviews: (Array.isArray(product.images) && product.images.length > 0 ? product.images : (product.image ? [product.image] : [])).map(img => getFullImageUrl(img) || img),
       imageFiles: []
@@ -4907,6 +4961,51 @@ function ProductManagement() {
                 value={formData.deliveryTime}
                 onChange={handleDeliveryTimeChange}
               />
+            </div>
+
+            {/* Shipping Weight */}
+            <div className="form-field-item">
+              <label htmlFor="product-weight-kg">Shipping Weight (kg)</label>
+              <input
+                id="product-weight-kg"
+                type="number"
+                min="0.01"
+                step="0.01"
+                placeholder="e.g. 0.5"
+                value={formData.weightKg}
+                onChange={(e) => setFormData(prev => ({ ...prev, weightKg: e.target.value }))}
+              />
+            </div>
+
+            {/* Shipping Dimensions */}
+            <div className="form-field-item">
+              <label>Package Dimensions L × B × H (cm)</label>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '8px' }}>
+                <input
+                  type="number"
+                  min="1"
+                  step="0.1"
+                  placeholder="L (cm)"
+                  value={formData.lengthCm}
+                  onChange={(e) => setFormData(prev => ({ ...prev, lengthCm: e.target.value }))}
+                />
+                <input
+                  type="number"
+                  min="1"
+                  step="0.1"
+                  placeholder="B (cm)"
+                  value={formData.breadthCm}
+                  onChange={(e) => setFormData(prev => ({ ...prev, breadthCm: e.target.value }))}
+                />
+                <input
+                  type="number"
+                  min="1"
+                  step="0.1"
+                  placeholder="H (cm)"
+                  value={formData.heightCm}
+                  onChange={(e) => setFormData(prev => ({ ...prev, heightCm: e.target.value }))}
+                />
+              </div>
             </div>
 
           </div>

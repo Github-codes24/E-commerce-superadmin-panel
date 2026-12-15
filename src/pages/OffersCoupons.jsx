@@ -710,23 +710,30 @@ function OffersCoupons() {
       setOffersList(mappedOffers)
 
       const mappedCoupons = rawCoupons.map((item, index) => {
+        const rawDiscountVal = item.discountValue ?? item.discount
         let formattedDiscount = '0%'
-        if (item.discount !== undefined && item.discount !== null) {
-          if (typeof item.discount === 'string' && !/^\d+(\.\d+)?$/.test(item.discount.trim())) {
-            formattedDiscount = item.discount.trim()
+        if (rawDiscountVal !== undefined && rawDiscountVal !== null) {
+          if (typeof rawDiscountVal === 'string' && !/^\d+(\.\d+)?$/.test(rawDiscountVal.trim())) {
+            formattedDiscount = rawDiscountVal.trim()
           } else {
-            const num = parseFloat(item.discount)
-            formattedDiscount = `${Number.isNaN(num) ? 0 : num}%`
+            const num = parseFloat(rawDiscountVal)
+            const dType = String(item.discountType || '').toLowerCase()
+            formattedDiscount = dType.includes('flat') || dType.includes('fixed')
+              ? `₹ ${Number.isNaN(num) ? 0 : num}`
+              : `${Number.isNaN(num) ? 0 : num}%`
           }
         }
-        const couponTitle = item.code || item.title || 'COUPON'
+        const couponTitle = item.couponCode || item.code || item.title || 'COUPON'
         return {
           id: item._id || item.id || `coupon-${index + 1}`,
           _id: item._id,
           srNo: index + 1,
           code: couponTitle,
+          couponCode: couponTitle,
           title: item.title || couponTitle,
           discount: formattedDiscount,
+          discountValue: rawDiscountVal,
+          discountType: item.discountType || 'Percentage',
           location: item.location || 'Home',
           startDate: item.startDate || '-',
           endDate: item.endDate || '-',
@@ -941,13 +948,15 @@ function OffersCoupons() {
               isExclusive: detail.isExclusive !== undefined ? isSpecialOfferItem(detail) : prev.isExclusive,
             }))
           } else {
+            const cCode = detail.couponCode || detail.code || detail.title || prev.code
+            const cVal = detail.discountValue !== undefined ? detail.discountValue : detail.discount
             setFormData((prev) => ({
               ...prev,
               type: 'COUPON',
-              title: detail.code || detail.title || prev.title,
-              code: detail.code || detail.title || prev.code,
-              offerName: detail.code || detail.title || prev.offerName,
-              discount: detail.discount !== undefined ? (typeof detail.discount === 'string' ? detail.discount.replace(/[^0-9.]/g, '') : detail.discount) : prev.discount,
+              title: cCode,
+              code: cCode,
+              offerName: cCode,
+              discount: cVal !== undefined ? (typeof cVal === 'string' ? cVal.replace(/[^0-9.]/g, '') : cVal) : prev.discount,
               location: detail.location || prev.location,
               startDate: formatDateInput(detail.startDate, prev.startDate),
               endDate: formatDateInput(detail.endDate, prev.endDate),
@@ -1018,10 +1027,14 @@ function OffersCoupons() {
         type,
         ...(isOffer ? { isExclusive: Boolean(formData.isExclusive) } : {}),
         title: itemTitle,
+        offerTitle: itemTitle,
         offerName: itemTitle,
         name: itemTitle,
         code: itemTitle,
+        couponCode: itemTitle,
         discount: discountNum,
+        discountValue: discountNum,
+        discountType: formData.discountType || 'Percentage',
         value: valueStr,
         location,
         description: descriptionStr,
@@ -1141,10 +1154,14 @@ function OffersCoupons() {
         type,
         ...(isOffer ? { isExclusive: Boolean(formData.isExclusive) } : {}),
         title: itemTitle,
+        offerTitle: itemTitle,
         offerName: itemTitle,
         name: itemTitle,
         code: itemTitle,
+        couponCode: itemTitle,
         discount: discountNum,
+        discountValue: discountNum,
+        discountType: formData.discountType || 'Percentage',
         value: valueStr,
         location,
         description: descriptionStr,
