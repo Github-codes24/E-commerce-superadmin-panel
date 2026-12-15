@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react'
 import { LayoutGrid, Eye, Edit, Trash2, Search, ArrowLeft, Upload, Plus, X, ChevronLeft, ChevronRight, ChevronDown, Palette, Calendar, Layers, Tag, Package, CheckCircle2, RotateCw, Mail, Phone, AlertCircle, Check, Maximize2, ZoomIn, ZoomOut, Star, ThumbsUp, MessageSquare, Filter, Sparkles, Truck, Clock, DollarSign, EyeOff, Share2 } from 'lucide-react'
-import { getAllProducts, getProductById, approveProduct, rejectProduct, createProduct, updateProduct, deleteProduct, updateProductStatus, getAllCategories, getSuperAdminParentCategories, getSuperAdminParentCategorySubcategories, getSuperAdminMainCategorySubcategories, createCategory, getAllVendors } from '../services/superAdminService'
+import { getAllProducts, getProductById, approveProduct, rejectProduct, createProduct, updateProduct, deleteProduct, updateProductStatus, getAllCategories, getSuperAdminParentCategories, getSuperAdminParentCategorySubcategories, getSuperAdminMainCategorySubcategories, createCategory } from '../services/superAdminService'
 import { uploadFileToS3 } from '../services/s3Service'
 import './ProductManagement.css'
 import { CheckboxColumnHeader, CheckboxColumnCell, RecordListControls } from '../components/RecordListControls'
@@ -1313,21 +1313,79 @@ export const validatePrice = (price) => {
   return ''
 }
 
-// Validation helper for Discount Price
-export const validateDiscountPrice = (discountPrice, price) => {
-  if (discountPrice === '' || discountPrice === null || discountPrice === undefined) {
+// Calculate discount amount and final discounted price from actual price and discount percentage
+const calculateDiscountPricing = (price, discountPercent) => {
+  if (price === '' || price === null || price === undefined) {
+    return {
+      hasValidPrice: false,
+      actualPrice: null,
+      discountPercent: 0,
+      discountAmount: null,
+      discountedPrice: null,
+    }
+  }
+  const actualPrice = Number(price)
+  if (!Number.isFinite(actualPrice) || actualPrice < 0) {
+    return {
+      hasValidPrice: false,
+      actualPrice: null,
+      discountPercent: 0,
+      discountAmount: null,
+      discountedPrice: null,
+    }
+  }
+
+  const isPctEmpty = discountPercent === '' || discountPercent === null || discountPercent === undefined
+  const parsedPct = isPctEmpty ? 0 : Number(discountPercent)
+  if (!Number.isFinite(parsedPct) || parsedPct < 0 || parsedPct > 100) {
+    return {
+      hasValidPrice: true,
+      actualPrice,
+      discountPercent: null,
+      discountAmount: null,
+      discountedPrice: null,
+    }
+  }
+
+  const discountAmount = Math.round(((actualPrice * parsedPct) / 100) * 100) / 100
+  const discountedPrice = Math.max(0, Math.round((actualPrice - discountAmount) * 100) / 100)
+
+  return {
+    hasValidPrice: true,
+    actualPrice,
+    discountPercent: parsedPct,
+    discountAmount,
+    discountedPrice,
+  }
+}
+
+// Format currency in INR with two decimal places when fractional
+const formatInrPrice = (amount) => {
+  if (amount === '' || amount === null || amount === undefined) return '—'
+  const num = Number(amount)
+  if (!Number.isFinite(num)) return '—'
+  const rounded = Math.round(num * 100) / 100
+  const hasDecimals = !Number.isInteger(rounded)
+  return `₹${rounded.toLocaleString('en-IN', {
+    minimumFractionDigits: hasDecimals ? 2 : 0,
+    maximumFractionDigits: 2,
+  })}`
+}
+
+// Validation helper for Discount Percentage (0% - 100%)
+const validateDiscountPercent = (discountPercent) => {
+  if (discountPercent === '' || discountPercent === null || discountPercent === undefined) {
     return ''
   }
-  const disc = Number(discountPrice)
-  if (isNaN(disc)) {
-    return 'Discount price must be a valid number.'
+  const pct = Number(discountPercent)
+  if (!Number.isFinite(pct)) {
+    return 'Discount percentage must be a valid number.'
   }
-  if (disc < 0) {
-    return 'Discount price cannot be negative.'
+  if (pct < 0) {
+    return 'Discount percentage cannot be less than 0%.'
   }
-  const numPrice = Number(price)
-  if (!isNaN(numPrice) && numPrice > 0 && disc > numPrice) {
-    return 'Discount price cannot be greater than product price.'
+  if (pct > 100) {
+    return 'Discount percentage cannot exceed 100%.'
   }
   return ''
 }
@@ -1835,14 +1893,13 @@ function ProductManagement() {
     }
   }
 
-  // Backend categories and vendors live state
+  // Backend categories live state
   const [backendCategories, setBackendCategories] = useState([])
   const [parentCategories, setParentCategories] = useState([])
   const [subcategories, setSubcategories] = useState([])
   const [parentCategoriesLoading, setParentCategoriesLoading] = useState(false)
   const [subcategoriesLoading, setSubcategoriesLoading] = useState(false)
   const [taxonomyError, setTaxonomyError] = useState('')
-  const [backendVendors, setBackendVendors] = useState([])
 
   const fetchParentCategoriesForMain = useCallback(async (mainCategoryId) => {
     const seq = ++parentFetchSeqRef.current
@@ -1974,28 +2031,9 @@ function ProductManagement() {
     }
   }
 
-  // Fetch all vendors from backend API
-  const fetchVendorsList = async () => {
-    try {
-      const res = await getAllVendors({ page: 1, limit: 1000 })
-      let vends = []
-      if (res?.data && Array.isArray(res.data)) vends = res.data
-      else if (res?.vendors && Array.isArray(res.vendors)) vends = res.vendors
-      else if (res?.data && Array.isArray(res.data.vendors)) vends = res.data.vendors
-      else if (Array.isArray(res)) vends = res
-
-      if (vends.length > 0) {
-        setBackendVendors(vends)
-      }
-    } catch (err) {
-      console.warn('Could not fetch backend vendors for ProductManagement:', err)
-    }
-  }
-
   // Initial fetch on mount
   useEffect(() => {
     fetchCategories()
-    fetchVendorsList()
 
     const handleCatsUpdated = () => {
       fetchCategories()
@@ -2597,15 +2635,13 @@ function ProductManagement() {
     brand: '',
     color: '',
     price: '',
-    discountPrice: '',
+    discountPercent: '',
     stock: '',
     sku: '',
     category: '',
     categoryId: '',
     parentCategoryId: '',
     subCategoryId: '',
-    vendor: '',
-    vendorId: '',
     desc: '',
     tag: '',
     returnPolicy: '',
@@ -2624,7 +2660,7 @@ function ProductManagement() {
     color: '',
     sku: '',
     price: '',
-    discountPrice: '',
+    discountPercent: '',
     stock: '',
     category: '',
     parentCategoryId: '',
@@ -2669,34 +2705,6 @@ function ProductManagement() {
     return list
   }, [backendCategories, productsList])
 
-  // Dynamic vendor dropdown options derived from live backend vendors & products
-  const vendorsDropdownList = useMemo(() => {
-    const list = []
-    const seen = new Set()
-
-    backendVendors.forEach(v => {
-      const name = (v.storeName || v.shopName || v.fullName || v.name || '').trim()
-      if (name && !seen.has(name.toLowerCase())) {
-        seen.add(name.toLowerCase())
-        list.push({ id: v._id || v.id, name })
-      }
-    })
-
-    productsList.forEach(p => {
-      const name = (p.vendor || '').trim()
-      if (name && !seen.has(name.toLowerCase())) {
-        seen.add(name.toLowerCase())
-        list.push({ id: p.vendorId?._id || p.vendorId || name, name })
-      }
-    })
-
-    if (!seen.has('super admin')) {
-      list.unshift({ id: 'super-admin', name: 'Super Admin' })
-    }
-
-    return list
-  }, [backendVendors, productsList])
-
   const handleImageClick = () => {
     if (fileInputRef.current) {
       fileInputRef.current.click()
@@ -2739,15 +2747,13 @@ function ProductManagement() {
       brand: '',
       color: '',
       price: '',
-      discountPrice: '',
+      discountPercent: '',
       stock: '',
       sku: '',
       category: '',
       categoryId: '',
       parentCategoryId: '',
       subCategoryId: '',
-      vendor: '',
-      vendorId: '',
       desc: '',
       tag: '',
       returnPolicy: '',
@@ -2764,7 +2770,7 @@ function ProductManagement() {
       color: '',
       sku: '',
       price: '',
-      discountPrice: '',
+      discountPercent: '',
       stock: '',
       category: '',
       parentCategoryId: '',
@@ -2820,29 +2826,34 @@ function ProductManagement() {
     setFieldErrors(prev => ({ ...prev, color: validateProductColor(formData.color) }))
   }
 
+  const calculatedPricing = useMemo(
+    () => calculateDiscountPricing(formData.price, formData.discountPercent),
+    [formData.price, formData.discountPercent]
+  )
+
   const handlePriceChange = (e) => {
     const val = e.target.value
     setFormData(prev => ({ ...prev, price: val }))
-    if (fieldErrors.price) {
+    const isNegative = val !== '' && Number(val) < 0
+    if (isNegative || fieldErrors.price) {
       setFieldErrors(prev => ({ ...prev, price: validatePrice(val) }))
-    }
-    if (formData.discountPrice) {
-      setFieldErrors(prev => ({ ...prev, discountPrice: validateDiscountPrice(formData.discountPrice, val) }))
     }
   }
   const handlePriceBlur = () => {
     setFieldErrors(prev => ({ ...prev, price: validatePrice(formData.price) }))
   }
 
-  const handleDiscountPriceChange = (e) => {
+  const handleDiscountPercentChange = (e) => {
     const val = e.target.value
-    setFormData(prev => ({ ...prev, discountPrice: val }))
-    if (fieldErrors.discountPrice) {
-      setFieldErrors(prev => ({ ...prev, discountPrice: validateDiscountPrice(val, formData.price) }))
+    setFormData(prev => ({ ...prev, discountPercent: val }))
+    const numVal = Number(val)
+    const isOutOfRange = val !== '' && (!Number.isFinite(numVal) || numVal < 0 || numVal > 100)
+    if (isOutOfRange || fieldErrors.discountPercent) {
+      setFieldErrors(prev => ({ ...prev, discountPercent: validateDiscountPercent(val) }))
     }
   }
-  const handleDiscountPriceBlur = () => {
-    setFieldErrors(prev => ({ ...prev, discountPrice: validateDiscountPrice(formData.discountPrice, formData.price) }))
+  const handleDiscountPercentBlur = () => {
+    setFieldErrors(prev => ({ ...prev, discountPercent: validateDiscountPercent(formData.discountPercent) }))
   }
 
   const handleStockChange = (e) => {
@@ -2964,7 +2975,7 @@ function ProductManagement() {
     const skuErr = validateSKU(formData.sku)
     const colorErr = validateProductColor(formData.color)
     const priceErr = validatePrice(formData.price)
-    const discErr = validateDiscountPrice(formData.discountPrice, formData.price)
+    const discErr = validateDiscountPercent(formData.discountPercent)
     const stockErr = validateStock(formData.stock)
     const catErr = validateCategory(formData.category)
     const parentCatErr = validateParentCategory(formData.parentCategoryId)
@@ -2983,7 +2994,7 @@ function ProductManagement() {
       sku: skuErr,
       color: colorErr,
       price: priceErr,
-      discountPrice: discErr,
+      discountPercent: discErr,
       stock: stockErr,
       category: catErr,
       parentCategoryId: parentCatErr,
@@ -3015,6 +3026,10 @@ function ProductManagement() {
       : []
     const primaryImage = imagesToSave[0] || ''
 
+    const computedDiscountPrice = calculatedPricing.discountedPrice !== null
+      ? calculatedPricing.discountedPrice
+      : Number(formData.price)
+
     try {
       setFormLoading(true)
 
@@ -3024,15 +3039,13 @@ function ProductManagement() {
           productName: formData.name.trim(),
           name: formData.name.trim(),
           price: Number(formData.price),
+          discountPrice: computedDiscountPrice,
           stock: Number(formData.stock) || 0,
           status: nextStatus === 'active' ? 'ACTIVE' : (nextStatus === 'out-of-stock' ? 'OUT_OF_STOCK' : 'INACTIVE'),
           isActive: Boolean(formData.isActive)
         }
         if (formData.sku) {
           updatePayload.sku = formData.sku.trim()
-        }
-        if (formData.discountPrice) {
-          updatePayload.discountPrice = Number(formData.discountPrice)
         }
         if (formData.brand) {
           updatePayload.brandName = formData.brand.trim()
@@ -3065,12 +3078,6 @@ function ProductManagement() {
         if (formData.category) {
           updatePayload.category = formData.category
         }
-        if (formData.vendorId) {
-          updatePayload.vendorId = formData.vendorId
-        }
-        if (formData.vendor) {
-          updatePayload.vendor = formData.vendor
-        }
         if (imagesToSave.length > 0) {
           updatePayload.images = imagesToSave
           updatePayload.image = primaryImage
@@ -3094,11 +3101,11 @@ function ProductManagement() {
               brandName: formData.brand.trim(),
               color: formData.color.trim() || 'N/A',
               price: formData.price,
-              discountPrice: formData.discountPrice ? Number(formData.discountPrice) : null,
+              discountPrice: computedDiscountPrice,
+              discountPercent: calculatedPricing.discountPercent ?? 0,
               stock: parseInt(formData.stock) || 0,
               sku: formData.sku.trim() || p.sku,
               category: formData.category,
-              vendor: formData.vendor || p.vendor,
               desc: formData.desc.trim(),
               description: formData.desc.trim(),
               tag: formData.tag.trim(),
@@ -3179,27 +3186,10 @@ function ProductManagement() {
           }
         }
 
-        // 3. Resolve valid MongoDB Vendor ObjectId
-        let targetVendorId = formData.vendorId && /^[0-9a-fA-F]{24}$/.test(formData.vendorId) ? formData.vendorId : ''
-        if (!targetVendorId && formData.vendor) {
-          const matchV = backendVendors.find(v =>
-            (v.storeName && v.storeName.toLowerCase() === formData.vendor.toLowerCase()) ||
-            (v.shopName && v.shopName.toLowerCase() === formData.vendor.toLowerCase()) ||
-            (v.fullName && v.fullName.toLowerCase() === formData.vendor.toLowerCase()) ||
-            (v.name && v.name.toLowerCase() === formData.vendor.toLowerCase())
-          )
-          if (matchV && (matchV._id || matchV.id)) {
-            const rawVId = matchV._id || matchV.id
-            if (/^[0-9a-fA-F]{24}$/.test(rawVId)) {
-              targetVendorId = rawVId
-            }
-          }
-        }
-
         const targetParentCategoryId = String(formData.parentCategoryId || '').trim()
         const targetSubCategoryId = String(formData.subCategoryId || '').trim()
 
-        // 4. Build comprehensive Multipart FormData
+        // 3. Build comprehensive Multipart FormData
         const fd = new FormData()
         // Name
         fd.append('name', formData.name.trim())
@@ -3208,11 +3198,9 @@ function ProductManagement() {
         // Brand
         fd.append('brand', formData.brand.trim())
         fd.append('brandName', formData.brand.trim())
-        // Price
-        fd.append('price', String(formData.price))
-        if (formData.discountPrice) {
-          fd.append('discountPrice', String(formData.discountPrice))
-        }
+        // Price & Calculated Discount Price
+        fd.append('price', String(Number(formData.price)))
+        fd.append('discountPrice', String(computedDiscountPrice))
         // Stock
         fd.append('stock', String(formData.stock || 0))
         fd.append('quantity', String(formData.stock || 0))
@@ -3251,14 +3239,6 @@ function ProductManagement() {
         if (formData.category) {
           fd.append('categoryName', formData.category.trim())
         }
-        // Vendor
-        if (targetVendorId) {
-          fd.append('vendor', targetVendorId)
-          fd.append('vendorId', targetVendorId)
-        }
-        if (formData.vendor) {
-          fd.append('vendorName', formData.vendor.trim())
-        }
         // Images (files + S3 URLs)
         if (formData.imageFiles && formData.imageFiles.length > 0) {
           formData.imageFiles.forEach(file => {
@@ -3271,7 +3251,7 @@ function ProductManagement() {
           fd.append('imageUrl', effectivePrimaryImage)
         }
 
-        // 5. Build comprehensive JSON payload for endpoints expecting application/json
+        // 4. Build comprehensive JSON payload for endpoints expecting application/json
         const jsonPayload = {
           name: formData.name.trim(),
           productName: formData.name.trim(),
@@ -3279,7 +3259,7 @@ function ProductManagement() {
           brand: formData.brand.trim(),
           brandName: formData.brand.trim(),
           price: Number(formData.price),
-          discountPrice: formData.discountPrice ? Number(formData.discountPrice) : undefined,
+          discountPrice: computedDiscountPrice,
           stock: Number(formData.stock) || 0,
           quantity: Number(formData.stock) || 0,
           countInStock: Number(formData.stock) || 0,
@@ -3290,9 +3270,6 @@ function ProductManagement() {
           parentCategoryId: targetParentCategoryId || undefined,
           subCategoryId: targetSubCategoryId || undefined,
           categoryName: formData.category,
-          vendor: targetVendorId || undefined,
-          vendorId: targetVendorId || undefined,
-          vendorName: formData.vendor || undefined,
           description: formData.desc ? formData.desc.trim() : undefined,
           desc: formData.desc ? formData.desc.trim() : undefined,
           returnPolicy: formData.returnPolicy ? formData.returnPolicy.trim() : undefined,
@@ -3303,7 +3280,7 @@ function ProductManagement() {
           isActive: formData.isActive
         }
 
-        // 6. Send to Backend Database API
+        // 5. Send to Backend Database API
         let createdRes = null
         try {
           createdRes = await createProduct(fd, jsonPayload)
@@ -3323,7 +3300,8 @@ function ProductManagement() {
             brandName: 'brand',
             brand: 'brand',
             price: 'price',
-            discountPrice: 'discountPrice',
+            discountPrice: 'discountPercent',
+            discountPercent: 'discountPercent',
             stock: 'stock',
             sku: 'sku',
             color: 'color',
@@ -3381,11 +3359,12 @@ function ProductManagement() {
             _id: generatedId,
             name: formData.name.trim(),
             productName: formData.name.trim(),
-            vendor: formData.vendor || (targetVendorId ? `Vendor ${targetVendorId}` : 'Super Admin'),
+            vendor: 'Super Admin',
             category: formData.category || (targetCategoryId ? `Category ${targetCategoryId}` : 'General'),
             status: nextStatus,
             price: formData.price,
-            discountPrice: formData.discountPrice ? Number(formData.discountPrice) : null,
+            discountPrice: computedDiscountPrice,
+            discountPercent: calculatedPricing.discountPercent ?? 0,
             stock: parseInt(formData.stock) || 0,
             sku: formData.sku.trim() || `SKU-${Date.now().toString().slice(-6)}`,
             brand: formData.brand.trim(),
@@ -3463,20 +3442,32 @@ function ProductManagement() {
     let resolvedParentId = extractRefId(product.parentCategoryId || product.parentCategory)
     let resolvedSubId = extractRefId(product.subCategoryId || product.subcategoryId || product.subCategory || product.subcategory)
 
+    const editActualNum = Number(product.price)
+    const editDiscPriceRaw = product.discountPrice
+    const editDiscPriceNum = editDiscPriceRaw !== null && editDiscPriceRaw !== undefined && editDiscPriceRaw !== '' ? Number(editDiscPriceRaw) : Number.NaN
+    const editExplicitPctRaw = product.discountPercent ?? product.discount
+    const editExplicitPctNum = editExplicitPctRaw !== null && editExplicitPctRaw !== undefined && editExplicitPctRaw !== '' ? Number(editExplicitPctRaw) : Number.NaN
+    let initialDiscountPercent = ''
+    if (Number.isFinite(editExplicitPctNum) && editExplicitPctNum >= 0 && editExplicitPctNum <= 100) {
+      const roundedPct = Math.round(editExplicitPctNum * 100) / 100
+      initialDiscountPercent = roundedPct > 0 ? String(roundedPct) : ''
+    } else if (Number.isFinite(editActualNum) && editActualNum > 0 && Number.isFinite(editDiscPriceNum) && editDiscPriceNum >= 0 && editDiscPriceNum <= editActualNum) {
+      const computedPct = Math.round(((editActualNum - editDiscPriceNum) / editActualNum) * 10000) / 100
+      initialDiscountPercent = computedPct > 0 ? String(computedPct) : ''
+    }
+
     setFormData({
       name: product.productName || product.name || '',
       brand: product.brandName || product.brand || '',
       color: product.color && product.color !== 'N/A' ? product.color : '',
       price: product.price || '',
-      discountPrice: product.discountPrice !== null && product.discountPrice !== undefined ? product.discountPrice : '',
+      discountPercent: initialDiscountPercent,
       stock: product.stock !== undefined ? product.stock.toString() : '',
       sku: effectiveSku || fallbackSku,
       category: product.category || '',
       categoryId: resolvedCatId,
       parentCategoryId: resolvedParentId,
       subCategoryId: resolvedSubId,
-      vendor: product.vendor || '',
-      vendorId: product.vendorId?._id || product.vendorId || '',
       desc: product.description || product.desc || '',
       tag: product.tag || '',
       returnPolicy: product.returnPolicy || '',
@@ -3494,7 +3485,7 @@ function ProductManagement() {
       color: '',
       sku: '',
       price: '',
-      discountPrice: '',
+      discountPercent: '',
       stock: '',
       category: '',
       parentCategoryId: '',
@@ -4950,7 +4941,7 @@ function ProductManagement() {
           </div>
 
           {/* Form Two Column inputs layout */}
-          <div className="form-grid-2col" style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '20px' }}>
+          <div className="form-grid-2col product-form-grid">
 
             {/* Product Name */}
             <div className="form-field-item">
@@ -5032,15 +5023,15 @@ function ProductManagement() {
               )}
             </div>
 
-            {/* Price */}
+            {/* Actual Price */}
             <div className="form-field-item">
-              <label htmlFor="product-price">Price (₹) *</label>
+              <label htmlFor="product-price">Actual Price (₹) *</label>
               <input
                 id="product-price"
                 type="number"
                 min="0"
                 step="any"
-                placeholder="Enter Price in INR"
+                placeholder="Enter Actual Price in INR"
                 value={formData.price}
                 onChange={handlePriceChange}
                 onBlur={handlePriceBlur}
@@ -5054,24 +5045,45 @@ function ProductManagement() {
               )}
             </div>
 
-            {/* Discount Price */}
+            {/* Discount Percentage & Auto-Calculated Discounted Price */}
             <div className="form-field-item">
-              <label htmlFor="product-discount-price">Discount Price (₹)</label>
+              <label htmlFor="product-discount-percent">Discount Percentage (%)</label>
               <input
-                id="product-discount-price"
+                id="product-discount-percent"
                 type="number"
                 min="0"
+                max="100"
                 step="any"
-                placeholder="Enter Discount Price (optional)"
-                value={formData.discountPrice}
-                onChange={handleDiscountPriceChange}
-                onBlur={handleDiscountPriceBlur}
-                className={fieldErrors.discountPrice ? 'input-error' : ''}
+                placeholder="Enter Discount Percentage (0 - 100)"
+                value={formData.discountPercent}
+                onChange={handleDiscountPercentChange}
+                onBlur={handleDiscountPercentBlur}
+                className={fieldErrors.discountPercent ? 'input-error' : ''}
               />
-              {fieldErrors.discountPrice && (
+              <div className="calculated-discount-price-box" aria-live="polite">
+                <div className="calculated-discount-price-row">
+                  <label htmlFor="product-calculated-discount-price" className="calculated-discount-label">
+                    Discounted Price (INR)
+                  </label>
+                  <input
+                    id="product-calculated-discount-price"
+                    type="text"
+                    readOnly
+                    tabIndex={-1}
+                    value={calculatedPricing.discountedPrice !== null ? formatInrPrice(calculatedPricing.discountedPrice) : '—'}
+                    className="calculated-discount-readonly-input"
+                  />
+                </div>
+                {calculatedPricing.hasValidPrice && calculatedPricing.discountAmount !== null && calculatedPricing.discountPercent > 0 && (
+                  <span className="calculated-discount-breakdown">
+                    Discount Amount: {formatInrPrice(calculatedPricing.discountAmount)} ({calculatedPricing.discountPercent}% OFF)
+                  </span>
+                )}
+              </div>
+              {fieldErrors.discountPercent && (
                 <span className="field-validation-error">
                   <AlertCircle style={{ width: '13px', height: '13px', flexShrink: 0 }} />
-                  {fieldErrors.discountPrice}
+                  {fieldErrors.discountPercent}
                 </span>
               )}
             </div>
@@ -5197,29 +5209,6 @@ function ProductManagement() {
               )}
             </div>
 
-            {/* Vendor Dropdown */}
-            <div className="form-field-item">
-              <label htmlFor="product-vendor">Vendor</label>
-              <select
-                id="product-vendor"
-                value={formData.vendor}
-                onChange={(e) => {
-                  const selectedName = e.target.value
-                  const matched = vendorsDropdownList.find(v => v.name === selectedName)
-                  setFormData(prev => ({
-                    ...prev,
-                    vendor: selectedName,
-                    vendorId: matched?.id && typeof matched.id === 'string' && !matched.id.startsWith('vendor-') && matched.id !== 'super-admin' ? matched.id : ''
-                  }))
-                }}
-              >
-                <option value="">Select Vendor (Default: Super Admin)</option>
-                {vendorsDropdownList.map(v => (
-                  <option key={v.id || v.name} value={v.name}>{v.name}</option>
-                ))}
-              </select>
-            </div>
-
             {/* Tags */}
             <div className="form-field-item">
               <label htmlFor="product-tag">Tags</label>
@@ -5261,7 +5250,7 @@ function ProductManagement() {
             </div>
 
             {/* Estimated Delivery Time */}
-            <div className="form-field-item">
+            <div className="form-field-item form-field-full">
               <label htmlFor="product-delivery-time">Estimated Delivery Time</label>
               <input
                 id="product-delivery-time"
