@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect, useCallback } from 'react'
 import { Users, UserCheck, UserX, ShieldAlert, Eye, Edit, Trash2, Search, ArrowLeft, Calendar, DollarSign, Box, Gift, ChevronLeft, ChevronRight, X, ArrowDown, RotateCw, AlertCircle, CheckCircle2, MapPin, ShoppingBag, Camera } from 'lucide-react'
 import { getAllCustomers, getCustomerById, updateCustomer, updateCustomerStatus, deleteCustomer, getOrdersByCustomer } from '../services/superAdminService'
 import './CustomersManagement.css'
+import { CheckboxColumnHeader, CheckboxColumnCell, RecordListControls } from '../components/RecordListControls'
 
 // Helper for local persistence of customer status overrides
 export const getStoredCustomerStatusOverrides = () => {
@@ -296,7 +297,8 @@ function CustomersManagement({ initialFilter = 'all' }) {
 
   // Pagination state
   const [currentPage, setCurrentPage] = useState(1)
-  const itemsPerPage = 10
+  const [itemsPerPage, setItemsPerPage] = useState(10)
+  const [selectedIds, setSelectedIds] = useState(new Set())
   const [customersList, setCustomersList] = useState([])
   const [summary, setSummary] = useState(null)
   const [loading, setLoading] = useState(true)
@@ -797,6 +799,16 @@ function CustomersManagement({ initialFilter = 'all' }) {
     } finally {
       setDeleteLoading(false)
     }
+  }
+
+  const handleBulkDelete = async (ids) => {
+    requireSuperAdminSession()
+    for (const id of ids) {
+      await deleteCustomer(id)
+    }
+    setSelectedIds(new Set())
+    await fetchCustomers()
+    showToast('Selected customers deleted successfully.', 'success')
   }
 
   const totalItems = Number(paginationData.total) || 0
@@ -1480,7 +1492,7 @@ function CustomersManagement({ initialFilter = 'all' }) {
       </div>
 
       {/* Filter and Table Panel */}
-      <div className="dashboard-card-panel">
+      <div className="dashboard-card-panel" style={{ paddingBottom: selectedIds.size > 0 ? '80px' : '24px' }}>
         <div className="table-filter-bar">
           <div className="table-search-wrapper">
             <Search />
@@ -1669,6 +1681,14 @@ function CustomersManagement({ initialFilter = 'all' }) {
           <table className="admins-table">
             <thead>
               <tr>
+                <th style={{ width: '44px', textAlign: 'center' }}>
+                  <CheckboxColumnHeader
+                    items={customersList}
+                    getId={(c) => c.id || c._id}
+                    selectedIds={selectedIds}
+                    onSelectAll={setSelectedIds}
+                  />
+                </th>
                 <th style={{ width: '60px', textAlign: 'center' }}>S.No.</th>
                 <th>Customer Name</th>
                 <th>Mobile Number</th>
@@ -1681,7 +1701,7 @@ function CustomersManagement({ initialFilter = 'all' }) {
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan="7" style={{ textAlign: 'center', padding: '40px', color: '#64748b' }}>
+                  <td colSpan="8" style={{ textAlign: 'center', padding: '40px', color: '#64748b' }}>
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '10px' }}>
                       <RotateCw style={{ width: '18px', height: '18px', animation: 'spin 1s linear infinite' }} />
                       <span>Loading customers...</span>
@@ -1691,6 +1711,14 @@ function CustomersManagement({ initialFilter = 'all' }) {
               ) : paginatedCustomers.length > 0 ? (
                 paginatedCustomers.map((customer) => (
                   <tr key={customer._id}>
+                    <td style={{ textAlign: 'center' }}>
+                      <CheckboxColumnCell
+                        item={customer}
+                        getId={(c) => c.id || c._id}
+                        selectedIds={selectedIds}
+                        onRowChange={setSelectedIds}
+                      />
+                    </td>
                     <td style={{ textAlign: 'center', fontWeight: '500', color: '#64748b' }}>
                       {customer.serialNumber ?? '—'}
                     </td>
@@ -1805,7 +1833,7 @@ function CustomersManagement({ initialFilter = 'all' }) {
                 ))
               ) : (
                 <tr>
-                  <td colSpan="7" style={{ textAlign: 'center', padding: '32px', color: '#90a4ae' }}>
+                  <td colSpan="8" style={{ textAlign: 'center', padding: '32px', color: '#90a4ae' }}>
                     {fetchError ? 'Customers could not be loaded. Please retry.' : 'No customers found matching criteria.'}
                   </td>
                 </tr>
@@ -1814,40 +1842,29 @@ function CustomersManagement({ initialFilter = 'all' }) {
           </table>
         </div>
 
-        {/* Footer Entries and Pagination */}
-        <div className="offers-table-footer">
-          <div className="footer-entries-text">
-            Showing {Math.min(startIndex + 1, totalItems)} to {Math.min(startIndex + pageLimit, totalItems)} of {totalItems} Entries
-          </div>
-          <div className="offers-pagination">
-            <button 
-              className="pag-btn" 
-              onClick={() => displayedPage > 1 && setCurrentPage(displayedPage - 1)}
-              disabled={loading || displayedPage <= 1}
-              style={{ opacity: loading || displayedPage <= 1 ? 0.5 : 1, cursor: loading || displayedPage <= 1 ? 'not-allowed' : 'pointer' }}
-            >
-              &lt;
-            </button>
-            {Array.from({ length: totalPages }, (_, i) => i + 1).map((pageNum) => (
-              <button 
-                key={pageNum}
-                className={`pag-btn ${displayedPage === pageNum ? 'active' : ''}`}
-                onClick={() => setCurrentPage(pageNum)}
-                disabled={loading}
-              >
-                {pageNum}
-              </button>
-            ))}
-            <button 
-              className="pag-btn" 
-              onClick={() => displayedPage < totalPages && setCurrentPage(displayedPage + 1)}
-              disabled={loading || displayedPage >= totalPages}
-              style={{ opacity: loading || displayedPage >= totalPages ? 0.5 : 1, cursor: loading || displayedPage >= totalPages ? 'not-allowed' : 'pointer' }}
-            >
-              &gt;
-            </button>
-          </div>
-        </div>
+        <RecordListControls
+          items={customersList}
+          getId={(c) => c.id || c._id}
+          selectedIds={selectedIds}
+          page={displayedPage}
+          totalPages={totalPages}
+          totalItems={totalItems}
+          limit={pageLimit}
+          onPageChange={(nextPage) => {
+            setSelectedIds(new Set())
+            setCurrentPage(nextPage)
+          }}
+          onLimitChange={(val) => {
+            setSelectedIds(new Set())
+            setItemsPerPage(val)
+            setCurrentPage(1)
+          }}
+          onDeleteSelected={handleBulkDelete}
+          loading={loading}
+          labelPlural="customers"
+          deleteConfirmTitle="Delete Selected Customers"
+          deleteConfirmSubtitle={(count) => `Are you sure you want to delete ${count} customer${count === 1 ? '' : 's'}?`}
+        />
       </div>
 
       {/* Edit Customer Modal Overlay */}

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Image, Layers, Plus, Search, Pencil, Trash2, X, Upload, ExternalLink, CalendarDays } from 'lucide-react'
 import { createSuperAdminBanner, deleteSuperAdminBanner, getAllCategories, getSuperAdminBanners, updateSuperAdminBanner, updateSuperAdminBannerStatus } from '../services/superAdminService'
+import { CheckboxColumnHeader, CheckboxColumnCell, RecordListControls } from '../components/RecordListControls'
 import './BannerManagement.css'
 
 const blankBanner = { title: '', type: 'HOME', categoryId: '', category: '', order: 1, status: 'INACTIVE', startDate: '', endDate: '', url: '', image: '', imageFile: null }
@@ -59,6 +60,15 @@ export default function BannerManagement() {
   const [busyId, setBusyId] = useState(null)
   const [error, setError] = useState('')
   const loadSeqRef = useRef(0)
+  const [selectedIds, setSelectedIds] = useState(new Set())
+  const [currentPage, setCurrentPage] = useState(1)
+  const [itemsPerPage, setItemsPerPage] = useState(10)
+
+  // Clear selection when the listed data changes (section, search, or page size)
+  useEffect(() => {
+    setSelectedIds(new Set())
+    setCurrentPage(1)
+  }, [section, query, itemsPerPage])
 
   const categoryNameMap = useMemo(() => {
     const map = new Map()
@@ -171,6 +181,33 @@ export default function BannerManagement() {
     finally { setBusyId(null) }
   }
 
+  const handleSelectAll = (next) => setSelectedIds(next)
+  const handleRowSelect = (next) => setSelectedIds(next)
+
+  const handleBulkDelete = async (ids) => {
+    setError('')
+    let failed = 0
+    for (const id of ids) {
+      try { await deleteSuperAdminBanner(id) } catch { failed++ }
+    }
+    if (failed) { setError(`Failed to delete ${failed} banner(s).`); await loadBanners(); return }
+    setSelectedIds(new Set())
+    await loadBanners()
+  }
+
+  const handleBulkStatusChange = async (status) => {
+    const ids = paginatedListings.filter(b => selectedIds.has(String(b.id))).map(b => b.id)
+    if (!ids.length) return
+    setError('')
+    let failed = 0
+    for (const id of ids) {
+      try { await updateSuperAdminBannerStatus(id, { status }) } catch { failed++ }
+    }
+    if (failed) { setError(`Failed to update ${failed} banner(s).`); await loadBanners(); return }
+    setSelectedIds(new Set())
+    await loadBanners()
+  }
+
   const resolvedBanners = useMemo(() => (
     banners.map(b => ({
       ...b,
@@ -189,6 +226,13 @@ export default function BannerManagement() {
       return titleText.includes(q) || categoryText.includes(q) || urlText.includes(q) || statusText.includes(q)
     })
   }, [resolvedBanners, section, query])
+
+  const paginatedListings = useMemo(() => {
+    const limit = Number(itemsPerPage) || 10
+    const start = (currentPage - 1) * limit
+    return listed.slice(start, start + limit)
+  }, [listed, currentPage, itemsPerPage])
+
   const active = summary?.active ?? summary?.activeBanners ?? resolvedBanners.filter(b => b.status === 'ACTIVE').length
   const total = summary?.total ?? summary?.totalBanners ?? resolvedBanners.length
   const inactive = summary?.inactive ?? summary?.inactiveBanners ?? Math.max(0, total - active)
@@ -209,6 +253,9 @@ export default function BannerManagement() {
           <table className="admins-table banner-table">
             <thead>
               <tr>
+                <th style={{ width: '44px', textAlign: 'center', paddingTop: '12px', paddingBottom: '12px' }}>
+                  <CheckboxColumnHeader items={paginatedListings} getId={(b) => b.id} selectedIds={selectedIds} onSelectAll={handleSelectAll} selectAllLabel='Select All' />
+                </th>
                 <th style={{ width: '70px', textAlign: 'center' }}>Sr.No.</th>
                 <th style={{ width: '130px' }}>Banner</th>
                 <th>Banner Info</th>
@@ -222,14 +269,15 @@ export default function BannerManagement() {
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan="8" className="banner-table-empty">
+                  <td colSpan="9" className="banner-table-empty">
                     Loading banners…
                   </td>
                 </tr>
-              ) : listed.length > 0 ? (
-                listed.map((b, idx) => (
+              ) : paginatedListings.length > 0 ? (
+                paginatedListings.map((b, idx) => (
                   <tr key={b.id}>
-                    <td style={{ textAlign: 'center', fontWeight: 500 }}>{idx + 1}</td>
+                    <td style={{ textAlign: 'center' }}><CheckboxColumnCell item={b} getId={(b) => b.id} selectedIds={selectedIds} onRowChange={handleRowSelect} /></td>
+                    <td style={{ textAlign: 'center', fontWeight: 500 }}>{(currentPage - 1) * itemsPerPage + idx + 1}</td>
                     <td>
                       <button
                         type="button"
@@ -295,13 +343,34 @@ export default function BannerManagement() {
                 ))
               ) : (
                 <tr>
-                  <td colSpan="8" className="banner-table-empty">
+                  <td colSpan="9" className="banner-table-empty">
                     No {section.toLowerCase()} banners found. Add a banner to get started.
                   </td>
                 </tr>
               )}
             </tbody>
           </table>
+          <RecordListControls
+            items={paginatedListings}
+            getId={(b) => b.id}
+            selectedIds={selectedIds}
+            page={currentPage}
+            totalPages={Math.ceil(total / itemsPerPage) || 1}
+            totalItems={total}
+            limit={itemsPerPage}
+            onPageChange={setCurrentPage}
+            onLimitChange={setItemsPerPage}
+            onDeleteSelected={handleBulkDelete}
+            onActivate={(ids) => handleBulkStatusChange('ACTIVE')}
+            onDeactivate={(ids) => handleBulkStatusChange('INACTIVE')}
+            showActivate={true}
+            showDeactivate={true}
+            showDelete={true}
+            loading={loading}
+            labelPlural="banners"
+            deleteConfirmTitle="Delete Selected Banners"
+            deleteConfirmSubtitle={(count) => `Permanently delete ${count} selected banner${count === 1 ? '' : 's'}? This cannot be undone.`}
+          />
         </div>
       </div>
     </section>

@@ -21,6 +21,7 @@ import {
   deleteCommission,
   getAllCategories,
 } from '../services/superAdminService'
+import { CheckboxColumnHeader, CheckboxColumnCell, RecordListControls } from '../components/RecordListControls'
 import './CommissionManagement.css'
 
 /* ─────────────────────────────────────────
@@ -68,7 +69,8 @@ function CommissionManagement() {
 
   // Pagination state from API
   const [currentPage, setCurrentPage] = useState(1)
-  const itemsPerPage = 10
+  const [itemsPerPage, setItemsPerPage] = useState(10)
+  const [selectedIds, setSelectedIds] = useState(new Set())
   const [paginationInfo, setPaginationInfo] = useState({
     total: 0,
     page: 1,
@@ -301,6 +303,11 @@ function CommissionManagement() {
   useEffect(() => {
     setCurrentPage(1)
   }, [searchQuery, statusFilter])
+
+  // Clear selection when navigating pages
+  useEffect(() => {
+    setSelectedIds(new Set())
+  }, [currentPage])
 
   useEffect(() => {
     fetchCommissions()
@@ -535,6 +542,24 @@ function CommissionManagement() {
     }
   }
 
+  const handleSelectAll = (next) => setSelectedIds(next)
+  const handleRowSelect = (next) => setSelectedIds(next)
+
+  const handleBulkDelete = async (ids) => {
+    setDeleteError(null)
+    let failed = 0
+    for (const id of ids) {
+      try {
+        if (String(id).startsWith('temp-')) continue
+        await deleteCommission(id)
+      } catch { failed++ }
+    }
+    if (failed) { setDeleteError(`Failed to delete ${failed} commission(s).`); fetchCommissions(); return }
+    setSelectedIds(new Set())
+    fetchCommissions()
+    showToast('Selected commission(s) deleted successfully.', 'success')
+  }
+
   // Filtering (Search query & status if filtering client-side)
   const filteredList = commissionsList.filter((item) => {
     const q = searchQuery.toLowerCase().trim()
@@ -666,6 +691,9 @@ function CommissionManagement() {
           <table className="admins-table commission-table">
             <thead>
               <tr>
+                <th style={{ width: '44px', textAlign: 'center' }}>
+                  <CheckboxColumnHeader items={displayList} getId={(item) => item._id || item.id} selectedIds={selectedIds} onSelectAll={handleSelectAll} selectAllLabel='Select All' />
+                </th>
                 <th style={{ width: '70px' }}>Sr.No.</th>
                 <th>Category</th>
                 <th style={{ width: '90px' }}>Rate</th>
@@ -679,7 +707,7 @@ function CommissionManagement() {
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan="8" style={{ textAlign: 'center', padding: '48px 24px' }}>
+                  <td colSpan="9" style={{ textAlign: 'center', padding: '48px 24px' }}>
                     <div className="commission-loading-state">
                       <RotateCw className="spin-icon" style={{ width: '24px', height: '24px', color: 'var(--primary-color, #8b5cf6)' }} />
                       <span>Loading live commission data...</span>
@@ -695,6 +723,7 @@ function CommissionManagement() {
 
                   return (
                     <tr key={item._id || item.id || idx}>
+                      <td style={{ textAlign: 'center' }}><CheckboxColumnCell item={item} getId={(it) => it._id || it.id} selectedIds={selectedIds} onRowChange={handleRowSelect} /></td>
                       <td style={{ fontWeight: '500' }}>{item.srNo || idx + 1}</td>
                       <td style={{ fontWeight: '600', color: 'var(--text-dark)' }}>{item.category}</td>
                       <td style={{ fontWeight: '600', color: 'var(--primary-dark, #6d28d9)' }}>{item.rate}</td>
@@ -761,7 +790,7 @@ function CommissionManagement() {
                 })
               ) : (
                 <tr>
-                  <td colSpan="8" style={{ textAlign: 'center', padding: '40px 24px', color: '#90a4ae' }}>
+                  <td colSpan="9" style={{ textAlign: 'center', padding: '40px 24px', color: '#90a4ae' }}>
                     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px' }}>
                       <AlertCircle style={{ width: '28px', height: '28px', color: '#b0bec5' }} />
                       <span style={{ fontSize: '14px', fontWeight: '600' }}>No commission records found.</span>
@@ -774,49 +803,25 @@ function CommissionManagement() {
           </table>
         </div>
 
-        {/* Footer Entries and Pagination */}
-        <div className="offers-table-footer">
-          <span className="footer-entries-text">
-            Showing {displayList.length > 0 ? (currentPage - 1) * itemsPerPage + 1 : 0} to{' '}
-            {Math.min(currentPage * itemsPerPage, totalItems)} of {totalItems} Entries
-          </span>
-          <div className="offers-pagination">
-            <button
-              className="pag-btn prev"
-              onClick={handlePrevPage}
-              disabled={currentPage === 1 || loading}
-              style={{
-                opacity: currentPage === 1 || loading ? 0.5 : 1,
-                cursor: currentPage === 1 || loading ? 'not-allowed' : 'pointer',
-              }}
-              aria-label="Previous page"
-            >
-              <ChevronLeft style={{ width: '16px', height: '16px' }} />
-            </button>
-            {Array.from({ length: totalPages }, (_, idx) => idx + 1).map((pageNum) => (
-              <button
-                key={pageNum}
-                className={`pag-btn ${currentPage === pageNum ? 'active' : ''}`}
-                onClick={() => setCurrentPage(pageNum)}
-                disabled={loading}
-              >
-                {pageNum}
-              </button>
-            ))}
-            <button
-              className="pag-btn next"
-              onClick={handleNextPage}
-              disabled={currentPage === totalPages || loading}
-              style={{
-                opacity: currentPage === totalPages || loading ? 0.5 : 1,
-                cursor: currentPage === totalPages || loading ? 'not-allowed' : 'pointer',
-              }}
-              aria-label="Next page"
-            >
-              <ChevronRight style={{ width: '16px', height: '16px' }} />
-            </button>
-          </div>
-        </div>
+        <RecordListControls
+          items={displayList}
+          getId={(item) => item._id || item.id}
+          selectedIds={selectedIds}
+          page={currentPage}
+          totalPages={paginationInfo.totalPages || 1}
+          totalItems={paginationInfo.total || 0}
+          limit={itemsPerPage}
+          onPageChange={setCurrentPage}
+          onLimitChange={(val) => { setItemsPerPage(val); setCurrentPage(1) }}
+          onDeleteSelected={handleBulkDelete}
+          showActivate={false}
+          showDeactivate={false}
+          showDelete={true}
+          loading={loading}
+          labelPlural="commissions"
+          deleteConfirmTitle="Delete Selected Commissions"
+          deleteConfirmSubtitle={(count) => `Delete ${count} selected commission${count === 1 ? '' : 's'}? This cannot be undone.`}
+        />
       </div>
 
       {/* Toast Notification */}

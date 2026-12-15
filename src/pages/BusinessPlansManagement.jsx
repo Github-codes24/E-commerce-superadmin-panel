@@ -25,6 +25,7 @@ import {
   deleteVendorBusinessPlan,
   updateVendorBusinessPlanStatus
 } from '../services/superAdminService'
+import { CheckboxColumnHeader, CheckboxColumnCell, RecordListControls } from '../components/RecordListControls'
 import './BusinessPlansManagement.css'
 
 const QUICK_FEATURE_PRESETS = [
@@ -101,7 +102,8 @@ export default function BusinessPlansManagement({ onNavigate }) {
   const [summary, setSummary] = useState(null)
   const [pagination, setPagination] = useState({ page: 1, limit: 10, total: 0, totalPages: 0 })
   const [currentPage, setCurrentPage] = useState(1)
-  const itemsPerPage = 10
+  const [itemsPerPage, setItemsPerPage] = useState(10)
+  const [selectedIds, setSelectedIds] = useState(new Set())
 
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
@@ -195,6 +197,11 @@ export default function BusinessPlansManagement({ onNavigate }) {
   useEffect(() => {
     fetchPlans()
   }, [fetchPlans])
+
+  // Clear selection when navigating pages
+  useEffect(() => {
+    setSelectedIds(new Set())
+  }, [currentPage])
 
   const filteredPlans = useMemo(() => {
     const query = searchQuery.trim().toLowerCase()
@@ -470,6 +477,33 @@ export default function BusinessPlansManagement({ onNavigate }) {
     } catch (err) {
       showAlert('Could not delete plan: ' + (err?.response?.data?.message || err?.message), 'error')
     }
+  }
+
+  const handleSelectAll = (next) => setSelectedIds(next)
+  const handleRowSelect = (next) => setSelectedIds(next)
+
+  const handleBulkDelete = async (ids) => {
+    let failed = 0
+    for (const id of ids) {
+      try { await deleteVendorBusinessPlan(id) } catch { failed++ }
+    }
+    if (failed) { showAlert(`Failed to delete ${failed} plan(s).`, 'error'); await fetchPlans(); return }
+    setSelectedIds(new Set())
+    await fetchPlans()
+    showAlert('Selected plan(s) deleted successfully.', 'success')
+  }
+
+  const handleBulkStatusChange = async (isActive) => {
+    const ids = filteredPlans.filter(p => selectedIds.has(String(p._id || p.id))).map(p => p._id || p.id)
+    if (!ids.length) return
+    let failed = 0
+    for (const id of ids) {
+      try { await updateVendorBusinessPlanStatus(id, isActive) } catch { failed++ }
+    }
+    if (failed) { showAlert(`Failed to update ${failed} plan(s).`, 'error'); await fetchPlans(); return }
+    setSelectedIds(new Set())
+    await fetchPlans()
+    showAlert(isActive ? 'Selected plan(s) activated.' : 'Selected plan(s) deactivated.', 'success')
   }
 
   return (
@@ -786,6 +820,9 @@ export default function BusinessPlansManagement({ onNavigate }) {
           <table className="plans-table">
             <thead>
               <tr>
+                <th style={{ width: '44px', textAlign: 'center' }}>
+                  <CheckboxColumnHeader items={filteredPlans} getId={(p) => p._id || p.id} selectedIds={selectedIds} onSelectAll={handleSelectAll} selectAllLabel='Select All' />
+                </th>
                 <th>Plan Name & Key</th>
                 <th>Billing Cycle</th>
                 <th>Price</th>
@@ -800,6 +837,7 @@ export default function BusinessPlansManagement({ onNavigate }) {
             <tbody>
               {filteredPlans.map((plan, planIndex) => (
                 <tr key={`plan-row-${planIndex}-${plan._id || plan.id || ''}`}>
+                  <td style={{ textAlign: 'center' }}><CheckboxColumnCell item={plan} getId={(p) => p._id || p.id} selectedIds={selectedIds} onRowChange={handleRowSelect} /></td>
                   <td>
                     <div className="table-plan-title">{plan.name}</div>
                     <span className="table-plan-key">{plan.planKey} • {plan.durationDays} Days</span>
@@ -863,30 +901,28 @@ export default function BusinessPlansManagement({ onNavigate }) {
         </div>
       )}
 
-      {!loading && !fetchError && pagination.totalPages > 1 && (
-        <div className="business-plans-pagination">
-          <span>
-            Showing {pagination.total === 0 ? 0 : (pagination.page - 1) * pagination.limit + 1} to{' '}
-            {Math.min(pagination.page * pagination.limit, pagination.total)} of {pagination.total} plans
-          </span>
-          <div className="business-plans-pagination-controls">
-            <button
-              type="button"
-              onClick={() => setCurrentPage(pagination.page - 1)}
-              disabled={loading || pagination.page <= 1}
-            >
-              Previous
-            </button>
-            <span>Page {pagination.page} of {pagination.totalPages}</span>
-            <button
-              type="button"
-              onClick={() => setCurrentPage(pagination.page + 1)}
-              disabled={loading || pagination.page >= pagination.totalPages}
-            >
-              Next
-            </button>
-          </div>
-        </div>
+      {!loading && !fetchError && (
+        <RecordListControls
+          items={filteredPlans}
+          getId={(p) => p._id || p.id}
+          selectedIds={selectedIds}
+          page={currentPage}
+          totalPages={pagination.totalPages || 1}
+          totalItems={pagination.total || 0}
+          limit={itemsPerPage}
+          onPageChange={setCurrentPage}
+          onLimitChange={(val) => { setItemsPerPage(val); setCurrentPage(1) }}
+          onDeleteSelected={handleBulkDelete}
+          onActivate={(ids) => handleBulkStatusChange(true)}
+          onDeactivate={(ids) => handleBulkStatusChange(false)}
+          showActivate={true}
+          showDeactivate={true}
+          showDelete={true}
+          loading={loading || refreshing}
+          labelPlural="plans"
+          deleteConfirmTitle="Delete Selected Plans"
+          deleteConfirmSubtitle={(count) => `Delete ${count} selected plan${count === 1 ? '' : 's'}? This cannot be undone.`}
+        />
       )}
 
       {/* CREATE / EDIT PLAN MODAL */}

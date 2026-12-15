@@ -534,6 +534,10 @@ function OffersCoupons() {
         ? isSpecialOfferItem({ isExclusive: dataObj.isExclusive })
         : item.isExclusive
 
+      const prevWasActive = isCurrentlyActive
+      const nextIsActive = finalStatusText === 'Active'
+      const statusDelta = prevWasActive === nextIsActive ? 0 : (nextIsActive ? 1 : -1)
+
       if (isOffer) {
         setOffersList((prev) => {
           const next = prev.map((o) =>
@@ -543,6 +547,20 @@ function OffersCoupons() {
           )
           return next
         })
+        if (response?.summary && typeof response.summary === 'object') {
+          setOffersSummary(response.summary)
+        } else if (statusDelta !== 0) {
+          setOffersSummary((prev) => {
+            if (!prev || typeof prev !== 'object') return prev
+            return {
+              ...prev,
+              ...(typeof prev.activeOffers === 'number' ? { activeOffers: Math.max(0, prev.activeOffers + statusDelta) } : {}),
+              ...(finalExclusive && typeof prev.activeExclusiveOffers === 'number'
+                ? { activeExclusiveOffers: Math.max(0, prev.activeExclusiveOffers + statusDelta) }
+                : {}),
+            }
+          })
+        }
         if (viewedOffer && (viewedOffer._id === itemId || viewedOffer.id === itemId)) {
           setViewedOffer((prev) => ({ ...prev, status: finalStatusText, isExclusive: finalExclusive }))
         }
@@ -552,6 +570,17 @@ function OffersCoupons() {
             (c._id === itemId || c.id === itemId) ? { ...c, status: finalStatusText } : c
           )
         )
+        if (response?.summary && typeof response.summary === 'object') {
+          setOffersSummary(response.summary)
+        } else if (statusDelta !== 0) {
+          setOffersSummary((prev) => {
+            if (!prev || typeof prev !== 'object') return prev
+            return {
+              ...prev,
+              ...(typeof prev.activeCoupons === 'number' ? { activeCoupons: Math.max(0, prev.activeCoupons + statusDelta) } : {}),
+            }
+          })
+        }
         if (viewedCoupon && (viewedCoupon._id === itemId || viewedCoupon.id === itemId)) {
           setViewedCoupon((prev) => ({ ...prev, status: finalStatusText }))
         }

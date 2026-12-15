@@ -1,8 +1,9 @@
 import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react'
 import { LayoutGrid, Eye, Edit, Trash2, Search, ArrowLeft, Upload, Plus, X, ChevronLeft, ChevronRight, ChevronDown, Palette, Calendar, Layers, Tag, Package, CheckCircle2, RotateCw, Mail, Phone, AlertCircle, Check, Maximize2, ZoomIn, ZoomOut, Star, ThumbsUp, MessageSquare, Filter, Sparkles, Truck, Clock, DollarSign, EyeOff, Share2 } from 'lucide-react'
-import { getAllProducts, getProductById, approveProduct, rejectProduct, createProduct, updateProduct, deleteProduct, updateProductStatus, getAllCategories, createCategory, getAllVendors } from '../services/superAdminService'
+import { getAllProducts, getProductById, approveProduct, rejectProduct, createProduct, updateProduct, deleteProduct, updateProductStatus, getAllCategories, getSuperAdminParentCategories, getSuperAdminParentCategorySubcategories, getSuperAdminMainCategorySubcategories, createCategory, getAllVendors } from '../services/superAdminService'
 import { uploadFileToS3 } from '../services/s3Service'
 import './ProductManagement.css'
+import { CheckboxColumnHeader, CheckboxColumnCell, RecordListControls } from '../components/RecordListControls'
 
 // Helper for local persistence of custom created / edited products
 const getStoredCustomProducts = () => {
@@ -1357,6 +1358,53 @@ export const validateCategory = (category) => {
   return ''
 }
 
+// Validation helper for Parent Category
+export const validateParentCategory = (parentCategoryId) => {
+  if (!parentCategoryId || !parentCategoryId.toString().trim()) {
+    return 'Please select a Parent Category.'
+  }
+  return ''
+}
+
+// Validation helper for Subcategory
+export const validateSubCategory = (subCategoryId) => {
+  if (!subCategoryId || !subCategoryId.toString().trim()) {
+    return 'Please select a Subcategory.'
+  }
+  return ''
+}
+
+const extractRefId = (val) => {
+  if (!val) return ''
+  if (typeof val === 'object') return String(val._id || val.id || '')
+  return String(val)
+}
+
+const extractTaxonomyList = (res, primaryKey) => {
+  if (Array.isArray(res)) return res
+  const candidates = [
+    res?.[primaryKey],
+    res?.data?.[primaryKey],
+    res?.message?.[primaryKey],
+    res?.subcategories,
+    res?.subCategories,
+    res?.parentCategories,
+    res?.data?.subcategories,
+    res?.data?.subCategories,
+    res?.data?.parentCategories,
+    res?.data?.items,
+    res?.data?.results,
+    res?.data?.data,
+    res?.data,
+    res?.message?.data?.[primaryKey],
+    res?.message?.data?.items,
+    res?.message?.data,
+    res?.message?.items,
+    res?.message
+  ]
+  return candidates.find(Array.isArray) || []
+}
+
 // Validation helper for Tags
 export const validateTags = (tag) => {
   if (!tag || !tag.toString().trim()) {
@@ -1496,6 +1544,8 @@ function ProductManagement() {
   const productsRequestRef = useRef(0)
   const productStatsRequestRef = useRef(0)
   const productViewRequestRef = useRef(0)
+  const parentFetchSeqRef = useRef(0)
+  const subFetchSeqRef = useRef(0)
 
   // Helper to get backend base URL for relative image paths
   // Helper to get backend base URL for relative image paths
@@ -1640,6 +1690,20 @@ function ProductManagement() {
       ? product.categoryId
       : (typeof product.category === 'object' && product.category !== null ? product.category : null)
     const resolvedCatId = categoryObj?._id || categoryObj?.id || (typeof product.categoryId === 'string' ? product.categoryId : '')
+    const resolvedParentCategoryId = extractRefId(product.parentCategoryId || product.parentCategory)
+    const resolvedParentCategoryName =
+      (typeof product.parentCategoryId === 'object' && product.parentCategoryId !== null ? product.parentCategoryId.name || product.parentCategoryId.categoryName : '') ||
+      (typeof product.parentCategory === 'object' && product.parentCategory !== null ? product.parentCategory.name || product.parentCategory.categoryName : '') ||
+      product.parentCategoryName ||
+      ''
+    const resolvedSubCategoryId = extractRefId(product.subCategoryId || product.subcategoryId || product.subCategory || product.subcategory)
+    const resolvedSubCategoryName =
+      (typeof product.subCategoryId === 'object' && product.subCategoryId !== null ? product.subCategoryId.name || product.subCategoryId.subcategoryName : '') ||
+      (typeof product.subcategoryId === 'object' && product.subcategoryId !== null ? product.subcategoryId.name || product.subcategoryId.subcategoryName : '') ||
+      (typeof product.subCategory === 'object' && product.subCategory !== null ? product.subCategory.name || product.subCategory.subcategoryName : '') ||
+      product.subCategoryName ||
+      product.subcategoryName ||
+      ''
     const categoryName =
       categoryObj?.name ||
       categoryObj?.categoryName ||
@@ -1689,6 +1753,10 @@ function ProductManagement() {
       category: categoryName,
       categoryName,
       categoryRefId: resolvedCatId,
+      parentCategoryId: resolvedParentCategoryId,
+      parentCategoryName: resolvedParentCategoryName,
+      subCategoryId: resolvedSubCategoryId,
+      subCategoryName: resolvedSubCategoryName,
       vendor: vendorName,
       vendorName,
       status,
@@ -1769,7 +1837,89 @@ function ProductManagement() {
 
   // Backend categories and vendors live state
   const [backendCategories, setBackendCategories] = useState([])
+  const [parentCategories, setParentCategories] = useState([])
+  const [subcategories, setSubcategories] = useState([])
+  const [parentCategoriesLoading, setParentCategoriesLoading] = useState(false)
+  const [subcategoriesLoading, setSubcategoriesLoading] = useState(false)
+  const [taxonomyError, setTaxonomyError] = useState('')
   const [backendVendors, setBackendVendors] = useState([])
+
+  const fetchParentCategoriesForMain = useCallback(async (mainCategoryId) => {
+    const seq = ++parentFetchSeqRef.current
+    if (!mainCategoryId || !/^[0-9a-fA-F]{24}$/.test(String(mainCategoryId))) {
+      setParentCategories([])
+      setSubcategories([])
+      setParentCategoriesLoading(false)
+      return []
+    }
+
+    setParentCategoriesLoading(true)
+    setTaxonomyError('')
+    try {
+      const res = await getSuperAdminParentCategories(mainCategoryId, { page: 1, limit: 200 })
+      if (seq !== parentFetchSeqRef.current) return []
+      const list = extractTaxonomyList(res, 'parentCategories')
+        .filter(item => item && item.isDeleted !== true && (item._id || item.id))
+      setParentCategories(list)
+      return list
+    } catch (err) {
+      if (seq !== parentFetchSeqRef.current) return []
+      console.warn('Could not fetch parent categories for main category:', err)
+      setParentCategories([])
+      setTaxonomyError(err?.response?.data?.message || err?.message || 'Failed to load parent categories.')
+      return []
+    } finally {
+      if (seq === parentFetchSeqRef.current) {
+        setParentCategoriesLoading(false)
+      }
+    }
+  }, [])
+
+  const fetchSubcategoriesForParent = useCallback(async (parentCategoryId, mainCategoryId = '') => {
+    const seq = ++subFetchSeqRef.current
+    if (!parentCategoryId || !/^[0-9a-fA-F]{24}$/.test(String(parentCategoryId))) {
+      setSubcategories([])
+      setSubcategoriesLoading(false)
+      return []
+    }
+
+    setSubcategoriesLoading(true)
+    setTaxonomyError('')
+    try {
+      let list = []
+      try {
+        const res = await getSuperAdminParentCategorySubcategories(parentCategoryId, { page: 1, limit: 200 })
+        list = extractTaxonomyList(res, 'subcategories')
+      } catch (err) {
+        if (err?.response?.status === 404 && mainCategoryId && /^[0-9a-fA-F]{24}$/.test(String(mainCategoryId))) {
+          const fallbackRes = await getSuperAdminMainCategorySubcategories(mainCategoryId, { page: 1, limit: 200 })
+          list = extractTaxonomyList(fallbackRes, 'subcategories')
+        } else {
+          throw err
+        }
+      }
+
+      if (seq !== subFetchSeqRef.current) return []
+
+      const filtered = list.filter(item => {
+        if (!item || item.isDeleted === true || !(item._id || item.id)) return false
+        const itemParentId = extractRefId(item.parentCategoryId || item.parentCategory)
+        return !itemParentId || itemParentId === String(parentCategoryId)
+      })
+      setSubcategories(filtered)
+      return filtered
+    } catch (err) {
+      if (seq !== subFetchSeqRef.current) return []
+      console.warn('Could not fetch subcategories for parent category:', err)
+      setSubcategories([])
+      setTaxonomyError(err?.response?.data?.message || err?.message || 'Failed to load subcategories.')
+      return []
+    } finally {
+      if (seq === subFetchSeqRef.current) {
+        setSubcategoriesLoading(false)
+      }
+    }
+  }, [])
 
   // Fetch all categories from backend API
   const fetchCategories = async () => {
@@ -2296,7 +2446,8 @@ function ProductManagement() {
 
   // Pagination state
   const [currentPage, setCurrentPage] = useState(1)
-  const itemsPerPage = 10
+  const [itemsPerPage, setItemsPerPage] = useState(10)
+  const [selectedIds, setSelectedIds] = useState(new Set())
 
   const fetchProducts = useCallback(async (requestedPage = currentPage) => {
     const requestId = ++productsRequestRef.current
@@ -2451,6 +2602,8 @@ function ProductManagement() {
     sku: '',
     category: '',
     categoryId: '',
+    parentCategoryId: '',
+    subCategoryId: '',
     vendor: '',
     vendorId: '',
     desc: '',
@@ -2474,6 +2627,8 @@ function ProductManagement() {
     discountPrice: '',
     stock: '',
     category: '',
+    parentCategoryId: '',
+    subCategoryId: '',
     tag: '',
     returnPolicy: '',
     desc: ''
@@ -2572,6 +2727,13 @@ function ProductManagement() {
 
   // Reset form inputs
   const handleResetForm = () => {
+    parentFetchSeqRef.current += 1
+    subFetchSeqRef.current += 1
+    setParentCategories([])
+    setSubcategories([])
+    setParentCategoriesLoading(false)
+    setSubcategoriesLoading(false)
+    setTaxonomyError('')
     setFormData({
       name: '',
       brand: '',
@@ -2582,6 +2744,8 @@ function ProductManagement() {
       sku: '',
       category: '',
       categoryId: '',
+      parentCategoryId: '',
+      subCategoryId: '',
       vendor: '',
       vendorId: '',
       desc: '',
@@ -2603,6 +2767,8 @@ function ProductManagement() {
       discountPrice: '',
       stock: '',
       category: '',
+      parentCategoryId: '',
+      subCategoryId: '',
       tag: '',
       returnPolicy: '',
       desc: ''
@@ -2701,14 +2867,53 @@ function ProductManagement() {
     setFormData(prev => ({
       ...prev,
       category: selectedName,
-      categoryId: effectiveCatId || ''
+      categoryId: effectiveCatId || '',
+      parentCategoryId: '',
+      subCategoryId: ''
     }))
-    if (fieldErrors.category) {
-      setFieldErrors(prev => ({ ...prev, category: validateCategory(selectedName) }))
-    }
+    setSubcategories([])
+    setFieldErrors(prev => ({
+      ...prev,
+      category: prev.category ? validateCategory(selectedName) : prev.category,
+      parentCategoryId: '',
+      subCategoryId: ''
+    }))
+    fetchParentCategoriesForMain(effectiveCatId || '')
   }
   const handleCategoryBlur = () => {
     setFieldErrors(prev => ({ ...prev, category: validateCategory(formData.category) }))
+  }
+
+  const handleParentCategoryChange = (e) => {
+    const selectedParentId = e.target.value
+    setFormData(prev => ({
+      ...prev,
+      parentCategoryId: selectedParentId,
+      subCategoryId: ''
+    }))
+    setFieldErrors(prev => ({
+      ...prev,
+      parentCategoryId: prev.parentCategoryId ? validateParentCategory(selectedParentId) : '',
+      subCategoryId: ''
+    }))
+    fetchSubcategoriesForParent(selectedParentId, formData.categoryId)
+  }
+  const handleParentCategoryBlur = () => {
+    setFieldErrors(prev => ({ ...prev, parentCategoryId: validateParentCategory(formData.parentCategoryId) }))
+  }
+
+  const handleSubCategoryChange = (e) => {
+    const selectedSubId = e.target.value
+    setFormData(prev => ({
+      ...prev,
+      subCategoryId: selectedSubId
+    }))
+    if (fieldErrors.subCategoryId) {
+      setFieldErrors(prev => ({ ...prev, subCategoryId: validateSubCategory(selectedSubId) }))
+    }
+  }
+  const handleSubCategoryBlur = () => {
+    setFieldErrors(prev => ({ ...prev, subCategoryId: validateSubCategory(formData.subCategoryId) }))
   }
 
   const handleTagChange = (e) => {
@@ -2762,6 +2967,8 @@ function ProductManagement() {
     const discErr = validateDiscountPrice(formData.discountPrice, formData.price)
     const stockErr = validateStock(formData.stock)
     const catErr = validateCategory(formData.category)
+    const parentCatErr = validateParentCategory(formData.parentCategoryId)
+    const subCatErr = validateSubCategory(formData.subCategoryId)
     const tagErr = validateTags(formData.tag)
     const returnErr = validateReturnPolicy(formData.returnPolicy)
     const descErr = validateDescription(formData.desc)
@@ -2779,6 +2986,8 @@ function ProductManagement() {
       discountPrice: discErr,
       stock: stockErr,
       category: catErr,
+      parentCategoryId: parentCatErr,
+      subCategoryId: subCatErr,
       tag: tagErr,
       returnPolicy: returnErr,
       desc: descErr
@@ -2846,6 +3055,12 @@ function ProductManagement() {
         }
         if (formData.categoryId) {
           updatePayload.categoryId = formData.categoryId
+        }
+        if (formData.parentCategoryId) {
+          updatePayload.parentCategoryId = formData.parentCategoryId
+        }
+        if (formData.subCategoryId) {
+          updatePayload.subCategoryId = formData.subCategoryId
         }
         if (formData.category) {
           updatePayload.category = formData.category
@@ -2981,6 +3196,9 @@ function ProductManagement() {
           }
         }
 
+        const targetParentCategoryId = String(formData.parentCategoryId || '').trim()
+        const targetSubCategoryId = String(formData.subCategoryId || '').trim()
+
         // 4. Build comprehensive Multipart FormData
         const fd = new FormData()
         // Name
@@ -3019,10 +3237,16 @@ function ProductManagement() {
           fd.append('description', formData.desc.trim())
           fd.append('desc', formData.desc.trim())
         }
-        // Category
+        // Category, Parent Category & Subcategory
         if (targetCategoryId) {
           fd.append('category', targetCategoryId)
           fd.append('categoryId', targetCategoryId)
+        }
+        if (targetParentCategoryId) {
+          fd.append('parentCategoryId', targetParentCategoryId)
+        }
+        if (targetSubCategoryId) {
+          fd.append('subCategoryId', targetSubCategoryId)
         }
         if (formData.category) {
           fd.append('categoryName', formData.category.trim())
@@ -3063,6 +3287,8 @@ function ProductManagement() {
           color: formData.color ? formData.color.trim() : undefined,
           category: targetCategoryId || formData.category,
           categoryId: targetCategoryId || formData.category,
+          parentCategoryId: targetParentCategoryId || undefined,
+          subCategoryId: targetSubCategoryId || undefined,
           categoryName: formData.category,
           vendor: targetVendorId || undefined,
           vendorId: targetVendorId || undefined,
@@ -3083,7 +3309,48 @@ function ProductManagement() {
           createdRes = await createProduct(fd, jsonPayload)
         } catch (apiErr) {
           console.error('Backend createProduct error:', apiErr)
-          const errorMsg = apiErr?.response?.data?.message || apiErr?.response?.data?.error || apiErr?.message || 'Failed to save product in database.'
+          const validationList = Array.isArray(apiErr?.response?.data?.data) ? apiErr.response.data.data : []
+          const apiFieldUpdates = {}
+          const validationMessages = []
+          const fieldKeyMap = {
+            categoryId: 'category',
+            category: 'category',
+            parentCategoryId: 'parentCategoryId',
+            subCategoryId: 'subCategoryId',
+            subcategoryId: 'subCategoryId',
+            productName: 'name',
+            name: 'name',
+            brandName: 'brand',
+            brand: 'brand',
+            price: 'price',
+            discountPrice: 'discountPrice',
+            stock: 'stock',
+            sku: 'sku',
+            color: 'color',
+            tag: 'tag',
+            tags: 'tag',
+            returnPolicy: 'returnPolicy',
+            description: 'desc',
+            desc: 'desc',
+            image: 'image',
+            images: 'image'
+          }
+          validationList.forEach(item => {
+            if (item && item.message) {
+              validationMessages.push(item.message)
+              const mappedKey = fieldKeyMap[item.field]
+              if (mappedKey && !apiFieldUpdates[mappedKey]) {
+                apiFieldUpdates[mappedKey] = item.message
+              }
+            }
+          })
+          if (Object.keys(apiFieldUpdates).length > 0) {
+            setFieldErrors(prev => ({ ...prev, ...apiFieldUpdates }))
+          }
+          const baseMsg = apiErr?.response?.data?.message || apiErr?.response?.data?.error || apiErr?.message || 'Failed to save product in database.'
+          const errorMsg = validationMessages.length > 0
+            ? `${baseMsg} ${validationMessages.join(' ')}`
+            : baseMsg
           setFormError(errorMsg)
           showToast(errorMsg, 'error')
           setFormLoading(false)
@@ -3173,7 +3440,7 @@ function ProductManagement() {
   }
 
   // Open Edit Mode
-  const handleOpenEdit = (product) => {
+  const handleOpenEdit = async (product) => {
     setEditingProduct(product)
     const stored = getStoredCustomProducts()
     const customMatch = stored.find(cp => (cp._id && String(cp._id) === String(product._id || product.id)) || (cp.id && String(cp.id) === String(product.id || product._id)))
@@ -3188,6 +3455,14 @@ function ProductManagement() {
 
     const fallbackSku = `${(product.brandName || product.brand || product.productName || product.name || 'SKU').replace(/[^a-zA-Z0-9]/g, '').slice(0, 3).toUpperCase()}-${String(product._id || product.id || Date.now()).slice(-4).toUpperCase()}`
 
+    const matchedBackendCat = backendCategories.find(c =>
+      (c.name && c.name.toLowerCase() === (product.category || '').toLowerCase()) ||
+      (c.categoryName && c.categoryName.toLowerCase() === (product.category || '').toLowerCase())
+    )
+    let resolvedCatId = extractRefId(product.categoryId || product.categoryRefId) || (matchedBackendCat?._id || matchedBackendCat?.id || '')
+    let resolvedParentId = extractRefId(product.parentCategoryId || product.parentCategory)
+    let resolvedSubId = extractRefId(product.subCategoryId || product.subcategoryId || product.subCategory || product.subcategory)
+
     setFormData({
       name: product.productName || product.name || '',
       brand: product.brandName || product.brand || '',
@@ -3197,7 +3472,9 @@ function ProductManagement() {
       stock: product.stock !== undefined ? product.stock.toString() : '',
       sku: effectiveSku || fallbackSku,
       category: product.category || '',
-      categoryId: product.categoryId?._id || product.categoryId || '',
+      categoryId: resolvedCatId,
+      parentCategoryId: resolvedParentId,
+      subCategoryId: resolvedSubId,
       vendor: product.vendor || '',
       vendorId: product.vendorId?._id || product.vendorId || '',
       desc: product.description || product.desc || '',
@@ -3209,6 +3486,7 @@ function ProductManagement() {
       imageFiles: []
     })
     setFormError('')
+    setTaxonomyError('')
     setFieldErrors({
       image: '',
       name: '',
@@ -3219,11 +3497,47 @@ function ProductManagement() {
       discountPrice: '',
       stock: '',
       category: '',
+      parentCategoryId: '',
+      subCategoryId: '',
       tag: '',
       returnPolicy: '',
       desc: ''
     })
     setIsAdding(true)
+
+    const prodId = product._id || product.id
+    if (typeof prodId === 'string' && /^[0-9a-fA-F]{24}$/.test(prodId) && (!resolvedCatId || !resolvedParentId || !resolvedSubId)) {
+      try {
+        const res = await getProductById(prodId)
+        const detail = res?.data?.product || res?.product || res?.data || res
+        if (detail && typeof detail === 'object') {
+          resolvedCatId = extractRefId(detail.categoryId || detail.category) || resolvedCatId
+          resolvedParentId = extractRefId(detail.parentCategoryId || detail.parentCategory) || resolvedParentId
+          resolvedSubId = extractRefId(detail.subCategoryId || detail.subcategoryId || detail.subCategory || detail.subcategory) || resolvedSubId
+          const detailCatName = detail.categoryId?.name || detail.categoryId?.categoryName || detail.categoryName || product.category || ''
+          setFormData(prev => ({
+            ...prev,
+            category: detailCatName || prev.category,
+            categoryId: resolvedCatId || prev.categoryId,
+            parentCategoryId: resolvedParentId || prev.parentCategoryId,
+            subCategoryId: resolvedSubId || prev.subCategoryId
+          }))
+        }
+      } catch (err) {
+        console.warn('Could not fetch product details for edit categories:', err)
+      }
+    }
+
+    if (resolvedCatId) {
+      await fetchParentCategoriesForMain(resolvedCatId)
+    } else {
+      setParentCategories([])
+    }
+    if (resolvedParentId) {
+      await fetchSubcategoriesForParent(resolvedParentId, resolvedCatId)
+    } else {
+      setSubcategories([])
+    }
   }
 
 
@@ -3257,6 +3571,25 @@ function ProductManagement() {
     } finally {
       setDeleteLoading(false)
     }
+  }
+
+  const handleBulkDelete = async (ids) => {
+    requireSuperAdminSession()
+    const storedCustom = getStoredCustomProducts()
+    const idSet = new Set(ids.map(String))
+    let remainingCustom = storedCustom
+    for (const id of ids) {
+      await deleteProduct(id)
+      remainingCustom = remainingCustom.filter(p => String(p.id || p._id) !== String(id))
+    }
+    saveCustomProducts(remainingCustom)
+    if (viewedProduct && idSet.has(String(viewedProduct.id || viewedProduct._id))) {
+      setViewedProduct(null)
+    }
+    setSelectedIds(new Set())
+    showToast('Selected products deleted successfully.', 'success')
+    await fetchProducts(currentPage)
+    await fetchUnfilteredProductStats()
   }
 
   // Toggle / Update Product Status (PATCH /api/superadmin/products/:id/status)
@@ -4788,6 +5121,82 @@ function ProductManagement() {
               )}
             </div>
 
+            {/* Parent Category Dropdown */}
+            <div className="form-field-item">
+              <label htmlFor="product-parent-category">Parent Category *</label>
+              <select
+                id="product-parent-category"
+                value={formData.parentCategoryId}
+                onChange={handleParentCategoryChange}
+                onBlur={handleParentCategoryBlur}
+                disabled={!formData.categoryId || parentCategoriesLoading}
+                className={fieldErrors.parentCategoryId ? 'input-error' : ''}
+              >
+                <option value="">
+                  {!formData.categoryId
+                    ? 'Select Category first'
+                    : (parentCategoriesLoading
+                      ? 'Loading parent categories...'
+                      : (parentCategories.length === 0 ? 'No parent categories found' : 'Select Parent Category'))}
+                </option>
+                {parentCategories.map(pc => {
+                  const pcId = String(pc._id || pc.id)
+                  return (
+                    <option key={pcId} value={pcId}>
+                      {pc.name || pc.categoryName || pc.title}
+                    </option>
+                  )
+                })}
+              </select>
+              {fieldErrors.parentCategoryId && (
+                <span className="field-validation-error">
+                  <AlertCircle style={{ width: '13px', height: '13px', flexShrink: 0 }} />
+                  {fieldErrors.parentCategoryId}
+                </span>
+              )}
+            </div>
+
+            {/* Subcategory Dropdown */}
+            <div className="form-field-item">
+              <label htmlFor="product-sub-category">Subcategory *</label>
+              <select
+                id="product-sub-category"
+                value={formData.subCategoryId}
+                onChange={handleSubCategoryChange}
+                onBlur={handleSubCategoryBlur}
+                disabled={!formData.parentCategoryId || subcategoriesLoading}
+                className={fieldErrors.subCategoryId ? 'input-error' : ''}
+              >
+                <option value="">
+                  {!formData.parentCategoryId
+                    ? 'Select Parent Category first'
+                    : (subcategoriesLoading
+                      ? 'Loading subcategories...'
+                      : (subcategories.length === 0 ? 'No subcategories found' : 'Select Subcategory'))}
+                </option>
+                {subcategories.map(sc => {
+                  const scId = String(sc._id || sc.id)
+                  return (
+                    <option key={scId} value={scId}>
+                      {sc.name || sc.subcategoryName || sc.title}
+                    </option>
+                  )
+                })}
+              </select>
+              {fieldErrors.subCategoryId && (
+                <span className="field-validation-error">
+                  <AlertCircle style={{ width: '13px', height: '13px', flexShrink: 0 }} />
+                  {fieldErrors.subCategoryId}
+                </span>
+              )}
+              {taxonomyError && (
+                <span className="field-validation-error">
+                  <AlertCircle style={{ width: '13px', height: '13px', flexShrink: 0 }} />
+                  {taxonomyError}
+                </span>
+              )}
+            </div>
+
             {/* Vendor Dropdown */}
             <div className="form-field-item">
               <label htmlFor="product-vendor">Vendor</label>
@@ -5177,10 +5586,10 @@ function ProductManagement() {
       </div>
 
       {/* Products Table Card */}
-      <div className="dashboard-card-panel" style={{ borderRadius: '16px', padding: '24px' }}>
+      <div className="dashboard-card-panel products-table-card" style={{ borderRadius: '16px', padding: '24px', paddingBottom: selectedIds.size > 0 ? '80px' : '24px' }}>
         {/* Table Filters */}
         <div className="table-filter-bar" style={{ marginBottom: '20px' }}>
-          <div className="table-search-wrapper" style={{ width: '280px' }}>
+          <div className="table-search-wrapper">
             <Search />
             <input
               type="text"
@@ -5288,10 +5697,6 @@ function ProductManagement() {
                 <option value="PENDING">Pending</option>
                 <option value="APPROVED">Approved</option>
                 <option value="REJECTED">Rejected</option>
-                <option value="all">All approvals</option>
-                <option value="pending">Pending</option>
-                <option value="approved">Approved</option>
-                <option value="rejected">Rejected</option>
               </select>
               <ChevronDown className="product-filter-chevron" style={{ position: 'absolute', right: '10px', pointerEvents: 'none', width: '14px', height: '14px', color: '#64748b' }} />
             </div>
@@ -5421,28 +5826,36 @@ function ProductManagement() {
         </div>
 
         {/* Products Table */}
-        <div className="admins-table-wrapper">
-          <table className="admins-table">
+        <div className="admins-table-wrapper products-table-wrapper">
+          <table className="admins-table products-table">
             <thead>
               <tr>
-                <th style={{ width: '60px', textAlign: 'center' }}>Sr.No.</th>
-                <th>Product Image</th>
-                <th>Product Name</th>
-                <th>Vendor</th>
-                <th>Category</th>
-                <th>Actual Price</th>
-                <th>Discount %</th>
-                <th>Discount Price</th>
-                <th>Stock</th>
-                <th>Status</th>
-                <th>Approval</th>
-                <th style={{ width: '260px', textAlign: 'center' }}>Actions</th>
+                <th className="col-check">
+                  <CheckboxColumnHeader
+                    items={paginatedProducts}
+                    getId={(p) => p._id || p.id}
+                    selectedIds={selectedIds}
+                    onSelectAll={setSelectedIds}
+                  />
+                </th>
+                <th className="col-sr">Sr.No.</th>
+                <th className="col-img">Product Image</th>
+                <th className="col-name">Product Name</th>
+                <th className="col-vendor">Vendor</th>
+                <th className="col-cat">Category</th>
+                <th className="col-price">Actual Price</th>
+                <th className="col-disc-pct">Discount %</th>
+                <th className="col-disc-price">Discount Price</th>
+                <th className="col-stock">Stock</th>
+                <th className="col-status">Status</th>
+                <th className="col-approval">Approval</th>
+                <th className="col-actions">Actions</th>
               </tr>
             </thead>
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan="12" style={{ textAlign: 'center', padding: '40px', color: '#64748b' }}>
+                  <td colSpan="13" style={{ textAlign: 'center', padding: '40px', color: '#64748b' }}>
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '10px' }}>
                       <RotateCw style={{ width: '18px', height: '18px', animation: 'spin 1s linear infinite' }} />
                       <span>Loading products...</span>
@@ -5454,15 +5867,23 @@ function ProductManagement() {
                   const pricing = getProductPricingSummary(product)
                   const stockVal = product.stock !== '' && product.stock !== undefined && product.stock !== null ? Number(product.stock) : null
                   return (
-                  <tr key={product._id}>
-                    <td style={{ textAlign: 'center', fontWeight: '500', color: '#64748b' }}>{product.serialNumber ?? '—'}</td>
-                    <td>
-                      <div style={{ position: 'relative', width: '56px', height: '56px' }}>
+                  <tr key={product._id || product.id}>
+                    <td className="col-check">
+                      <CheckboxColumnCell
+                        item={product}
+                        getId={(p) => p._id || p.id}
+                        selectedIds={selectedIds}
+                        onRowChange={setSelectedIds}
+                      />
+                    </td>
+                    <td className="col-sr" style={{ fontWeight: '500', color: '#64748b' }}>{product.serialNumber ?? '—'}</td>
+                    <td className="col-img">
+                      <div className="product-thumb-box">
                         <div
                           className="product-thumbnail-img"
                           style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#94a3b8' }}
                         >
-                          <Package style={{ width: '22px', height: '22px' }} />
+                          <Package style={{ width: '20px', height: '20px' }} />
                         </div>
                         {product.image && (
                           <img
@@ -5475,31 +5896,32 @@ function ProductManagement() {
                         )}
                       </div>
                     </td>
-                    <td>
+                    <td className="col-name">
                       <span
-                        className="table-link-name"
+                        className="table-link-name product-name-cell-text"
                         onClick={() => handleViewProduct(product)}
+                        title={product.productName || '—'}
                       >
                         {product.productName || '—'}
                       </span>
                     </td>
-                    <td>{product.vendorName || '—'}</td>
-                    <td>{product.categoryName || '—'}</td>
-                    <td style={{ fontWeight: '700', whiteSpace: 'nowrap', color: 'var(--text-dark, #0f172a)' }}>
+                    <td className="col-vendor" title={product.vendorName || ''}>{product.vendorName || '—'}</td>
+                    <td className="col-cat" title={product.categoryName || ''}>{product.categoryName || '—'}</td>
+                    <td className="col-price" style={{ fontWeight: '700', color: 'var(--text-dark, #0f172a)' }}>
                       {pricing.actualPrice !== null ? `₹${pricing.actualPrice.toLocaleString('en-IN')}` : '—'}
                     </td>
-                    <td>
+                    <td className="col-disc-pct">
                       <span className={`product-discount-pct-badge ${pricing.discountPercent > 0 ? '' : 'none'}`}>
                         {pricing.discountPercent}%
                       </span>
                     </td>
-                    <td style={{ fontWeight: '700', whiteSpace: 'nowrap', color: 'var(--text-dark, #0f172a)' }}>
+                    <td className="col-disc-price" style={{ fontWeight: '700', color: 'var(--text-dark, #0f172a)' }}>
                       {pricing.discountPrice !== null ? `₹${pricing.discountPrice.toLocaleString('en-IN')}` : '—'}
                     </td>
-                    <td style={{ fontWeight: '600', whiteSpace: 'nowrap', color: stockVal === 0 ? '#dc2626' : 'var(--text-dark, #0f172a)' }}>
+                    <td className="col-stock" style={{ fontWeight: '600', color: stockVal === 0 ? '#dc2626' : 'var(--text-dark, #0f172a)' }}>
                       {stockVal !== null && !Number.isNaN(stockVal) ? stockVal : '—'}
                     </td>
-                    <td>
+                    <td className="col-status">
                       <button
                         type="button"
                         className={`admin-status-badge clickable ${product.status}`}
@@ -5512,11 +5934,12 @@ function ProductManagement() {
                           display: 'inline-flex',
                           alignItems: 'center',
                           gap: '6px',
-                          padding: '6px 12px',
+                          padding: '6px 10px',
                           borderRadius: '6px',
                           fontSize: '12px',
                           fontWeight: '600',
-                          textTransform: 'capitalize'
+                          textTransform: 'capitalize',
+                          whiteSpace: 'nowrap'
                         }}
                       >
                         {statusUpdatingId === (product._id || product.id) ? (
@@ -5535,7 +5958,7 @@ function ProductManagement() {
                         <span>{product.status === 'out-of-stock' ? 'Out Of Stock' : product.status}</span>
                       </button>
                     </td>
-                    <td>
+                    <td className="col-approval">
                       <span
                         className={`admin-status-badge ${(product.approvalStatus || '').toLowerCase()}`}
                         style={{
@@ -5545,6 +5968,7 @@ function ProductManagement() {
                           borderRadius: '20px',
                           fontSize: '11px',
                           fontWeight: 700,
+                          whiteSpace: 'nowrap',
                           backgroundColor: product.approvalStatus === 'APPROVED' ? '#e8f5e9' : product.approvalStatus === 'REJECTED' ? '#ffebee' : '#fff8e1',
                           color: product.approvalStatus === 'APPROVED' ? '#2e7d32' : product.approvalStatus === 'REJECTED' ? '#c62828' : '#8a6100'
                         }}
@@ -5552,41 +5976,7 @@ function ProductManagement() {
                         {product.approvalStatus === 'PENDING' ? 'Pending' : product.approvalStatus === 'APPROVED' ? 'Approved' : product.approvalStatus === 'REJECTED' ? 'Rejected' : '—'}
                       </span>
                     </td>
-                    <td style={{ textAlign: 'center' }}>
-                      <div className="action-icon-group">
-                        {product.approvalStatus === 'PENDING' && (
-                          <>
-                            <button
-                              className="btn-action-icon"
-                              title="Approve Product"
-                              aria-label="Approve Product"
-                              disabled={approvalLoadingId === product._id}
-                              onClick={() => handleApproveProduct(product)}
-                              style={{ color: '#2e7d32' }}
-                            >
-                              {approvalLoadingId === product._id
-                                ? <RotateCw style={{ width: '16px', height: '16px', animation: 'spin 1s linear infinite' }} />
-                                : <Check style={{ width: '16px', height: '16px' }} />}
-                            </button>
-                            <button
-                              className="btn-action-icon"
-                              title="Reject Product"
-                              aria-label="Reject Product"
-                              disabled={approvalLoadingId === product._id}
-                              onClick={() => {
-                                setRejectingProduct(product)
-                                setRejectionReason('')
-                                setRejectionError('')
-                              }}
-                              style={{ color: '#c62828' }}
-                            >
-                              <X style={{ width: '16px', height: '16px' }} />
-                            </button>
-                          </>
-                        )}
-                      </div>
-                    </td>
-                    <td style={{ textAlign: 'center' }}>
+                    <td className="col-actions">
                       <div className="action-icon-group">
                         <button
                           type="button"
@@ -5659,7 +6049,7 @@ function ProductManagement() {
                 })
               ) : (
                 <tr>
-                  <td colSpan="12" style={{ textAlign: 'center', padding: '60px 20px', color: '#64748b' }}>
+                  <td colSpan="13" style={{ textAlign: 'center', padding: '60px 20px', color: '#64748b' }}>
                     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '8px' }}>
                       <Search style={{ width: '42px', height: '42px', color: '#94a3b8', strokeWidth: 1.5, marginBottom: '4px' }} />
                       <div style={{ fontSize: '16px', fontWeight: '700', color: '#1e293b' }}>{fetchError ? 'Products could not be loaded' : 'No products found'}</div>
@@ -5673,40 +6063,29 @@ function ProductManagement() {
         </div>
 
 
-        {/* Footer Entries and Pagination */}
-        <div className="offers-table-footer">
-          <div className="footer-entries-text">
-            Showing {Math.min(startIndex + 1, totalItems)} to {Math.min(startIndex + pageLimit, totalItems)} of {totalItems} Entries
-          </div>
-          <div className="offers-pagination">
-            <button
-              className="pag-btn"
-              onClick={() => displayedPage > 1 && setCurrentPage(displayedPage - 1)}
-              disabled={loading || displayedPage <= 1}
-              style={{ opacity: loading || displayedPage <= 1 ? 0.5 : 1, cursor: loading || displayedPage <= 1 ? 'not-allowed' : 'pointer' }}
-            >
-              &lt;
-            </button>
-            {Array.from({ length: totalPages }, (_, i) => i + 1).map((pageNum) => (
-              <button
-                key={pageNum}
-                className={`pag-btn ${displayedPage === pageNum ? 'active' : ''}`}
-                onClick={() => setCurrentPage(pageNum)}
-                disabled={loading}
-              >
-                {pageNum}
-              </button>
-            ))}
-            <button
-              className="pag-btn"
-              onClick={() => displayedPage < totalPages && setCurrentPage(displayedPage + 1)}
-              disabled={loading || displayedPage >= totalPages}
-              style={{ opacity: loading || displayedPage >= totalPages ? 0.5 : 1, cursor: loading || displayedPage >= totalPages ? 'not-allowed' : 'pointer' }}
-            >
-              &gt;
-            </button>
-          </div>
-        </div>
+        <RecordListControls
+          items={paginatedProducts}
+          getId={(p) => p._id || p.id}
+          selectedIds={selectedIds}
+          page={displayedPage}
+          totalPages={totalPages}
+          totalItems={totalItems}
+          limit={pageLimit}
+          onPageChange={(nextPage) => {
+            setSelectedIds(new Set())
+            setCurrentPage(nextPage)
+          }}
+          onLimitChange={(val) => {
+            setSelectedIds(new Set())
+            setItemsPerPage(val)
+            setCurrentPage(1)
+          }}
+          onDeleteSelected={handleBulkDelete}
+          loading={loading}
+          labelPlural="products"
+          deleteConfirmTitle="Delete Selected Products"
+          deleteConfirmSubtitle={(count) => `Are you sure you want to delete ${count} product${count === 1 ? '' : 's'}?`}
+        />
       </div>
 
       {rejectingProduct && (

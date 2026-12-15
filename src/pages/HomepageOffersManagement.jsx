@@ -11,6 +11,7 @@ import {
   updateHomepageOffer,
   updateHomepageOfferStatus
 } from '../services/superAdminService'
+import { CheckboxColumnHeader, CheckboxColumnCell, RecordListControls } from '../components/RecordListControls'
 import './HomepageOffersManagement.css'
 
 const unwrap = response => response?.data?.data ?? response?.data ?? response
@@ -59,6 +60,9 @@ export default function HomepageOffersManagement() {
   const [error, setError] = useState('')
   const [taxonomyError, setTaxonomyError] = useState('')
   const [query, setQuery] = useState('')
+  const [selectedIds, setSelectedIds] = useState(new Set())
+  const [currentPage, setCurrentPage] = useState(1)
+  const [itemsPerPage, setItemsPerPage] = useState(10)
   const [modalOpen, setModalOpen] = useState(false)
   const [editingId, setEditingId] = useState('')
   const [draft, setDraft] = useState(emptyDraft)
@@ -85,6 +89,12 @@ export default function HomepageOffersManagement() {
 
   useEffect(() => { loadOffers() }, [loadOffers])
 
+  // Clear selection when search changes
+  useEffect(() => {
+    setSelectedIds(new Set())
+    setCurrentPage(1)
+  }, [query, itemsPerPage])
+
   useEffect(() => {
     let active = true
     getAllCategories()
@@ -104,6 +114,12 @@ export default function HomepageOffersManagement() {
       .sort((a, b) => Number(a.displayOrder || 0) - Number(b.displayOrder || 0))
       .filter(offer => !term || String(offer.title || offer.offerName || '').toLowerCase().includes(term))
   }, [offers, query])
+
+  const paginatedOffers = useMemo(() => {
+    const limit = Number(itemsPerPage) || 10
+    const start = (currentPage - 1) * limit
+    return visibleOffers.slice(start, start + limit)
+  }, [visibleOffers, currentPage, itemsPerPage])
 
   const loadParents = async mainCategoryId => {
     if (!mainCategoryId) {
@@ -291,6 +307,39 @@ export default function HomepageOffersManagement() {
     }
   }
 
+  const handleSelectAll = (next) => setSelectedIds(next)
+  const handleRowSelect = (next) => setSelectedIds(next)
+
+  const handleBulkDelete = async (ids) => {
+    setError('')
+    let failed = 0
+    for (const id of ids) {
+      try {
+        const response = await deleteHomepageOffer(id)
+        if (response?.success === false) throw new Error(response.message || 'Could not delete this offer.')
+      } catch { failed++ }
+    }
+    if (failed) { setError(`Failed to delete ${failed} offer(s).`); await loadOffers(); return }
+    setSelectedIds(new Set())
+    await loadOffers()
+  }
+
+  const handleBulkStatusChange = async (isActive) => {
+    const ids = paginatedOffers.filter(o => selectedIds.has(String(itemId(o)))).map(o => itemId(o))
+    if (!ids.length) return
+    setError('')
+    let failed = 0
+    for (const id of ids) {
+      try {
+        const response = await updateHomepageOfferStatus(id, isActive)
+        if (response?.success === false) throw new Error(response.message || 'Could not update offer status.')
+      } catch { failed++ }
+    }
+    if (failed) { setError(`Failed to update ${failed} offer(s).`); await loadOffers(); return }
+    setSelectedIds(new Set())
+    await loadOffers()
+  }
+
   return (
     <main className="homepage-offer-admin">
       <header className="homepage-offer-heading">
@@ -310,9 +359,9 @@ export default function HomepageOffersManagement() {
         ) : visibleOffers.length ? (
           <div className="homepage-offer-table-wrap">
             <table className="homepage-offer-table">
-              <thead><tr><th>Offer</th><th>Discount</th><th>Category</th><th>Validity</th><th>Order</th><th>Status</th><th>Actions</th></tr></thead>
+              <thead><tr><th style={{ width: '44px', textAlign: 'center' }}><CheckboxColumnHeader items={paginatedOffers} getId={itemId} selectedIds={selectedIds} onSelectAll={handleSelectAll} selectAllLabel='Select All' /></th><th>Offer</th><th>Discount</th><th>Category</th><th>Validity</th><th>Order</th><th>Status</th><th>Actions</th></tr></thead>
               <tbody>
-                {visibleOffers.map(offer => {
+                {paginatedOffers.map(offer => {
                   const id = String(itemId(offer) || offer.offerIdentifier || offer.title)
                   const active = activeOffer(offer)
                   const mainCategoryId = refId(offer.mainCategoryId || offer.categoryId)
@@ -325,6 +374,7 @@ export default function HomepageOffersManagement() {
                   )
                   return (
                     <tr key={id}>
+                      <td style={{ textAlign: 'center' }}><CheckboxColumnCell item={offer} getId={itemId} selectedIds={selectedIds} onRowChange={handleRowSelect} /></td>
                       <td><div className="homepage-offer-name">{imageOf(offer) ? <img src={imageOf(offer)} alt="" /> : <span className="homepage-offer-no-image"><Image size={17} /></span>}<div><strong>{offer.title || offer.offerName || 'Untitled offer'}</strong><small>{offer.offerIdentifier || offer.offerId || id}</small></div></div></td>
                       <td>{Number(offer.discountPercentage ?? offer.discount) || 0}%</td>
                       <td>{category || '—'}</td>
@@ -337,6 +387,27 @@ export default function HomepageOffersManagement() {
                 })}
               </tbody>
             </table>
+            <RecordListControls
+              items={paginatedOffers}
+              getId={itemId}
+              selectedIds={selectedIds}
+              page={currentPage}
+              totalPages={Math.ceil(visibleOffers.length / itemsPerPage) || 1}
+              totalItems={visibleOffers.length}
+              limit={itemsPerPage}
+              onPageChange={setCurrentPage}
+              onLimitChange={(val) => { setItemsPerPage(val); setCurrentPage(1) }}
+              onDeleteSelected={handleBulkDelete}
+              onActivate={(ids) => handleBulkStatusChange(true)}
+              onDeactivate={(ids) => handleBulkStatusChange(false)}
+              showActivate={true}
+              showDeactivate={true}
+              showDelete={true}
+              loading={loading}
+              labelPlural="offers"
+              deleteConfirmTitle="Delete Selected Offers"
+              deleteConfirmSubtitle={(count) => `Delete ${count} selected offer${count === 1 ? '' : 's'}? This cannot be undone.`}
+            />
           </div>
         ) : (
           <div className="homepage-offer-empty">{offers.length ? 'No offers match this search.' : 'No homepage offers configured yet.'}</div>
