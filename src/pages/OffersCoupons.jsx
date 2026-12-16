@@ -975,22 +975,24 @@ function OffersCoupons() {
               isExclusive: detail.isExclusive !== undefined ? isSpecialOfferItem(detail) : prev.isExclusive,
             }))
           } else {
-            const cCode = detail.couponCode || detail.code || detail.title || prev.code
-            const cVal = detail.discountValue !== undefined ? detail.discountValue : detail.discount
-            setFormData((prev) => ({
-              ...prev,
-              type: 'COUPON',
-              title: cCode,
-              code: cCode,
-              offerName: cCode,
-              discount: cVal !== undefined ? (typeof cVal === 'string' ? cVal.replace(/[^0-9.]/g, '') : cVal) : prev.discount,
-              location: detail.location || prev.location,
-              startDate: formatDateInput(detail.startDate, prev.startDate),
-              endDate: formatDateInput(detail.endDate, prev.endDate),
-              description: detail.description !== undefined ? detail.description : prev.description,
-              status: normalizeOfferStatus(detail.status, prev.status),
-              isExclusive: false,
-            }))
+            setFormData((prev) => {
+              const cCode = detail.couponCode || detail.code || detail.title || prev.code
+              const cVal = detail.discountValue !== undefined ? detail.discountValue : detail.discount
+              return {
+                ...prev,
+                type: 'COUPON',
+                title: cCode,
+                code: cCode,
+                offerName: cCode,
+                discount: cVal !== undefined ? (typeof cVal === 'string' ? cVal.replace(/[^0-9.]/g, '') : cVal) : prev.discount,
+                location: detail.location || prev.location,
+                startDate: formatDateInput(detail.startDate, prev.startDate),
+                endDate: formatDateInput(detail.endDate, prev.endDate),
+                description: detail.description !== undefined ? detail.description : prev.description,
+                status: normalizeOfferStatus(detail.status, prev.status),
+                isExclusive: false,
+              }
+            })
           }
         }
       } catch (err) {

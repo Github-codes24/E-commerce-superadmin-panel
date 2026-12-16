@@ -306,7 +306,7 @@ function CommissionManagement() {
 
   // Clear selection when navigating pages
   useEffect(() => {
-    setSelectedIds(new Set())
+    setSelectedCommissionIds(new Set())
   }, [currentPage])
 
   useEffect(() => {

@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react'
-import { LayoutGrid, Eye, Edit, Trash2, Search, ArrowLeft, Upload, Plus, X, ChevronLeft, ChevronRight, ChevronDown, Palette, Calendar, Layers, Tag, Package, CheckCircle2, RotateCw, Mail, Phone, AlertCircle, Check, Maximize2, ZoomIn, ZoomOut, Star, ThumbsUp, MessageSquare, Filter, Sparkles, Truck, Clock, DollarSign, EyeOff, Share2 } from 'lucide-react'
+import { LayoutGrid, Eye, Edit, Trash2, Search, ArrowLeft, Upload, Plus, X, ChevronLeft, ChevronRight, ChevronDown, Palette, Calendar, Layers, Tag, Package, CheckCircle2, RotateCw, Mail, Phone, AlertCircle, Check, Maximize2, ZoomIn, ZoomOut, Star, ThumbsUp, MessageSquare, Filter, Sparkles, Truck, Clock, DollarSign, EyeOff, Share2, Link2, Copy, ExternalLink } from 'lucide-react'
 import { getAllProducts, getProductById, approveProduct, rejectProduct, createProduct, updateProduct, deleteProduct, updateProductStatus, getAllCategories, getSuperAdminParentCategories, getSuperAdminParentCategorySubcategories, getSuperAdminMainCategorySubcategories, createCategory } from '../services/superAdminService'
 import { uploadFileToS3 } from '../services/s3Service'
 import TablePagination from '../components/TablePagination'
@@ -2063,6 +2063,7 @@ function ProductManagement() {
   const [statusUpdatingId, setStatusUpdatingId] = useState(null)
   const [approvalUpdatingId, setApprovalUpdatingId] = useState(null)
   const [rejectionTarget, setRejectionTarget] = useState(null)
+  const [rejectionReason, setRejectionReason] = useState('')
   const [toastMessage, setToastMessage] = useState(null)
 
   // Customer Reviews & Ratings state for View Details page
@@ -5679,7 +5680,7 @@ function ProductManagement() {
       </div>
 
       {/* Products Table Card */}
-      <div className="dashboard-card-panel products-table-card" style={{ borderRadius: '16px', padding: '24px', paddingBottom: selectedIds.size > 0 ? '80px' : '24px' }}>
+      <div className="dashboard-card-panel products-table-card" style={{ borderRadius: '16px', padding: '24px', paddingBottom: selectedProductIds.size > 0 ? '80px' : '24px' }}>
         {/* Table Filters */}
         <div className="table-filter-bar" style={{ marginBottom: '20px' }}>
           <div className="table-search-wrapper">
