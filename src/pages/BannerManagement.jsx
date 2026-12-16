@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Image, Layers, Plus, Search, Pencil, Trash2, X, Upload, ExternalLink, CalendarDays } from 'lucide-react'
 import { createSuperAdminBanner, deleteSuperAdminBanner, getAllCategories, getSuperAdminBanners, updateSuperAdminBanner, updateSuperAdminBannerStatus } from '../services/superAdminService'
-import BulkDeleteBar from '../components/BulkDeleteBar'
+import { CheckboxColumnHeader, CheckboxColumnCell, RecordListControls } from '../components/RecordListControls'
 import './BannerManagement.css'
 
 const blankBanner = { title: '', type: 'HOME', categoryId: '', category: '', order: 1, status: 'INACTIVE', startDate: '', endDate: '', url: '', image: '', imageFile: null }
@@ -60,6 +60,15 @@ export default function BannerManagement() {
   const [busyId, setBusyId] = useState(null)
   const [error, setError] = useState('')
   const loadSeqRef = useRef(0)
+  const [selectedIds, setSelectedIds] = useState(new Set())
+  const [currentPage, setCurrentPage] = useState(1)
+  const [itemsPerPage, setItemsPerPage] = useState(10)
+
+  // Clear selection when the listed data changes (section, search, or page size)
+  useEffect(() => {
+    setSelectedIds(new Set())
+    setCurrentPage(1)
+  }, [section, query, itemsPerPage])
 
   const categoryNameMap = useMemo(() => {
     const map = new Map()
@@ -164,31 +173,39 @@ export default function BannerManagement() {
     catch (err) { setError(errorMessage(err)) }
     finally { setBusyId(null) }
   }
-  const [selectedBannerIds, setSelectedBannerIds] = useState(new Set())
-  const [bulkDeleteLoading, setBulkDeleteLoading] = useState(false)
-  const bulkDeleteBanners = async () => {
-    const ids = Array.from(selectedBannerIds)
-    if (!ids.length) return
-    setBulkDeleteLoading(true); setError('')
-    let failed = 0
-    try {
-      for (const id of ids) {
-        try { await deleteSuperAdminBanner(id) }
-        catch { failed++ }
-      }
-      setSelectedBannerIds(new Set())
-      await loadBanners()
-      if (failed > 0) setError(`${failed} banner${failed === 1 ? '' : 's'} could not be deleted.`)
-    } finally {
-      setBulkDeleteLoading(false)
-    }
-  }
   const toggle = async banner => {
     const status = banner.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE'
     setBusyId(banner.id); setError('')
     try { await updateSuperAdminBannerStatus(banner.id, { status }); await loadBanners() }
     catch (err) { setError(errorMessage(err)) }
     finally { setBusyId(null) }
+  }
+
+  const handleSelectAll = (next) => setSelectedIds(next)
+  const handleRowSelect = (next) => setSelectedIds(next)
+
+  const handleBulkDelete = async (ids) => {
+    setError('')
+    let failed = 0
+    for (const id of ids) {
+      try { await deleteSuperAdminBanner(id) } catch { failed++ }
+    }
+    if (failed) { setError(`Failed to delete ${failed} banner(s).`); await loadBanners(); return }
+    setSelectedIds(new Set())
+    await loadBanners()
+  }
+
+  const handleBulkStatusChange = async (status) => {
+    const ids = paginatedListings.filter(b => selectedIds.has(String(b.id))).map(b => b.id)
+    if (!ids.length) return
+    setError('')
+    let failed = 0
+    for (const id of ids) {
+      try { await updateSuperAdminBannerStatus(id, { status }) } catch { failed++ }
+    }
+    if (failed) { setError(`Failed to update ${failed} banner(s).`); await loadBanners(); return }
+    setSelectedIds(new Set())
+    await loadBanners()
   }
 
   const resolvedBanners = useMemo(() => (
@@ -209,6 +226,13 @@ export default function BannerManagement() {
       return titleText.includes(q) || categoryText.includes(q) || urlText.includes(q) || statusText.includes(q)
     })
   }, [resolvedBanners, section, query])
+
+  const paginatedListings = useMemo(() => {
+    const limit = Number(itemsPerPage) || 10
+    const start = (currentPage - 1) * limit
+    return listed.slice(start, start + limit)
+  }, [listed, currentPage, itemsPerPage])
+
   const active = summary?.active ?? summary?.activeBanners ?? resolvedBanners.filter(b => b.status === 'ACTIVE').length
   const total = summary?.total ?? summary?.totalBanners ?? resolvedBanners.length
   const inactive = summary?.inactive ?? summary?.inactiveBanners ?? Math.max(0, total - active)
@@ -225,38 +249,12 @@ export default function BannerManagement() {
       <div className="banner-tabs" role="tablist"><button role="tab" aria-selected={section === 'HOME'} className={section === 'HOME' ? 'selected' : ''} onClick={() => setSection('HOME')}><Image size={17}/> Home Banners <span>{section === 'HOME' ? listed.length : ' '}</span></button><button role="tab" aria-selected={section === 'CATEGORY'} className={section === 'CATEGORY' ? 'selected' : ''} onClick={() => setSection('CATEGORY')}><Layers size={17}/> Category Banners <span>{section === 'CATEGORY' ? listed.length : ' '}</span></button></div>
       <div className="banner-toolbar"><div><h2>{section === 'HOME' ? 'Home Banner List' : 'Category Banner List'}</h2><p>{section === 'HOME' ? 'These banners appear in the homepage carousel.' : 'Banners are shown on their assigned category pages.'}</p></div><label className="banner-search"><Search size={16}/><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search banners"/></label></div>
       <div className="banner-table-section">
-        <BulkDeleteBar
-          selectedCount={selectedBannerIds.size}
-          itemLabel="banner"
-          pluralLabel="banners"
-          loading={bulkDeleteLoading}
-          onDeleteConfirm={bulkDeleteBanners}
-          onClear={() => setSelectedBannerIds(new Set())}
-        />
         <div className="admins-table-wrapper">
           <table className="admins-table banner-table">
             <thead>
               <tr>
-                <th style={{ width: '48px', textAlign: 'center' }}>
-                  <input
-                    type="checkbox"
-                    className="table-bulk-checkbox"
-                    aria-label="Select all banners in this section"
-                    checked={listed.length > 0 && listed.every(b => selectedBannerIds.has(String(b.id)))}
-                    onChange={e => {
-                      const checked = e.target.checked
-                      setSelectedBannerIds(prev => {
-                        const next = new Set(prev)
-                        listed.forEach(b => {
-                          const key = String(b.id || '')
-                          if (!key) return
-                          if (checked) next.add(key)
-                          else next.delete(key)
-                        })
-                        return next
-                      })
-                    }}
-                  />
+                <th style={{ width: '44px', textAlign: 'center', paddingTop: '12px', paddingBottom: '12px' }}>
+                  <CheckboxColumnHeader items={paginatedListings} getId={(b) => b.id} selectedIds={selectedIds} onSelectAll={handleSelectAll} selectAllLabel='Select All' />
                 </th>
                 <th style={{ width: '70px', textAlign: 'center' }}>Sr.No.</th>
                 <th style={{ width: '130px' }}>Banner</th>
@@ -275,28 +273,11 @@ export default function BannerManagement() {
                     Loading banners…
                   </td>
                 </tr>
-              ) : listed.length > 0 ? (
-                listed.map((b, idx) => (
+              ) : paginatedListings.length > 0 ? (
+                paginatedListings.map((b, idx) => (
                   <tr key={b.id}>
-                    <td style={{ textAlign: 'center' }}>
-                      <input
-                        type="checkbox"
-                        className="table-bulk-checkbox"
-                        aria-label={`Select ${displayTitle(b)}`}
-                        checked={selectedBannerIds.has(String(b.id))}
-                        onChange={() => {
-                          const key = String(b.id || '')
-                          if (!key) return
-                          setSelectedBannerIds(prev => {
-                            const next = new Set(prev)
-                            if (next.has(key)) next.delete(key)
-                            else next.add(key)
-                            return next
-                          })
-                        }}
-                      />
-                    </td>
-                    <td style={{ textAlign: 'center', fontWeight: 500 }}>{idx + 1}</td>
+                    <td style={{ textAlign: 'center' }}><CheckboxColumnCell item={b} getId={(b) => b.id} selectedIds={selectedIds} onRowChange={handleRowSelect} /></td>
+                    <td style={{ textAlign: 'center', fontWeight: 500 }}>{(currentPage - 1) * itemsPerPage + idx + 1}</td>
                     <td>
                       <button
                         type="button"
@@ -369,6 +350,27 @@ export default function BannerManagement() {
               )}
             </tbody>
           </table>
+          <RecordListControls
+            items={paginatedListings}
+            getId={(b) => b.id}
+            selectedIds={selectedIds}
+            page={currentPage}
+            totalPages={Math.ceil(total / itemsPerPage) || 1}
+            totalItems={total}
+            limit={itemsPerPage}
+            onPageChange={setCurrentPage}
+            onLimitChange={setItemsPerPage}
+            onDeleteSelected={handleBulkDelete}
+            onActivate={(ids) => handleBulkStatusChange('ACTIVE')}
+            onDeactivate={(ids) => handleBulkStatusChange('INACTIVE')}
+            showActivate={true}
+            showDeactivate={true}
+            showDelete={true}
+            loading={loading}
+            labelPlural="banners"
+            deleteConfirmTitle="Delete Selected Banners"
+            deleteConfirmSubtitle={(count) => `Permanently delete ${count} selected banner${count === 1 ? '' : 's'}? This cannot be undone.`}
+          />
         </div>
       </div>
     </section>

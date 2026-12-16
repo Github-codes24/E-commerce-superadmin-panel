@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react'
 import { Users, UserCheck, UserMinus, Search, MoreVertical, Plus, ArrowLeft, Upload, X, Edit, Trash2, RotateCw, Key, CheckCircle, CheckCircle2, XCircle, Clock, Shield, CheckSquare, Square } from 'lucide-react'
+import { CheckboxColumnHeader, CheckboxColumnCell, RecordListControls } from '../components/RecordListControls'
 import { registerAdmin, createSuperAdmin, getAllAdmins, getAdminById, updateAdmin, updateAdminStatus, approveAdmin, rejectAdmin, deleteAdmin, assignPermissions, getAllPermissions, getPermissionsByAdminId, updatePermissions, deletePermissions, checkModulePermission } from '../services/superAdminService'
-import TablePagination from '../components/TablePagination'
 import './AdminsManagement.css'
 
 const PERMISSION_MODULES = [
@@ -293,6 +293,7 @@ function AdminsManagement() {
   const [statusFilter, setStatusFilter] = useState('all')
   const [currentPage, setCurrentPage] = useState(1)
   const [itemsPerPage, setItemsPerPage] = useState(10)
+  const [selectedIds, setSelectedIds] = useState(new Set())
 
   // Fetch the current page and filters from the Admin Management API.
   const fetchAdmins = useCallback(async () => {
@@ -320,18 +321,17 @@ function AdminsManagement() {
 
       if (requestId !== requestIdRef.current) return
 
-      setAdminsList(response.data.map(admin => ({
-        ...admin,
-        id: admin.id || admin._id,
-        name: admin.fullName,
-        phone: admin.mobile,
-        joinedDate: admin.joinedOn,
-        image: admin.profileImage,
-        apiStatus: admin.status,
-        status: String(admin.status || '').toLowerCase(),
-        approval: String(admin.approvalStatus || '').toLowerCase(),
-        checked: false
-      })))
+        setAdminsList(response.data.map(admin => ({
+          ...admin,
+          id: admin.id || admin._id,
+          name: admin.fullName,
+          phone: admin.mobile,
+          joinedDate: admin.joinedOn,
+          image: admin.profileImage,
+          apiStatus: admin.status,
+          status: String(admin.status || '').toLowerCase(),
+          approval: String(admin.approvalStatus || '').toLowerCase()
+        })))
       setSummary(response.summary)
       setActivities(response.recentActivities)
       setPagination(response.pagination)
@@ -528,18 +528,6 @@ function AdminsManagement() {
       window.removeEventListener('click', handleOutsideClick)
     }
   }, [])
-
-  // Derive stats
-  const handleSelectAll = (e) => {
-    const isChecked = e.target.checked
-    setAdminsList(adminsList.map((a) => ({ ...a, checked: isChecked })))
-  }
-
-  const handleRowCheckbox = (id) => {
-    setAdminsList(
-      adminsList.map((a) => (a.id === id ? { ...a, checked: !a.checked } : a))
-    )
-  }
 
   // File selectors
   const handleImageClick = () => {
@@ -1195,7 +1183,7 @@ function AdminsManagement() {
 
   // Bulk status update (PATCH /api/superadmin/admins/status/:id/status)
   const handleBulkStatusChange = async (newStatus) => {
-    const selectedAdmins = adminsList.filter(a => a.checked)
+    const selectedAdmins = adminsList.filter(a => selectedIds.has(String(a.id || a._id)))
     if (selectedAdmins.length === 0) return
 
     const newStatusBackend = newStatus.toUpperCase()
@@ -1210,7 +1198,7 @@ function AdminsManagement() {
         selectedAdmins.map(admin => updateAdminStatus(admin.id, newStatusBackend))
       )
 
-      const selectedIds = selectedAdmins.map(a => a.id)
+      const selectedIdsSet = new Set(selectedAdmins.map(a => String(a.id || a._id)))
       const bulkAct = {
         id: Date.now(),
         title: `Bulk Status Update`,
@@ -1220,7 +1208,7 @@ function AdminsManagement() {
 
       setAdminsList(prevList =>
         prevList.map(admin => {
-          if (selectedIds.includes(admin.id)) {
+          if (selectedIdsSet.has(String(admin.id || admin._id))) {
             return {
               ...admin,
               status: newStatusLocal,
@@ -1232,7 +1220,7 @@ function AdminsManagement() {
         })
       )
 
-      if (viewedAdmin && selectedIds.includes(viewedAdmin.id)) {
+      if (viewedAdmin && selectedIdsSet.has(String(viewedAdmin.id || viewedAdmin._id))) {
         setViewedAdmin(prev => ({
           ...prev,
           status: newStatusLocal,
@@ -1241,6 +1229,7 @@ function AdminsManagement() {
         }))
       }
 
+      setSelectedIds(new Set())
       await fetchAdmins()
 
     } catch (err) {
@@ -1332,10 +1321,10 @@ function AdminsManagement() {
 
   // Bulk delete execution (DELETE /api/superadmin/admins/delete/:id)
   const handleBulkDeleteConfirm = async () => {
-    const selectedAdmins = adminsList.filter(a => a.checked)
+    const selectedAdmins = adminsList.filter(a => selectedIds.has(String(a.id || a._id)))
     if (selectedAdmins.length === 0) return
 
-    const selectedIds = selectedAdmins.map(a => a.id)
+    const selectedIdsList = selectedAdmins.map(a => a.id)
     setBulkDeleteLoading(true)
     setBulkDeleteError('')
 
@@ -1349,8 +1338,9 @@ function AdminsManagement() {
         selectedAdmins.map(admin => deleteAdmin(admin.id))
       )
 
+      const selectedIdsSet = new Set(selectedIdsList.map(String))
       setAdminsList(prevList => {
-        const updatedList = prevList.filter(admin => !selectedIds.includes(admin.id))
+        const updatedList = prevList.filter(admin => !selectedIdsSet.has(String(admin.id || admin._id)))
         try {
           const activeNum = updatedList.filter(a => a.status === 'active').length
           const inactiveNum = updatedList.filter(a => a.status === 'inactive').length
@@ -1364,10 +1354,11 @@ function AdminsManagement() {
         return updatedList
       })
 
-      if (viewedAdmin && selectedIds.includes(viewedAdmin.id)) {
+      if (viewedAdmin && selectedIdsSet.has(String(viewedAdmin.id || viewedAdmin._id))) {
         setViewedAdmin(null)
       }
 
+      setSelectedIds(new Set())
       setShowBulkDeleteConfirm(false)
     } catch (err) {
       console.error('Failed to bulk delete admins:', err)
@@ -2317,7 +2308,7 @@ function AdminsManagement() {
       </div>
 
       {/* Admins Table Card */}
-      <div className="dashboard-card-panel" style={{ paddingBottom: adminsList.some(a => a.checked) ? '80px' : '24px' }}>
+      <div className="dashboard-card-panel" style={{ paddingBottom: selectedIds.size > 0 ? '80px' : '24px' }}>
         {/* Table Filters */}
         <div className="table-filter-bar">
           <div className="table-search-wrapper">
@@ -2368,15 +2359,13 @@ function AdminsManagement() {
           <table className="admins-table">
             <thead>
               <tr>
-                <th style={{ width: '48px', textAlign: 'center' }}>
-                  <input
-                    type="checkbox"
-                    className="table-bulk-checkbox"
-                    aria-label="Select all administrators on this page"
-                    checked={adminsList.length > 0 && adminsList.every((admin) => admin.checked)}
-                    onChange={handleSelectAll}
-                  />
-                </th>
+                <CheckboxColumnHeader
+                  items={adminsList}
+                  getId={(a) => a.id || a._id}
+                  selectedIds={selectedIds}
+                  onSelectAll={setSelectedIds}
+                  selectAllLabel="Select All Admins"
+                />
                 <th style={{ width: '60px', textAlign: 'center' }}>Sr.No.</th>
                 <th>Admins Name</th>
                 <th>Email</th>
@@ -2401,15 +2390,12 @@ function AdminsManagement() {
               ) : adminsList.length > 0 ? (
                 adminsList.map((admin, idx) => (
                   <tr key={admin.serialNumber || admin.id || idx}>
-                    <td style={{ textAlign: 'center' }}>
-                      <input
-                        type="checkbox"
-                        className="table-bulk-checkbox"
-                        aria-label={`Select ${admin.fullName || 'administrator'}`}
-                        checked={Boolean(admin.checked)}
-                        onChange={() => handleRowCheckbox(admin.id)}
-                      />
-                    </td>
+                    <CheckboxColumnCell
+                      item={admin}
+                      getId={(a) => a.id || a._id}
+                      selectedIds={selectedIds}
+                      onRowChange={setSelectedIds}
+                    />
                     <td style={{ textAlign: 'center', fontWeight: '500', color: '#64748b' }}>
                       {admin.serialNumber}
                     </td>
@@ -2560,98 +2546,30 @@ function AdminsManagement() {
           </table>
         </div>
 
-        {/* Footer Entries and Pagination */}
-        <TablePagination
-          currentPage={pagination.page || currentPage}
+        {/* Footer: records info, per-page dropdown, pagination, bulk actions */}
+        <RecordListControls
+          items={adminsList}
+          getId={(a) => a.id || a._id}
+          selectedIds={selectedIds}
+          onSelectionChange={setSelectedIds}
+          page={pagination.page}
           totalPages={pagination.totalPages}
           totalItems={pagination.total}
-          itemsPerPage={pagination.limit || itemsPerPage}
+          limit={pagination.limit || itemsPerPage}
           onPageChange={setCurrentPage}
-          onItemsPerPageChange={(nextLimit) => {
-            setItemsPerPage(nextLimit)
-            setCurrentPage(1)
-          }}
+          onLimitChange={setItemsPerPage}
+          onDeleteSelected={handleBulkDeleteConfirm}
+          onActivate={(ids) => handleBulkStatusChange('active')}
+          onDeactivate={(ids) => handleBulkStatusChange('inactive')}
+          showActivate
+          showDeactivate
+          showDelete
           loading={loading}
-          extraText={adminsList.filter(a => a.checked).length > 0 ? `${adminsList.filter(a => a.checked).length} selected` : ''}
+          labelPlural="admins"
+          deleteConfirmTitle="Delete Selected Admins"
+          deleteConfirmSubtitle={(n) => `Are you sure you want to delete the ${n} selected admin accounts? This action cannot be undone.`}
         />
       </div>
-
-      {/* Floating Bulk Actions Bar */}
-      <div className={`bulk-actions-bar ${adminsList.some(a => a.checked) ? 'show' : ''}`}>
-        <span className="bulk-actions-count">
-          {adminsList.filter(a => a.checked).length} selected
-        </span>
-        <button className="bulk-action-btn activate" onClick={() => handleBulkStatusChange('active')}>
-          <UserCheck style={{ width: '16px', height: '16px' }} />
-          Activate
-        </button>
-        <button className="bulk-action-btn deactivate" onClick={() => handleBulkStatusChange('inactive')}>
-          <UserMinus style={{ width: '16px', height: '16px' }} />
-          Deactivate
-        </button>
-        <button className="bulk-action-btn delete" onClick={() => setShowBulkDeleteConfirm(true)}>
-          <Trash2 style={{ width: '16px', height: '16px' }} />
-          Delete
-        </button>
-      </div>
-
-      {/* Bulk Delete Confirmation Modal Overlay */}
-      {showBulkDeleteConfirm && (
-        <div className="modal-overlay" onClick={() => !bulkDeleteLoading && setShowBulkDeleteConfirm(false)}>
-          <div className="delete-modal-box" onClick={(e) => e.stopPropagation()}>
-            <div className="delete-modal-title">Delete Selected Admins</div>
-            <div className="delete-modal-subtitle">
-              Are you sure you want to delete the {adminsList.filter(a => a.checked).length} selected admin accounts? This action cannot be undone.
-            </div>
-
-            {bulkDeleteError && (
-              <div style={{
-                backgroundColor: '#FEF2F2',
-                border: '1px solid #F87171',
-                color: '#DC2626',
-                padding: '8px 12px',
-                borderRadius: '6px',
-                marginBottom: '16px',
-                fontSize: '13px',
-                fontWeight: '500'
-              }}>
-                ⚠️ {bulkDeleteError}
-              </div>
-            )}
-
-            <div className="delete-modal-buttons">
-              <button
-                type="button"
-                className="btn-delete-cancel"
-                onClick={() => {
-                  setBulkDeleteError('')
-                  setShowBulkDeleteConfirm(false)
-                }}
-                disabled={bulkDeleteLoading}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="btn-delete-confirm"
-                onClick={handleBulkDeleteConfirm}
-                disabled={bulkDeleteLoading}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: '6px',
-                  opacity: bulkDeleteLoading ? 0.7 : 1,
-                  cursor: bulkDeleteLoading ? 'not-allowed' : 'pointer'
-                }}
-              >
-                {bulkDeleteLoading && <RotateCw style={{ width: '14px', height: '14px', animation: 'spin 1s linear infinite' }} />}
-                {bulkDeleteLoading ? 'Deleting...' : 'Delete'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* Edit Modal Overlay */}
       {editingAdmin && !isAdding && (

@@ -198,6 +198,11 @@ export default function BusinessPlansManagement({ onNavigate }) {
     fetchPlans()
   }, [fetchPlans])
 
+  // Clear selection when navigating pages
+  useEffect(() => {
+    setSelectedPlanIds(new Set())
+  }, [currentPage])
+
   const filteredPlans = useMemo(() => {
     const query = searchQuery.trim().toLowerCase()
     return plans.filter(plan => {

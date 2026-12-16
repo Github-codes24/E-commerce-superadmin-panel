@@ -49,7 +49,6 @@ import ShopnowShoppingGuide from './ShopnowShoppingGuide'
 import logoImg from '../assets/Updated logo.png'
 import logoIcon from '../assets/Updated logo icon.png'
 import { ADMIN_ROUTES, UTILITY_ADMIN_PATHS, resolveAdminPath } from '../routes/routeConfig'
-import { getSuperAdminProfile } from '../services/superAdminService'
 
 const normalizeProfilePayload = (raw = {}, fallback = {}) => ({
   ...fallback,
@@ -93,22 +92,8 @@ function AdminLayout({ onLogout }) {
     }
   })
 
-  // Fetch live profile from API on mount and sync across storage events
+  // Sync profile across local storage events
   useEffect(() => {
-    let mounted = true
-    const loadServerProfile = async () => {
-      try {
-        const res = await getSuperAdminProfile()
-        const raw = res?.data?.admin || res?.data?.profile || res?.data?.user || res?.data || res?.admin || res?.profile || res
-        if (mounted && raw && typeof raw === 'object' && (raw.name || raw.fullName || raw.email)) {
-          setProfileData(prev => normalizeProfilePayload(raw, prev))
-        }
-      } catch (err) {
-        console.warn('Could not fetch live admin profile:', err?.message || err)
-      }
-    }
-    loadServerProfile()
-
     const handleProfileSync = () => {
       try {
         const savedProfile = localStorage.getItem('profileData')
@@ -124,7 +109,6 @@ function AdminLayout({ onLogout }) {
     window.addEventListener('profile:updated', handleProfileSync)
     window.addEventListener('storage', handleProfileSync)
     return () => {
-      mounted = false
       window.removeEventListener('profile:updated', handleProfileSync)
       window.removeEventListener('storage', handleProfileSync)
     }
