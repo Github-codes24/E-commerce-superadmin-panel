@@ -1520,7 +1520,7 @@ function CustomersManagement({ initialFilter = 'all' }) {
       </div>
 
       {/* Filter and Table Panel */}
-      <div className="dashboard-card-panel" style={{ paddingBottom: selectedIds.size > 0 ? '80px' : '24px' }}>
+      <div className="dashboard-card-panel" style={{ paddingBottom: selectedCustomerIds.size > 0 ? '80px' : '24px' }}>
         <div className="table-filter-bar">
           <div className="table-search-wrapper">
             <Search />

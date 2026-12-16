@@ -200,7 +200,7 @@ export default function BusinessPlansManagement({ onNavigate }) {
 
   // Clear selection when navigating pages
   useEffect(() => {
-    setSelectedIds(new Set())
+    setSelectedPlanIds(new Set())
   }, [currentPage])
 
   const filteredPlans = useMemo(() => {
