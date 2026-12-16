@@ -25,6 +25,7 @@ import { createOfferCoupon, getAllOffersCoupons, getOfferCouponById, updateOffer
 import RichTextEditor from '../components/RichTextEditor'
 import TablePagination from '../components/TablePagination'
 import BulkDeleteBar from '../components/BulkDeleteBar'
+import CouponManagementWorkspace from '../components/coupons/CouponManagementWorkspace'
 import './OffersCoupons.css'
 
 const INITIAL_COUPONS = [
@@ -629,8 +630,9 @@ function ViewCouponDetail({ coupon, loading, onToggleStatus, onBack }) {
 /* ─────────────────────────────────────────
    Main Component
 ───────────────────────────────────────── */
-function OffersCoupons() {
-  const [activeTab, setActiveTab] = useState('Offers')
+function OffersCoupons({ defaultTab = 'Offers' }) {
+  const [activeTab, setActiveTab] = useState(defaultTab)
+  const [couponFullscreenMode, setCouponFullscreenMode] = useState(false)
   const [offersList, setOffersList] = useState([])
   const [couponsList, setCouponsList] = useState([])
   const fileInputRef = useRef(null)
@@ -1051,6 +1053,19 @@ function OffersCoupons() {
   }, [activeTab, currentPage, itemsPerPage, fetchLimitedTimeDeals])
 
   useEffect(() => {
+    setActiveTab(defaultTab || 'Offers')
+    setCouponFullscreenMode(false)
+    setCurrentPage(1)
+  }, [defaultTab])
+
+  useEffect(() => {
+    if (activeTab !== 'Coupons') {
+      setCouponFullscreenMode(false)
+    }
+  }, [activeTab])
+
+  useEffect(() => {
+    const activeTabRef = activeTab === 'Offers' ? offersTabRef : couponsTabRef
     const activeTabRef =
       activeTab === 'Offers'
         ? offersTabRef
@@ -1073,7 +1088,7 @@ function OffersCoupons() {
     updateIndicator()
     window.addEventListener('resize', updateIndicator)
     return () => window.removeEventListener('resize', updateIndicator)
-  }, [activeTab])
+  }, [activeTab, couponFullscreenMode])
 
   const renderToast = () => {
     if (!toastMessage) return null
@@ -1916,16 +1931,21 @@ function OffersCoupons() {
   const isExclusiveLimitReached = eligibleActiveExclusiveOffersCount >= MAX_ACTIVE_EXCLUSIVE_OFFERS
   const isExclusiveToggleDisabled = isExclusiveLimitReached && !editingOfferWasExclusive && !formData.isExclusive
 
+  const isCouponFullscreen = activeTab === 'Coupons' && couponFullscreenMode
+
   return (
     <div className="offers-coupons-view">
       {renderToast()}
       {/* Title */}
-      <div className="offers-title-header">
-        <h1>Offers & Coupons</h1>
-        <p>Manage all the offers & coupons</p>
-      </div>
+      {!isCouponFullscreen && (
+        <div className="offers-title-header">
+          <h1>Offers & Coupons</h1>
+          <p>Manage all the offers & coupons</p>
+        </div>
+      )}
 
       {/* Stats row */}
+      {!isCouponFullscreen && (
       <div className="offers-stats-grid">
         <div 
           className={`offers-stat-card card-yellow clickable ${activeTab === 'Offers' && statusFilter === '' && exclusiveFilter === '' ? 'active-filter' : ''}`}
@@ -1997,10 +2017,14 @@ function OffersCoupons() {
           <div className="offers-stat-label">Limited Time Deals</div>
         </div>
       </div>
+      )}
 
       {/* Main filter + tabs block */}
-      <div className="dashboard-card-panel offers-tabs-card">
+      <div
+        className={isCouponFullscreen ? '' : 'dashboard-card-panel offers-tabs-card'}
+      >
         {/* Tab switcher headers */}
+        {!isCouponFullscreen && (
         <div className="offers-tab-headers-row" ref={tabListRef}>
           <button
             ref={offersTabRef}
@@ -2029,7 +2053,17 @@ function OffersCoupons() {
             aria-hidden="true"
           />
         </div>
+        )}
 
+        {activeTab === 'Coupons' ? (
+          <div style={isCouponFullscreen ? undefined : { padding: '20px' }}>
+            <CouponManagementWorkspace
+              showToast={showToast}
+              onSubViewChange={setCouponFullscreenMode}
+            />
+          </div>
+        ) : (
+        <>
         {/* Tab actions (Filters, search, and Add button) */}
         <div className="table-filter-bar offers-filters-bar">
           <div className="table-search-wrapper" style={{ width: '280px' }}>
@@ -2660,6 +2694,8 @@ function OffersCoupons() {
           }}
           extraText={selectedBulkIds.size > 0 ? `${selectedBulkIds.size} selected` : ''}
         />
+        </>
+        )}
       </div>
 
       {/* Add / Edit Form Modal Overlay */}

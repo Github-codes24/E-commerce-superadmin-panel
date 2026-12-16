@@ -369,6 +369,8 @@ function AdminLayout({ onLogout }) {
             <Route path="permissions" element={<PermissionsManagement />} />
             <Route path="permission-management" element={<Navigate to={ADMIN_ROUTES.permissions} replace />} />
             <Route path="offers-coupons" element={<OffersCoupons />} />
+            <Route path="coupons" element={<OffersCoupons defaultTab="Coupons" />} />
+            <Route path="coupon-management" element={<Navigate to={ADMIN_ROUTES.coupons} replace />} />
             <Route path="banners" element={<BannerManagement />} />
             <Route path="banner-management" element={<Navigate to={ADMIN_ROUTES.banners} replace />} />
             <Route path="coupon-banners" element={<CouponBannerManagement />} />
