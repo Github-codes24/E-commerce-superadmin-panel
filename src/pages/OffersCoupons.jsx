@@ -1065,7 +1065,6 @@ function OffersCoupons({ defaultTab = 'Offers' }) {
   }, [activeTab])
 
   useEffect(() => {
-    const activeTabRef = activeTab === 'Offers' ? offersTabRef : couponsTabRef
     const activeTabRef =
       activeTab === 'Offers'
         ? offersTabRef
