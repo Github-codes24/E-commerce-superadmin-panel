@@ -19,9 +19,8 @@ import {
   AlertCircle,
   Loader2,
   RotateCw,
-  Zap,
 } from 'lucide-react'
-import { createOfferCoupon, getAllOffersCoupons, getOfferCouponById, updateOfferCoupon, updateOfferCouponStatus, deleteOfferCoupon, getAllCategories, getLimitedTimeDeals } from '../services/superAdminService'
+import { createOfferCoupon, getAllOffersCoupons, getOfferCouponById, updateOfferCoupon, updateOfferCouponStatus, deleteOfferCoupon, getAllCategories } from '../services/superAdminService'
 import RichTextEditor from '../components/RichTextEditor'
 import TablePagination from '../components/TablePagination'
 import BulkDeleteBar from '../components/BulkDeleteBar'
@@ -637,17 +636,9 @@ function OffersCoupons() {
   const tabListRef = useRef(null)
   const offersTabRef = useRef(null)
   const couponsTabRef = useRef(null)
-  const dealsTabRef = useRef(null)
   const [tabIndicator, setTabIndicator] = useState({ left: 0, width: 0 })
   const fetchSeqRef = useRef(0)
-  const dealsFetchSeqRef = useRef(0)
   const editFetchSeqRef = useRef(0)
-
-  const [limitedDealsProducts, setLimitedDealsProducts] = useState([])
-  const [limitedDealsOffers, setLimitedDealsOffers] = useState([])
-  const [limitedDealsMeta, setLimitedDealsMeta] = useState({ count: 0, page: 1, limit: 10, totalPages: 1, serverTime: '' })
-  const [limitedDealsLoading, setLimitedDealsLoading] = useState(false)
-  const [limitedDealsError, setLimitedDealsError] = useState(null)
 
   const [searchQuery, setSearchQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState('')
@@ -1000,63 +991,11 @@ function OffersCoupons() {
     fetchOffersCoupons(false)
   }, [fetchOffersCoupons])
 
-  // Fetch Limited Time Deals (GET /api/customer/products/limited-time-deals)
-  const fetchLimitedTimeDeals = useCallback(async (pageNum = 1, limitNum = 10, showToastNotice = false) => {
-    const seq = ++dealsFetchSeqRef.current
-    setLimitedDealsLoading(true)
-    setLimitedDealsError(null)
-    try {
-      const response = await getLimitedTimeDeals({ page: pageNum, limit: limitNum })
-      if (seq !== dealsFetchSeqRef.current) return
-      const payload = response?.data?.data || response?.data || response || {}
-      const products = Array.isArray(payload.products) ? payload.products : []
-      const offers = Array.isArray(payload.offers) ? payload.offers : []
-      setLimitedDealsProducts(products)
-      setLimitedDealsOffers(offers)
-      setLimitedDealsMeta({
-        count: typeof payload.count === 'number' ? payload.count : products.length,
-        page: typeof payload.page === 'number' ? payload.page : pageNum,
-        limit: typeof payload.limit === 'number' ? payload.limit : limitNum,
-        totalPages: typeof payload.totalPages === 'number' && payload.totalPages > 0 ? payload.totalPages : 1,
-        serverTime: payload.serverTime || '',
-      })
-      if (showToastNotice) {
-        showToast(response?.message || 'Limited Time Deals fetched successfully', 'success')
-      }
-    } catch (err) {
-      if (seq !== dealsFetchSeqRef.current) return
-      console.error('Error fetching limited time deals:', err)
-      const errorMsg = err.response?.data?.message || err.message || 'Failed to fetch limited time deals'
-      setLimitedDealsError(errorMsg)
-      setLimitedDealsProducts([])
-      setLimitedDealsOffers([])
-      if (showToastNotice) {
-        showToast(errorMsg, 'error')
-      }
-    } finally {
-      if (seq === dealsFetchSeqRef.current) {
-        setLimitedDealsLoading(false)
-      }
-    }
-  }, [])
-
-  useEffect(() => {
-    fetchLimitedTimeDeals(1, 10, false)
-  }, [fetchLimitedTimeDeals])
-
-  useEffect(() => {
-    if (activeTab === 'Limited Time Deals') {
-      fetchLimitedTimeDeals(currentPage, itemsPerPage, false)
-    }
-  }, [activeTab, currentPage, itemsPerPage, fetchLimitedTimeDeals])
-
   useEffect(() => {
     const activeTabRef =
-      activeTab === 'Offers'
-        ? offersTabRef
-        : activeTab === 'Coupons'
-          ? couponsTabRef
-          : dealsTabRef
+      activeTab === 'Coupons'
+        ? couponsTabRef
+        : offersTabRef
 
     const updateIndicator = () => {
       const tab = activeTabRef.current
@@ -1841,39 +1780,12 @@ function OffersCoupons() {
     return matchesSearch && matchesStatus
   })
 
-  const filteredLimitedProducts = limitedDealsProducts.filter((p) => {
-    const q = searchQuery.toLowerCase()
-    const matchesSearch =
-      !q ||
-      (p.productName || p.name || '').toLowerCase().includes(q) ||
-      (p.brandName || '').toLowerCase().includes(q) ||
-      (p.categoryId?.name || '').toLowerCase().includes(q) ||
-      (p.vendor?.storeName || p.vendor?.name || '').toLowerCase().includes(q)
-    const matchesStatus = !statusFilter || normalizeOfferStatus(p.status).toLowerCase() === statusFilter.toLowerCase()
-    return matchesSearch && matchesStatus
-  })
-
-  const filteredLimitedOffers = limitedDealsOffers.filter((o) => {
-    const q = searchQuery.toLowerCase()
-    const name = o.offerName || o.title || o.name || ''
-    const matchesSearch = !q || name.toLowerCase().includes(q)
-    const matchesStatus = !statusFilter || normalizeOfferStatus(o.status).toLowerCase() === statusFilter.toLowerCase()
-    return matchesSearch && matchesStatus
-  })
-
-  const hasLimitedDealsClientFilter = Boolean(searchQuery.trim() || statusFilter)
-
   // Sliced data for current page
   const totalItems =
     activeTab === 'Exclusive Offers'
       ? filteredExclusiveOffers.length
-      : activeTab === 'Limited Time Deals'
-        ? (hasLimitedDealsClientFilter ? filteredLimitedProducts.length : limitedDealsMeta.count)
-        : (activeTab === 'Offers' ? filteredOffers.length : filteredCoupons.length)
-  const totalPages =
-    activeTab === 'Limited Time Deals'
-      ? (hasLimitedDealsClientFilter ? 1 : (limitedDealsMeta.totalPages || 1))
-      : (Math.ceil(totalItems / itemsPerPage) || 1)
+      : (activeTab === 'Offers' ? filteredOffers.length : filteredCoupons.length)
+  const totalPages = Math.ceil(totalItems / itemsPerPage) || 1
   const startIndex = (currentPage - 1) * itemsPerPage
   
   const paginatedOffers = filteredOffers.slice(startIndex, startIndex + itemsPerPage)
@@ -1984,18 +1896,6 @@ function OffersCoupons() {
           <div className="offers-stat-value">{activeCouponsCount}</div>
           <div className="offers-stat-label">Active Coupons</div>
         </div>
-
-        <div
-          className={`offers-stat-card card-yellow clickable ${activeTab === 'Limited Time Deals' ? 'active-filter' : ''}`}
-          onClick={() => { setActiveTab('Limited Time Deals'); setExclusiveFilter(''); setSelectedBulkIds(new Set()); setCurrentPage(1); }}
-          style={{ cursor: 'pointer', color: '#f59e0b' }}
-        >
-          <div className="offers-stat-icon icon-yellow">
-            <Zap />
-          </div>
-          <div className="offers-stat-value">{limitedDealsMeta.count}</div>
-          <div className="offers-stat-label">Limited Time Deals</div>
-        </div>
       </div>
 
       {/* Main filter + tabs block */}
@@ -2015,13 +1915,6 @@ function OffersCoupons() {
             onClick={() => { setActiveTab('Coupons'); setExclusiveFilter(''); setSelectedBulkIds(new Set()); setCurrentPage(1); }}
           >
             Coupons
-          </button>
-          <button
-            ref={dealsTabRef}
-            className={`offers-tab-btn ${activeTab === 'Limited Time Deals' ? 'active' : ''}`}
-            onClick={() => { setActiveTab('Limited Time Deals'); setExclusiveFilter(''); setSelectedBulkIds(new Set()); setCurrentPage(1); }}
-          >
-            Limited Time Deals
           </button>
           <span
             className="offers-tab-indicator"
@@ -2077,15 +1970,9 @@ function OffersCoupons() {
             <button
               type="button"
               className="refresh-btn-secondary"
-              onClick={() => {
-                if (activeTab === 'Limited Time Deals') {
-                  fetchLimitedTimeDeals(currentPage, itemsPerPage, true)
-                } else {
-                  fetchOffersCoupons(true)
-                }
-              }}
-              disabled={activeTab === 'Limited Time Deals' ? limitedDealsLoading : loading}
-              title={activeTab === 'Limited Time Deals' ? 'Refresh Limited Time Deals' : 'Refresh Offers & Coupons'}
+              onClick={() => fetchOffersCoupons(true)}
+              disabled={loading}
+              title="Refresh Offers & Coupons"
               style={{
                 display: 'flex',
                 alignItems: 'center',
@@ -2094,31 +1981,29 @@ function OffersCoupons() {
                 backgroundColor: '#ffffff',
                 border: '1px solid #cfd8dc',
                 borderRadius: '8px',
-                cursor: (activeTab === 'Limited Time Deals' ? limitedDealsLoading : loading) ? 'not-allowed' : 'pointer',
+                cursor: loading ? 'not-allowed' : 'pointer',
                 color: '#455a64',
                 fontSize: '13px',
                 fontWeight: '600',
                 transition: 'all 0.2s',
               }}
             >
-              <RotateCw className={(activeTab === 'Limited Time Deals' ? limitedDealsLoading : loading) ? 'btn-spinner' : ''} style={{ width: '15px', height: '15px' }} />
+              <RotateCw className={loading ? 'btn-spinner' : ''} style={{ width: '15px', height: '15px' }} />
               <span>Refresh</span>
             </button>
 
-            {activeTab !== 'Limited Time Deals' && (
-              <button
-                className="add-offer-green-btn"
-                onClick={handleOpenAdd}
-              >
-                <Plus style={{ width: '16px', height: '16px' }} />
-                {activeTab === 'Offers' || activeTab === 'Exclusive Offers' ? 'Add Offer' : 'Add Coupon'}
-              </button>
-            )}
+            <button
+              className="add-offer-green-btn"
+              onClick={handleOpenAdd}
+            >
+              <Plus style={{ width: '16px', height: '16px' }} />
+              {activeTab === 'Offers' || activeTab === 'Exclusive Offers' ? 'Add Offer' : 'Add Coupon'}
+            </button>
           </div>
         </div>
 
         {/* Fetch error banner if any */}
-        {(activeTab === 'Limited Time Deals' ? limitedDealsError : fetchError) && (
+        {fetchError && (
           <div
             style={{
               display: 'flex',
@@ -2135,10 +2020,10 @@ function OffersCoupons() {
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
               <AlertCircle size={18} />
-              <span>{activeTab === 'Limited Time Deals' ? limitedDealsError : fetchError}</span>
+              <span>{fetchError}</span>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              {activeTab !== 'Limited Time Deals' && exclusiveFilter && (
+              {exclusiveFilter && (
                 <button
                   type="button"
                   onClick={() => { setExclusiveFilter(''); setCurrentPage(1); }}
@@ -2158,13 +2043,7 @@ function OffersCoupons() {
               )}
               <button
                 type="button"
-                onClick={() => {
-                  if (activeTab === 'Limited Time Deals') {
-                    fetchLimitedTimeDeals(currentPage, itemsPerPage, true)
-                  } else {
-                    fetchOffersCoupons(true)
-                  }
-                }}
+                onClick={() => fetchOffersCoupons(true)}
                 style={{
                   background: '#e65100',
                   color: '#fff',
@@ -2182,16 +2061,14 @@ function OffersCoupons() {
           </div>
         )}
 
-        {activeTab !== 'Limited Time Deals' && (
-          <BulkDeleteBar
-            selectedCount={selectedBulkIds.size}
-            itemLabel={activeTab === 'Coupons' ? 'coupon' : 'offer'}
-            pluralLabel={activeTab === 'Coupons' ? 'coupons' : 'offers'}
-            loading={bulkDeleteLoading}
-            onDeleteConfirm={handleBulkDeleteItems}
-            onClear={() => setSelectedBulkIds(new Set())}
-          />
-        )}
+        <BulkDeleteBar
+          selectedCount={selectedBulkIds.size}
+          itemLabel={activeTab === 'Coupons' ? 'coupon' : 'offer'}
+          pluralLabel={activeTab === 'Coupons' ? 'coupons' : 'offers'}
+          loading={bulkDeleteLoading}
+          onDeleteConfirm={handleBulkDeleteItems}
+          onClear={() => setSelectedBulkIds(new Set())}
+        />
 
         {/* Offers list rendering */}
         {activeTab === 'Exclusive Offers' ? (
@@ -2235,152 +2112,6 @@ function OffersCoupons() {
             ) : (
               <div className="exclusive-offers-empty">No exclusive offers found.</div>
             )}
-          </div>
-        ) : activeTab === 'Limited Time Deals' ? (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-            {limitedDealsMeta.serverTime && (
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', fontSize: '12px', color: '#64748b' }}>
-                <span>Live customer Limited Time Deals feed ({limitedDealsMeta.count} product{limitedDealsMeta.count === 1 ? '' : 's'}, {filteredLimitedOffers.length} offer{filteredLimitedOffers.length === 1 ? '' : 's'})</span>
-                <span>Server Time: {new Date(limitedDealsMeta.serverTime).toLocaleString()}</span>
-              </div>
-            )}
-
-            {filteredLimitedOffers.length > 0 && (
-              <div className="admins-table-wrapper">
-                <table className="admins-table offers-table">
-                  <thead>
-                    <tr>
-                      <th style={{ width: '80px' }}>Sr.No.</th>
-                      <th>Offer Image</th>
-                      <th>Deal Offer Name</th>
-                      <th>Discount</th>
-                      <th>Status</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {filteredLimitedOffers.map((offer, idx) => {
-                      const imgUrl = extractOfferImage(offer)
-                      const offerTitle = offer.offerName || offer.title || offer.name || 'Limited Time Offer'
-                      const discountDisplay = offer.value || (offer.discountPercent !== undefined ? `${offer.discountPercent}% OFF` : (offer.discount !== undefined ? `${offer.discount}% OFF` : '-'))
-                      return (
-                        <tr key={offer._id || offer.id || `ltd-offer-${idx}`}>
-                          <td style={{ fontWeight: '500' }}>{idx + 1}</td>
-                          <td>
-                            {imgUrl ? (
-                              <img src={imgUrl} alt={offerTitle} className="table-offer-banner-img" />
-                            ) : (
-                              <div className="table-offer-banner-empty" title="No image">
-                                <span>No image</span>
-                              </div>
-                            )}
-                          </td>
-                          <td style={{ fontWeight: '600' }}>{offerTitle}</td>
-                          <td style={{ fontWeight: '500' }}>{discountDisplay}</td>
-                          <td>
-                            <span className={`offer-status-badge ${normalizeOfferStatus(offer.status).toLowerCase()}`}>
-                              {normalizeOfferStatus(offer.status)}
-                            </span>
-                          </td>
-                        </tr>
-                      )
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
-
-            <div className="admins-table-wrapper">
-              <table className="admins-table offers-table">
-                <thead>
-                  <tr>
-                    <th style={{ width: '70px' }}>Sr.No.</th>
-                    <th>Image</th>
-                    <th>Product</th>
-                    <th>Category</th>
-                    <th>Actual Price</th>
-                    <th>Deal Price</th>
-                    <th>Discount</th>
-                    <th>Stock</th>
-                    <th>Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {limitedDealsLoading ? (
-                    <tr>
-                      <td colSpan="9" style={{ textAlign: 'center', padding: '40px', color: '#607d8b' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '10px' }}>
-                          <Loader2 className="btn-spinner" size={20} color="#2e7d32" />
-                          <span style={{ fontWeight: 500 }}>Loading limited time deals...</span>
-                        </div>
-                      </td>
-                    </tr>
-                  ) : filteredLimitedProducts.length > 0 ? (
-                    filteredLimitedProducts.map((p, idx) => {
-                      const rawImg = Array.isArray(p.images) && p.images.length > 0 ? p.images[0] : (p.image || p.categoryId?.image || '')
-                      const imgUrl = resolveOfferImageUrl(rawImg)
-                      const actualPrice = Number(p.price ?? 0)
-                      const dealPrice = Number(p.discountPrice ?? p.price ?? 0)
-                      const discountPct = Number(p.discountPercent ?? 0)
-                      const srNo = hasLimitedDealsClientFilter ? idx + 1 : ((currentPage - 1) * itemsPerPage) + idx + 1
-                      return (
-                        <tr key={p._id || p.id || `ltd-prod-${idx}`}>
-                          <td style={{ fontWeight: '500' }}>{srNo}</td>
-                          <td>
-                            {imgUrl ? (
-                              <img src={imgUrl} alt={p.productName || 'Deal product'} className="table-offer-banner-img" />
-                            ) : (
-                              <div className="table-offer-banner-empty" title="No image">
-                                <span>No image</span>
-                              </div>
-                            )}
-                          </td>
-                          <td>
-                            <div style={{ fontWeight: '600', color: '#0f172a' }}>{p.productName || p.name || 'Untitled Product'}</div>
-                            {(p.brandName || p.vendor?.storeName || p.vendor?.name) && (
-                              <div style={{ fontSize: '12px', color: '#64748b' }}>
-                                {[p.brandName, p.vendor?.storeName || p.vendor?.name].filter(Boolean).join(' • ')}
-                              </div>
-                            )}
-                          </td>
-                          <td style={{ fontWeight: '500' }}>{p.categoryId?.name || '-'}</td>
-                          <td style={{ color: dealPrice < actualPrice ? '#94a3b8' : '#0f172a', textDecoration: dealPrice < actualPrice ? 'line-through' : 'none' }}>
-                            ₹{actualPrice.toLocaleString('en-IN')}
-                          </td>
-                          <td style={{ fontWeight: '700', color: '#15803d' }}>
-                            ₹{dealPrice.toLocaleString('en-IN')}
-                          </td>
-                          <td>
-                            <span style={{
-                              display: 'inline-block',
-                              padding: '3px 8px',
-                              borderRadius: '999px',
-                              background: '#fef3c7',
-                              color: '#b45309',
-                              fontSize: '12px',
-                              fontWeight: 700,
-                            }}>
-                              {discountPct}% OFF
-                            </span>
-                          </td>
-                          <td style={{ fontWeight: '500' }}>{p.stock ?? 0}</td>
-                          <td>
-                            <span className={`offer-status-badge ${normalizeOfferStatus(p.status).toLowerCase()}`}>
-                              {normalizeOfferStatus(p.status)}
-                            </span>
-                          </td>
-                        </tr>
-                      )
-                    })
-                  ) : (
-                    <tr>
-                      <td colSpan="9" style={{ textAlign: 'center', padding: '32px', color: '#90a4ae' }}>
-                        No limited time deals found.
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
           </div>
         ) : activeTab === 'Offers' ? (
           <div className="admins-table-wrapper">
