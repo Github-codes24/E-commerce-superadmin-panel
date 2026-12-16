@@ -1,53 +1,12 @@
 import React, { useState, useEffect } from 'react'
-import { Phone, Mail, Lock, Camera, ArrowLeft, Loader2, Eye, EyeOff, KeyRound } from 'lucide-react'
-import { getSuperAdminProfile, updateSuperAdminProfile } from '../services/superAdminService'
+import { Phone, Mail, Lock, Camera, ArrowLeft, Eye, EyeOff, KeyRound } from 'lucide-react'
 import './Profile.css'
 
 function Profile({ profileData, setProfileData, onBack, onChangePassword }) {
   const [isEditing, setIsEditing] = useState(false)
   const [tempData, setTempData] = useState({ ...profileData })
   const [showPasswordValue, setShowPasswordValue] = useState(false)
-  const [loading, setLoading] = useState(false)
-  const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState('')
-
-  // Fetch current profile from API on mount so GET request is visible in Network tab
-  useEffect(() => {
-    let isMounted = true
-    const fetchProfile = async () => {
-      try {
-        setLoading(true)
-        const res = await getSuperAdminProfile()
-        const raw = res?.data?.admin || res?.data?.profile || res?.data?.user || res?.data || res?.admin || res?.profile || res
-        if (isMounted && raw && (raw.name || raw.email || raw.fullName)) {
-          setProfileData((prev) => {
-            const updated = {
-              ...prev,
-              name: raw.name || raw.fullName || prev.name || 'Super Admin',
-              role: raw.role || prev.role || 'Super Admin',
-              phone: raw.phone || raw.mobile || prev.phone || '',
-              email: raw.email || prev.email || '',
-              avatar: raw.avatar || raw.profileImage || prev.avatar || ''
-            }
-            localStorage.setItem('profileData', JSON.stringify(updated))
-            localStorage.setItem('adminUser', JSON.stringify(updated))
-            return updated
-          })
-        }
-      } catch (err) {
-        console.warn('Could not fetch server profile on mount:', err)
-      } finally {
-        if (isMounted) {
-          setLoading(false)
-        }
-      }
-    }
-
-    fetchProfile()
-    return () => {
-      isMounted = false
-    }
-  }, [setProfileData])
 
   // Keep tempData synchronized with profileData when not actively editing
   useEffect(() => {
@@ -68,7 +27,7 @@ function Profile({ profileData, setProfileData, onBack, onChangePassword }) {
     setIsEditing(false)
   }
 
-  const handleSaveClick = async (e) => {
+  const handleSaveClick = (e) => {
     e.preventDefault()
 
     if (!tempData.name?.trim()) {
@@ -80,10 +39,10 @@ function Profile({ profileData, setProfileData, onBack, onChangePassword }) {
       return
     }
 
-    setSaving(true)
     setSaveError('')
 
-    const payload = {
+    const updated = {
+      ...tempData,
       name: tempData.name.trim(),
       fullName: tempData.name.trim(),
       email: tempData.email.trim(),
@@ -93,44 +52,18 @@ function Profile({ profileData, setProfileData, onBack, onChangePassword }) {
       role: tempData.role || profileData.role || 'Super Admin'
     }
 
-    try {
-      // Calls PUT /api/admin/profile (visible in Network tab)
-      const res = await updateSuperAdminProfile(payload)
-      const raw = res?.data?.admin || res?.data?.profile || res?.data?.user || res?.data || res?.admin || res?.profile || res || {}
+    setProfileData(updated)
+    setTempData(updated)
+    localStorage.setItem('profileData', JSON.stringify(updated))
+    localStorage.setItem('adminUser', JSON.stringify(updated))
+    window.dispatchEvent(new Event('profile:updated'))
+    setIsEditing(false)
 
-      const updated = {
-        ...tempData,
-        name: raw.name || raw.fullName || payload.name,
-        email: raw.email || payload.email,
-        phone: raw.phone || raw.mobile || payload.phone,
-        avatar: raw.avatar || raw.profileImage || payload.avatar,
-        role: raw.role || payload.role
-      }
-
-      setProfileData(updated)
-      setTempData(updated)
-      localStorage.setItem('profileData', JSON.stringify(updated))
-      localStorage.setItem('adminUser', JSON.stringify(updated))
-      setIsEditing(false)
-
-      window.dispatchEvent(
-        new CustomEvent('app:toast', {
-          detail: { text: res?.message || 'Profile updated successfully.', type: 'success' }
-        })
-      )
-    } catch (err) {
-      console.error('Failed to update profile via API:', err)
-      const errMsg = err.response?.data?.message || err.message || 'Failed to update profile.'
-      setSaveError(errMsg)
-
-      window.dispatchEvent(
-        new CustomEvent('app:toast', {
-          detail: { text: errMsg, type: 'error' }
-        })
-      )
-    } finally {
-      setSaving(false)
-    }
+    window.dispatchEvent(
+      new CustomEvent('app:toast', {
+        detail: { text: 'Profile updated successfully.', type: 'success' }
+      })
+    )
   }
 
   const handleInputChange = (field, value) => {
@@ -164,13 +97,6 @@ function Profile({ profileData, setProfileData, onBack, onChangePassword }) {
       </div>
 
       <div className="profile-card-details">
-        {loading && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#64748b', fontSize: '13px' }}>
-            <Loader2 style={{ width: '16px', height: '16px', animation: 'spin 1s linear infinite' }} />
-            <span>Syncing profile with server...</span>
-          </div>
-        )}
-
         {/* Profile Card Main Row */}
         <div className="profile-identity-row">
           <div className="profile-identity-left">
@@ -367,16 +293,14 @@ function Profile({ profileData, setProfileData, onBack, onChangePassword }) {
                   type="button" 
                   className="modal-btn cancel-btn" 
                   onClick={handleCancelClick}
-                  disabled={saving}
                 >
                   Cancel
                 </button>
                 <button 
                   type="submit" 
-                  className="modal-btn submit-btn" 
-                  disabled={saving}
+                  className="modal-btn submit-btn"
                 >
-                  {saving ? 'Saving...' : 'Save'}
+                  Save
                 </button>
               </div>
             </form>

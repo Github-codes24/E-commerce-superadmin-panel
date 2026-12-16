@@ -115,52 +115,6 @@ export const verifyOtp = async ({ email, otp }) => {
   return response.data;
 };
 
-// 5. Get Super Admin Profile (GET /api/admin/profile with fallbacks)
-export const getSuperAdminProfile = async () => {
-  const routes = ['/admin/profile', '/super-admin/profile', '/superadmin/profile', '/profile'];
-  let lastError = null;
-  for (const route of routes) {
-    try {
-      const response = await api.get(route);
-      return response.data;
-    } catch (error) {
-      lastError = error;
-      if (error.response?.status !== 404 && error.response?.status !== 405) {
-        throw error;
-      }
-    }
-  }
-  throw lastError;
-};
-
-// 6. Update Super Admin Profile (PUT /api/admin/profile with fallbacks)
-export const updateSuperAdminProfile = async (profileData) => {
-  const payload = {
-    name: profileData.name || profileData.fullName,
-    fullName: profileData.name || profileData.fullName,
-    email: profileData.email,
-    phone: profileData.phone || profileData.mobile,
-    mobile: profileData.phone || profileData.mobile,
-    avatar: profileData.avatar,
-    role: profileData.role || 'Super Admin',
-  };
-
-  const routes = ['/admin/profile', '/super-admin/profile/update', '/super-admin/profile', '/superadmin/profile', '/profile'];
-  let lastError = null;
-  for (const route of routes) {
-    try {
-      const response = await api.put(route, payload);
-      return response.data;
-    } catch (error) {
-      lastError = error;
-      if (error.response?.status !== 404 && error.response?.status !== 405) {
-        throw error;
-      }
-    }
-  }
-  throw lastError;
-};
-
 // 7. Change Password (PUT /api/profile/change-password or POST /api/super-admin/change-password)
 export const changePassword = async ({ oldPassword, newPassword, confirmPassword }) => {
   const payload = {
@@ -910,7 +864,7 @@ export const deleteVendor = async (id, secondaryId = null) => {
 
 // 33. Get All Categories (GET /api/superadmin/categories with fallbacks)
 export const getAllCategories = async (params = {}) => {
-  const routes = ['/superadmin/categories', '/categories', '/admin/categories', '/super-admin/categories'];
+  const routes = ['/superadmin/categories', '/categories', '/super-admin/categories'];
   let lastErr = null;
   for (const route of routes) {
     try {
@@ -953,28 +907,96 @@ export const deleteSuperAdminBanner = async (id) => {
   return response.data;
 };
 
+// Get All Brands (GET /api/super-admin/brands/get-all)
 export const getSuperAdminBrands = async (params = {}) => {
-  const response = await api.get('/superadmin/brands', { params });
+  const query = {};
+  const pageNum = Number(params.page);
+  const limitNum = Number(params.limit);
+  query.page = Number.isFinite(pageNum) && pageNum >= 1 ? Math.floor(pageNum) : 1;
+  query.limit = Number.isFinite(limitNum) && limitNum >= 1 ? Math.min(Math.floor(limitNum), 100) : 10;
+
+  if (typeof params.search === 'string' && params.search.trim()) {
+    query.search = params.search.trim();
+  }
+  if (params.status !== undefined && params.status !== null && String(params.status).trim() !== '' && String(params.status).toLowerCase() !== 'all') {
+    query.status = String(params.status).trim();
+  }
+
+  const response = await api.get('/super-admin/brands/get-all', { params: query });
   return response.data;
 };
 
-export const createSuperAdminBrand = async (formData) => {
-  const response = await api.post('/superadmin/brands', formData);
+// Get Brand By ID (GET /api/super-admin/brands/get-byid/:id)
+export const getSuperAdminBrandById = async (id) => {
+  const cleanId = encodeURIComponent(String(id || '').trim());
+  const response = await api.get(`/super-admin/brands/get-byid/${cleanId}`);
   return response.data;
 };
 
+// Create Brand (POST /api/super-admin/brands/create) - multipart/form-data
+export const createSuperAdminBrand = async (data = {}) => {
+  const payload =
+    typeof FormData !== 'undefined' && data instanceof FormData
+      ? data
+      : (() => {
+          const fd = new FormData();
+          Object.entries(data || {}).forEach(([key, value]) => {
+            if (value !== undefined && value !== null) {
+              fd.append(
+                key,
+                typeof Blob !== 'undefined' && value instanceof Blob ? value : String(value)
+              );
+            }
+          });
+          return fd;
+        })();
+
+  const response = await api.post('/super-admin/brands/create', payload);
+  return response.data;
+};
+
+// Update Brand (PUT /api/super-admin/brands/update/:id) - multipart/form-data
 export const updateSuperAdminBrand = async (id, formData) => {
-  const response = await api.put(`/superadmin/brands/${encodeURIComponent(String(id))}`, formData);
+  const cleanId = encodeURIComponent(String(id || '').trim());
+  const payload =
+    typeof FormData !== 'undefined' && formData instanceof FormData
+      ? formData
+      : (() => {
+          const fd = new FormData();
+          Object.entries(formData || {}).forEach(([key, value]) => {
+            if (value !== undefined && value !== null && value !== '') {
+              fd.append(
+                key,
+                typeof Blob !== 'undefined' && value instanceof Blob ? value : String(value)
+              );
+            }
+          });
+          return fd;
+        })();
+
+  const response = await api.put(`/super-admin/brands/update/${cleanId}`, payload);
   return response.data;
 };
 
-export const updateSuperAdminBrandStatus = async (id, isActive) => {
-  const response = await api.patch(`/superadmin/brands/${encodeURIComponent(String(id))}/status`, { isActive: Boolean(isActive) });
+// Update Brand Status (PATCH /api/super-admin/brands/status/:id)
+export const updateSuperAdminBrandStatus = async (id, statusOrIsActive) => {
+  const cleanId = encodeURIComponent(String(id || '').trim());
+  let payload;
+  if (statusOrIsActive && typeof statusOrIsActive === 'object') {
+    payload = statusOrIsActive;
+  } else if (typeof statusOrIsActive === 'string') {
+    payload = { status: statusOrIsActive };
+  } else {
+    payload = { isActive: Boolean(statusOrIsActive) };
+  }
+  const response = await api.patch(`/super-admin/brands/status/${cleanId}`, payload);
   return response.data;
 };
 
+// Delete Brand (DELETE /api/super-admin/brands/delete/:id)
 export const deleteSuperAdminBrand = async (id) => {
-  const response = await api.delete(`/superadmin/brands/${encodeURIComponent(String(id))}`);
+  const cleanId = encodeURIComponent(String(id || '').trim());
+  const response = await api.delete(`/super-admin/brands/delete/${cleanId}`);
   return response.data;
 };
 
@@ -1495,7 +1517,7 @@ const buildOfferCouponPayload = (data = {}, { includeDefaultDates = false, defau
     code: (extra.code || itemTitle).trim(),
     discount: discountNum,
     value: extra.value || (discountNum > 0 ? `${discountNum}% off` : 'Special Offer'),
-    location: extra.location || 'Home',
+    ...(normalizedType === 'COUPON' ? { location: extra.location || 'Home' } : {}),
     description: extra.description || (itemTitle ? `${itemTitle} special offer` : 'Special promotional offer'),
     ...(includeDefaultDates ? { startDate: extra.startDate || todayStr, endDate: extra.endDate || defaultEndStr } : {}),
     ...(finalStatus ? { status: finalStatus } : {}),
@@ -1507,8 +1529,23 @@ const buildOfferCouponPayload = (data = {}, { includeDefaultDates = false, defau
     delete payload.exclusive;
     delete payload.offerType;
     delete payload.kind;
+    delete payload.applicableCategoriesType;
+    delete payload.categories;
+    delete payload.targetCategory;
+    delete payload.applicableCategory;
   } else if (payload.isExclusive !== undefined) {
     payload.isExclusive = payload.isExclusive === true || payload.isExclusive === 'true';
+  }
+
+  // Never send an empty image string that could overwrite a saved offer image
+  if (typeof payload.image === 'string' && !payload.image.trim()) {
+    delete payload.image;
+  }
+  if (typeof payload.offerImage === 'string' && !payload.offerImage.trim()) {
+    delete payload.offerImage;
+  }
+  if (typeof payload.banner === 'string' && !payload.banner.trim()) {
+    delete payload.banner;
   }
 
   return { payload, imageFile };
@@ -1516,10 +1553,11 @@ const buildOfferCouponPayload = (data = {}, { includeDefaultDates = false, defau
 
 const buildOfferCouponFormData = (payload, fileObj, fileFieldName = 'image') => {
   const fd = new FormData();
+  const imageKeys = new Set(['image', 'offerImage', 'banner', 'file', 'offerBanner', 'coverImage']);
   Object.entries(payload).forEach(([key, val]) => {
     if (val === undefined || val === null) return;
-    if (fileObj && key === fileFieldName) return;
-    if (fileObj && typeof val === 'string' && val.startsWith('data:')) return;
+    if (fileObj && (key === fileFieldName || imageKeys.has(key))) return;
+    if (typeof val === 'string' && val.startsWith('data:')) return;
     fd.append(key, typeof val === 'object' ? JSON.stringify(val) : String(val));
   });
   if (fileObj) {
@@ -1562,6 +1600,29 @@ const submitOfferCouponWithMedia = async (method, endpoint, data = {}, options =
       ? imageFile
       : dataUrlToImageFile(rawImage, 'offer-image.jpg');
 
+  const isOfferType = (payload.type || 'OFFER').toUpperCase() === 'OFFER';
+  let lastError = null;
+
+  // 1. Prefer multipart/form-data first when uploading a file or submitting an OFFER
+  if (fileCandidate || isOfferType) {
+    const fieldNames = fileCandidate
+      ? ['image', 'offerImage', 'banner', 'file', 'offerBanner', 'coverImage']
+      : ['image'];
+    for (const fieldName of fieldNames) {
+      try {
+        const fd = buildOfferCouponFormData(payload, fileCandidate, fieldName);
+        const response = await api[method](endpoint, fd);
+        return response.data;
+      } catch (err) {
+        lastError = err;
+        if (!isImageOrMultipartError(err)) {
+          throw err;
+        }
+      }
+    }
+  }
+
+  // 2. Fallback to JSON payload (resolving S3 URL if a binary file still needs uploading)
   let resolvedImageUrl = '';
   if (typeof rawImage === 'string' && (rawImage.startsWith('http://') || rawImage.startsWith('https://'))) {
     resolvedImageUrl = rawImage.trim();
@@ -1579,68 +1640,26 @@ const submitOfferCouponWithMedia = async (method, endpoint, data = {}, options =
   const jsonPayload = { ...payload };
   if (resolvedImageUrl) {
     jsonPayload.image = resolvedImageUrl;
-    jsonPayload.offerImage = resolvedImageUrl;
-    jsonPayload.banner = resolvedImageUrl;
-  } else if (rawImage) {
-    jsonPayload.image = rawImage;
-    jsonPayload.offerImage = rawImage;
-    jsonPayload.banner = rawImage;
+  } else if (typeof rawImage === 'string' && rawImage.trim() && !rawImage.startsWith('data:')) {
+    jsonPayload.image = rawImage.trim();
+  } else {
+    delete jsonPayload.image;
+    delete jsonPayload.offerImage;
+    delete jsonPayload.banner;
   }
 
-  const attachResolvedImage = (resData) => {
-    if (resolvedImageUrl && resData && typeof resData === 'object') {
-      if (resData.data && typeof resData.data === 'object' && !resData.data.image && !resData.data.offerImage) {
-        resData.data.image = resolvedImageUrl;
+  try {
+    const response = await api[method](endpoint, jsonPayload);
+    if (resolvedImageUrl && response?.data && typeof response.data === 'object') {
+      const target = response.data.data && typeof response.data.data === 'object' ? response.data.data : response.data;
+      if (target && !target.image && !target.offerImage) {
+        target.image = resolvedImageUrl;
       }
     }
-    return resData;
-  };
-
-  let lastError = null;
-  let triedJson = false;
-
-  // 1. Try JSON payload first when we have a clean URL or no binary file
-  if (resolvedImageUrl || !fileCandidate) {
-    triedJson = true;
-    try {
-      const response = await api[method](endpoint, jsonPayload);
-      return attachResolvedImage(response.data);
-    } catch (err) {
-      lastError = err;
-      if (!fileCandidate || !isImageOrMultipartError(err)) {
-        throw err;
-      }
-    }
+    return response.data;
+  } catch (err) {
+    throw err || lastError;
   }
-
-  // 2. Fallback to multipart/form-data if backend requires req.file (multer)
-  if (fileCandidate) {
-    const fieldNames = ['image', 'offerImage', 'banner', 'file', 'offerBanner', 'coverImage'];
-    for (const fieldName of fieldNames) {
-      try {
-        const fd = buildOfferCouponFormData(jsonPayload, fileCandidate, fieldName);
-        const response = await api[method](endpoint, fd);
-        return attachResolvedImage(response.data);
-      } catch (err) {
-        lastError = err;
-        if (!isImageOrMultipartError(err)) {
-          throw err;
-        }
-      }
-    }
-  }
-
-  // 3. Final JSON fallback if S3 upload failed on this origin and backend parses JSON without multer
-  if (!triedJson && rawImage) {
-    try {
-      const response = await api[method](endpoint, jsonPayload);
-      return attachResolvedImage(response.data);
-    } catch (err) {
-      lastError = err;
-    }
-  }
-
-  throw lastError;
 };
 
 // 50. Create Offer / Coupon (POST /api/super-admin/offers-coupons/create)
@@ -1791,6 +1810,12 @@ export const deleteOfferCoupon = async (id, typeOrParams = 'OFFER') => {
 
 export const deleteOffer = (id) => deleteOfferCoupon(id, 'OFFER');
 export const deleteCoupon = (id) => deleteOfferCoupon(id, 'COUPON');
+
+// 55b. Get Limited Time Deals (GET /api/customer/products/limited-time-deals)
+export const getLimitedTimeDeals = async (params = {}) => {
+  const response = await api.get('/customer/products/limited-time-deals', { params });
+  return response.data;
+};
 
 // 56. Get All Payments (GET /api/super-admin/payments with fallbacks)
 export const getAllPayments = async (params = {}) => {
@@ -2715,8 +2740,6 @@ export default {
   loginSuperAdmin,
   forgotPassword,
   verifyOtp,
-  getSuperAdminProfile,
-  updateSuperAdminProfile,
   changePassword,
   getDashboardStats,
   assignPermissions,
@@ -2801,6 +2824,7 @@ export default {
   deleteOfferCoupon,
   deleteOffer,
   deleteCoupon,
+  getLimitedTimeDeals,
   getAllPayments,
   getPayments,
   getPaymentStats,
@@ -2842,6 +2866,12 @@ export default {
   extractBlogCoverImage,
   getCouponBanner,
   saveCouponBanner,
+  getSuperAdminBrands,
+  getSuperAdminBrandById,
+  createSuperAdminBrand,
+  updateSuperAdminBrand,
+  updateSuperAdminBrandStatus,
+  deleteSuperAdminBrand,
 };
 
 

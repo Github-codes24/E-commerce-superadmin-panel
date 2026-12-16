@@ -19,8 +19,9 @@ import {
   AlertCircle,
   Loader2,
   RotateCw,
+  Zap,
 } from 'lucide-react'
-import { createOfferCoupon, getAllOffersCoupons, getOfferCouponById, updateOfferCoupon, updateOfferCouponStatus, deleteOfferCoupon } from '../services/superAdminService'
+import { createOfferCoupon, getAllOffersCoupons, getOfferCouponById, updateOfferCoupon, updateOfferCouponStatus, deleteOfferCoupon, getAllCategories, getLimitedTimeDeals } from '../services/superAdminService'
 import RichTextEditor from '../components/RichTextEditor'
 import TablePagination from '../components/TablePagination'
 import BulkDeleteBar from '../components/BulkDeleteBar'
@@ -109,12 +110,29 @@ const INITIAL_COUPONS = [
   },
 ]
 
+const resolveOfferImageUrl = (rawUrl) => {
+  if (!rawUrl || typeof rawUrl !== 'string') return ''
+  const clean = rawUrl.trim()
+  if (!clean || clean.includes('photo-1505740420928-5e560c06d30e')) return ''
+  if (
+    clean.startsWith('http://') ||
+    clean.startsWith('https://') ||
+    clean.startsWith('data:') ||
+    clean.startsWith('blob:')
+  ) {
+    return clean
+  }
+  const apiBase = import.meta.env.VITE_API_BASE_URL || 'https://e-commerce-backend-1-we80.onrender.com/api'
+  const origin = apiBase.replace(/\/api\/?$/, '')
+  return `${origin}${clean.startsWith('/') ? clean : `/${clean}`}`
+}
+
 const extractOfferImage = (item, fallback = '') => {
   const candidates = [item?.image, item?.offerImage, item?.banner, item?.imageUrl, item?.offerBanner, fallback]
-  for (const url of candidates) {
-    if (typeof url === 'string' && url.trim() && !url.includes('photo-1505740420928-5e560c06d30e')) {
-      return url.trim()
-    }
+  for (const candidate of candidates) {
+    const rawUrl = candidate && typeof candidate === 'object' ? (candidate.url || candidate.secure_url || '') : candidate
+    const resolved = resolveOfferImageUrl(rawUrl)
+    if (resolved) return resolved
   }
   return ''
 }
@@ -142,6 +160,15 @@ const formatDateInput = (val, fallback) => {
 }
 
 const MAX_DESCRIPTION_LENGTH = 20000
+const MAX_ACTIVE_EXCLUSIVE_OFFERS = 3
+const EXCLUSIVE_LIMIT_MESSAGE = 'Maximum 3 active Exclusive Offers are allowed.'
+
+const getTodayDateString = (referenceDate = new Date()) => {
+  const year = referenceDate.getFullYear()
+  const month = String(referenceDate.getMonth() + 1).padStart(2, '0')
+  const day = String(referenceDate.getDate()).padStart(2, '0')
+  return `${year}-${month}-${day}`
+}
 
 const isSpecialOfferItem = (item) => {
   if (item?.isExclusive === false || item?.isExclusive === 'false') return false
@@ -154,12 +181,131 @@ const isSpecialOfferItem = (item) => {
     item?.offerType === 'EXCLUSIVE'
 }
 
+const isEligibleActiveExclusiveOffer = (offer, todayStr = getTodayDateString()) => {
+  if (!isSpecialOfferItem(offer)) return false
+  const normalizedStatus = normalizeOfferStatus(offer?.status, 'Inactive')
+  if (normalizedStatus !== 'Active' && normalizedStatus !== 'Ending') return false
+  const startStr = formatDateInput(offer?.startDate, '')
+  const endStr = formatDateInput(offer?.endDate, '')
+  if (startStr && startStr > todayStr) return false
+  if (endStr && endStr < todayStr) return false
+  return true
+}
+
+const countEligibleActiveExclusiveOffers = (offers = [], summary = null, { isFilteredByExclusive = false, excludeId = null, todayStr = getTodayDateString() } = {}) => {
+  const safeList = Array.isArray(offers) ? offers : []
+  const localCount = safeList.filter((offer) => {
+    const id = offer?._id || offer?.id
+    if (excludeId && id && String(id) === String(excludeId)) return false
+    return isEligibleActiveExclusiveOffer(offer, todayStr)
+  }).length
+
+  if (!isFilteredByExclusive && safeList.length > 0) {
+    return localCount
+  }
+
+  if (typeof summary?.activeExclusiveOffers === 'number') {
+    return Math.max(0, summary.activeExclusiveOffers)
+  }
+
+  return localCount
+}
+
 const extractFieldError = (err, field) => {
   const fieldErr = err?.response?.data?.errors?.[field]
   if (!fieldErr) return ''
   if (Array.isArray(fieldErr)) return fieldErr.filter(Boolean).join(', ')
   if (typeof fieldErr === 'object') return fieldErr.message || JSON.stringify(fieldErr)
   return String(fieldErr)
+}
+
+const extractCategoriesFromResponse = (res) => {
+  const candidates = [
+    res?.data?.categories,
+    res?.data?.data?.categories,
+    res?.data?.data,
+    res?.data,
+    res?.categories,
+    res?.message?.categories,
+    res?.message?.data,
+    res?.message,
+    res,
+  ]
+  const rawList = candidates.find(Array.isArray) || []
+  const seen = new Set()
+  const normalized = []
+
+  rawList.forEach((cat) => {
+    if (!cat || typeof cat !== 'object') return
+    if (cat.isDeleted === true || cat.isActive === false) return
+    const statusStr = String(cat.status || '').trim().toUpperCase()
+    if (statusStr === 'INACTIVE') return
+    const id = String(cat._id || cat.id || '').trim()
+    const name = String(cat.name || cat.categoryName || cat.title || '').trim()
+    if (!id || !name || seen.has(id)) return
+    seen.add(id)
+    normalized.push({
+      id,
+      name,
+      slug: cat.slug || '',
+    })
+  })
+
+  return normalized.sort((a, b) => a.name.localeCompare(b.name))
+}
+
+const resolveOfferCategorySelection = (item) => {
+  if (!item || typeof item !== 'object') return ''
+  const targetObj = item.targetCategory && typeof item.targetCategory === 'object' ? item.targetCategory : null
+  const targetId = targetObj?._id || targetObj?.id || (typeof item.targetCategory === 'string' ? item.targetCategory.trim() : '')
+  if (targetId) return String(targetId)
+
+  if (Array.isArray(item.categories) && item.categories.length > 0) {
+    const first = item.categories[0]
+    const firstId = (first && typeof first === 'object') ? (first._id || first.id) : first
+    if (firstId) return String(firstId).trim()
+  }
+
+  const legacyId = item.categoryId && typeof item.categoryId === 'object'
+    ? (item.categoryId._id || item.categoryId.id)
+    : item.categoryId
+  if (legacyId) return String(legacyId).trim()
+
+  const appType = String(item.applicableCategoriesType || '').trim().toUpperCase()
+  if (appType === 'ALL' || item.targetCategory === null || (Array.isArray(item.categories) && item.categories.length === 0)) {
+    return 'ALL'
+  }
+  return ''
+}
+
+const resolveOfferCategoryLabel = (item, categoryMap = new Map()) => {
+  if (!item || typeof item !== 'object') return 'All Categories'
+  const appType = String(item.applicableCategoriesType || '').trim().toUpperCase()
+  const targetObj = item.targetCategory && typeof item.targetCategory === 'object' ? item.targetCategory : null
+  if (targetObj?.name || targetObj?.categoryName) {
+    return targetObj.name || targetObj.categoryName
+  }
+  if (Array.isArray(item.categories) && item.categories.length > 0) {
+    const first = item.categories[0]
+    if (first && typeof first === 'object' && (first.name || first.categoryName)) {
+      return first.name || first.categoryName
+    }
+    const firstId = String((first && typeof first === 'object') ? (first._id || first.id) : first || '').trim()
+    if (firstId && categoryMap.has(firstId)) return categoryMap.get(firstId)
+  }
+  const targetId = typeof item.targetCategory === 'string' ? item.targetCategory.trim() : ''
+  if (targetId && categoryMap.has(targetId)) return categoryMap.get(targetId)
+  if (appType === 'ALL' || item.targetCategory === null) return 'All Categories'
+  return 'All Categories'
+}
+
+const buildOfferCategoryFields = (applicableCategory) => {
+  const isAll = applicableCategory === 'ALL'
+  return {
+    applicableCategoriesType: isAll ? 'ALL' : 'SPECIFIC',
+    categories: isAll ? [] : [applicableCategory],
+    targetCategory: isAll ? null : applicableCategory,
+  }
 }
 
 /* ─────────────────────────────────────────
@@ -491,9 +637,17 @@ function OffersCoupons() {
   const tabListRef = useRef(null)
   const offersTabRef = useRef(null)
   const couponsTabRef = useRef(null)
+  const dealsTabRef = useRef(null)
   const [tabIndicator, setTabIndicator] = useState({ left: 0, width: 0 })
   const fetchSeqRef = useRef(0)
+  const dealsFetchSeqRef = useRef(0)
   const editFetchSeqRef = useRef(0)
+
+  const [limitedDealsProducts, setLimitedDealsProducts] = useState([])
+  const [limitedDealsOffers, setLimitedDealsOffers] = useState([])
+  const [limitedDealsMeta, setLimitedDealsMeta] = useState({ count: 0, page: 1, limit: 10, totalPages: 1, serverTime: '' })
+  const [limitedDealsLoading, setLimitedDealsLoading] = useState(false)
+  const [limitedDealsError, setLimitedDealsError] = useState(null)
 
   const [searchQuery, setSearchQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState('')
@@ -520,6 +674,17 @@ function OffersCoupons() {
     const isCurrentlyActive = normalizeOfferStatus(item.status) === 'Active'
     const newStatusBool = !isCurrentlyActive
     const resolvedStatusText = newStatusBool ? 'Active' : 'Inactive'
+
+    if (!isCurrentlyActive && isOffer && isSpecialOfferItem(item) && isEligibleActiveExclusiveOffer({ ...item, status: 'Active' })) {
+      const otherActiveExclusiveCount = countEligibleActiveExclusiveOffers(offersList, offersSummary, {
+        isFilteredByExclusive: exclusiveFilter === 'false',
+        excludeId: itemId,
+      })
+      if (otherActiveExclusiveCount >= MAX_ACTIVE_EXCLUSIVE_OFFERS) {
+        showToast(EXCLUSIVE_LIMIT_MESSAGE, 'error')
+        return
+      }
+    }
 
     setTogglingId(itemId)
     try {
@@ -666,7 +831,42 @@ function OffersCoupons() {
   const [formError, setFormError] = useState(null)
   const [isExclusiveError, setIsExclusiveError] = useState('')
   const [descriptionError, setDescriptionError] = useState('')
+  const [applicableCategoryError, setApplicableCategoryError] = useState('')
+  const [offerCategories, setOfferCategories] = useState([])
+  const [categoriesLoading, setCategoriesLoading] = useState(false)
+  const [categoriesError, setCategoriesError] = useState('')
   const [toastMessage, setToastMessage] = useState(null)
+
+  const offerCategoryNameMap = React.useMemo(() => {
+    const map = new Map()
+    offerCategories.forEach((cat) => {
+      map.set(cat.id, cat.name)
+    })
+    return map
+  }, [offerCategories])
+
+  const fetchOfferCategories = useCallback(async () => {
+    setCategoriesLoading(true)
+    setCategoriesError('')
+    try {
+      const response = await getAllCategories({ page: 1, limit: 1000 })
+      const parsed = extractCategoriesFromResponse(response)
+      setOfferCategories(parsed)
+    } catch (err) {
+      console.warn('Failed to fetch categories for offers form:', err)
+      setOfferCategories([])
+      setCategoriesError(err?.response?.data?.message || err?.message || 'Failed to load categories.')
+    } finally {
+      setCategoriesLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    fetchOfferCategories()
+    const handleCatsUpdated = () => fetchOfferCategories()
+    window.addEventListener('zyvora_categories_updated', handleCatsUpdated)
+    return () => window.removeEventListener('zyvora_categories_updated', handleCatsUpdated)
+  }, [fetchOfferCategories])
 
   const showToast = (text, type = 'success') => {
     setToastMessage({ text, type })
@@ -731,6 +931,9 @@ function OffersCoupons() {
           tags: item.tags || '',
           startDate: item.startDate || '-',
           endDate: item.endDate || '-',
+          applicableCategoriesType: item.applicableCategoriesType,
+          categories: item.categories,
+          targetCategory: item.targetCategory,
           description: item.description || offerTitle,
           image: extractOfferImage(item),
           raw: item,
@@ -797,8 +1000,63 @@ function OffersCoupons() {
     fetchOffersCoupons(false)
   }, [fetchOffersCoupons])
 
+  // Fetch Limited Time Deals (GET /api/customer/products/limited-time-deals)
+  const fetchLimitedTimeDeals = useCallback(async (pageNum = 1, limitNum = 10, showToastNotice = false) => {
+    const seq = ++dealsFetchSeqRef.current
+    setLimitedDealsLoading(true)
+    setLimitedDealsError(null)
+    try {
+      const response = await getLimitedTimeDeals({ page: pageNum, limit: limitNum })
+      if (seq !== dealsFetchSeqRef.current) return
+      const payload = response?.data?.data || response?.data || response || {}
+      const products = Array.isArray(payload.products) ? payload.products : []
+      const offers = Array.isArray(payload.offers) ? payload.offers : []
+      setLimitedDealsProducts(products)
+      setLimitedDealsOffers(offers)
+      setLimitedDealsMeta({
+        count: typeof payload.count === 'number' ? payload.count : products.length,
+        page: typeof payload.page === 'number' ? payload.page : pageNum,
+        limit: typeof payload.limit === 'number' ? payload.limit : limitNum,
+        totalPages: typeof payload.totalPages === 'number' && payload.totalPages > 0 ? payload.totalPages : 1,
+        serverTime: payload.serverTime || '',
+      })
+      if (showToastNotice) {
+        showToast(response?.message || 'Limited Time Deals fetched successfully', 'success')
+      }
+    } catch (err) {
+      if (seq !== dealsFetchSeqRef.current) return
+      console.error('Error fetching limited time deals:', err)
+      const errorMsg = err.response?.data?.message || err.message || 'Failed to fetch limited time deals'
+      setLimitedDealsError(errorMsg)
+      setLimitedDealsProducts([])
+      setLimitedDealsOffers([])
+      if (showToastNotice) {
+        showToast(errorMsg, 'error')
+      }
+    } finally {
+      if (seq === dealsFetchSeqRef.current) {
+        setLimitedDealsLoading(false)
+      }
+    }
+  }, [])
+
   useEffect(() => {
-    const activeTabRef = activeTab === 'Offers' ? offersTabRef : couponsTabRef
+    fetchLimitedTimeDeals(1, 10, false)
+  }, [fetchLimitedTimeDeals])
+
+  useEffect(() => {
+    if (activeTab === 'Limited Time Deals') {
+      fetchLimitedTimeDeals(currentPage, itemsPerPage, false)
+    }
+  }, [activeTab, currentPage, itemsPerPage, fetchLimitedTimeDeals])
+
+  useEffect(() => {
+    const activeTabRef =
+      activeTab === 'Offers'
+        ? offersTabRef
+        : activeTab === 'Coupons'
+          ? couponsTabRef
+          : dealsTabRef
 
     const updateIndicator = () => {
       const tab = activeTabRef.current
@@ -866,6 +1124,8 @@ function OffersCoupons() {
     discount: '',
     status: 'Active',
     isExclusive: activeTab === 'Exclusive Offers',
+    applicableCategory: '',
+    applicableCategoryName: '',
   })
 
   // Open Add modal
@@ -875,9 +1135,10 @@ function OffersCoupons() {
     setFormError(null)
     setIsExclusiveError('')
     setDescriptionError('')
+    setApplicableCategoryError('')
     if (fileInputRef.current) fileInputRef.current.value = ''
-    const todayStr = new Date().toISOString().split('T')[0]
-    const nextMonthStr = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0]
+    const todayStr = getTodayDateString()
+    const nextMonthStr = getTodayDateString(new Date(Date.now() + 30 * 24 * 60 * 60 * 1000))
     setFormData({
       type: activeTab !== 'Coupons' ? 'OFFER' : 'COUPON',
       title: '',
@@ -895,6 +1156,8 @@ function OffersCoupons() {
       discount: '',
       status: 'Active',
       isExclusive: false,
+      applicableCategory: '',
+      applicableCategoryName: '',
     })
     setIsAdding(true)
   }
@@ -905,6 +1168,7 @@ function OffersCoupons() {
     setFormError(null)
     setIsExclusiveError('')
     setDescriptionError('')
+    setApplicableCategoryError('')
     if (fileInputRef.current) fileInputRef.current.value = ''
     const todayStr = new Date().toISOString().split('T')[0]
     const nextMonthStr = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0]
@@ -912,6 +1176,8 @@ function OffersCoupons() {
     const itemId = item?._id || item?.id
 
     if (isOffer) {
+      const initialCatVal = resolveOfferCategorySelection(item.raw || item)
+      const initialCatLabel = resolveOfferCategoryLabel(item.raw || item, offerCategoryNameMap)
       setEditingCoupon(null)
       setEditingOffer(item)
       setFormData({
@@ -929,6 +1195,8 @@ function OffersCoupons() {
         imageFile: null,
         status: normalizeOfferStatus(item.status, 'Active'),
         isExclusive: isSpecialOfferItem(item),
+        applicableCategory: initialCatVal,
+        applicableCategoryName: initialCatLabel,
       })
     } else {
       setEditingOffer(null)
@@ -947,6 +1215,8 @@ function OffersCoupons() {
         imageFile: null,
         status: normalizeOfferStatus(item.status, 'Active'),
         isExclusive: false,
+        applicableCategory: '',
+        applicableCategoryName: '',
       })
     }
 
@@ -955,9 +1225,33 @@ function OffersCoupons() {
         setEditLoading(true)
         const response = await getOfferCouponById(itemId, isOffer ? 'OFFER' : 'COUPON')
         if (seq !== editFetchSeqRef.current) return
-        const detail = response?.data?.data || response?.data || response
+        const detail =
+          response?.data?.offer ||
+          response?.data?.data?.offer ||
+          response?.offer ||
+          response?.data?.data ||
+          response?.data ||
+          response
         if (detail && typeof detail === 'object') {
           if (isOffer) {
+            const resolvedExcl = detail.isExclusive !== undefined ? isSpecialOfferItem(detail) : isSpecialOfferItem(item)
+            const hasDetailCategoryInfo =
+              detail.targetCategory !== undefined ||
+              detail.categories !== undefined ||
+              detail.applicableCategoriesType !== undefined ||
+              detail.categoryId !== undefined
+            const detailCatVal = hasDetailCategoryInfo ? resolveOfferCategorySelection(detail) : ''
+            const detailCatLabel = hasDetailCategoryInfo ? resolveOfferCategoryLabel(detail, offerCategoryNameMap) : ''
+            setEditingOffer((prev) => (prev ? {
+              ...prev,
+              ...detail,
+              id: detail._id || detail.id || prev.id,
+              _id: detail._id || prev._id,
+              isExclusive: resolvedExcl,
+              status: detail.status ?? prev.status,
+              startDate: detail.startDate ?? prev.startDate,
+              endDate: detail.endDate ?? prev.endDate,
+            } : prev))
             setFormData((prev) => ({
               ...prev,
               type: 'OFFER',
@@ -972,7 +1266,9 @@ function OffersCoupons() {
               description: detail.description !== undefined ? detail.description : prev.description,
               image: extractOfferImage(detail, prev.image),
               status: normalizeOfferStatus(detail.status, prev.status),
-              isExclusive: detail.isExclusive !== undefined ? isSpecialOfferItem(detail) : prev.isExclusive,
+              isExclusive: resolvedExcl,
+              applicableCategory: hasDetailCategoryInfo ? (detailCatVal || prev.applicableCategory || 'ALL') : (prev.applicableCategory || 'ALL'),
+              applicableCategoryName: hasDetailCategoryInfo ? (detailCatLabel || prev.applicableCategoryName) : prev.applicableCategoryName,
             }))
           } else {
             setFormData((prev) => {
@@ -1008,10 +1304,12 @@ function OffersCoupons() {
   // Add submission via API (POST /api/super-admin/offers-coupons/create)
   const handleAddSubmit = async (e) => {
     e.preventDefault()
+    if (isSubmitting || editLoading) return
     setIsSubmitting(true)
     setFormError(null)
     setIsExclusiveError('')
     setDescriptionError('')
+    setApplicableCategoryError('')
 
     const isOffer = activeTab !== 'Coupons'
     const type = isOffer ? 'OFFER' : 'COUPON'
@@ -1031,6 +1329,27 @@ function OffersCoupons() {
       return
     }
 
+    if (isOffer && formData.isExclusive) {
+      const currentActiveExclusiveCount = countEligibleActiveExclusiveOffers(offersList, offersSummary, {
+        isFilteredByExclusive: exclusiveFilter === 'false',
+      })
+      if (currentActiveExclusiveCount >= MAX_ACTIVE_EXCLUSIVE_OFFERS) {
+        setIsExclusiveError(EXCLUSIVE_LIMIT_MESSAGE)
+        setFormError(EXCLUSIVE_LIMIT_MESSAGE)
+        showToast(EXCLUSIVE_LIMIT_MESSAGE, 'error')
+        setIsSubmitting(false)
+        return
+      }
+    }
+
+    if (isOffer && !formData.applicableCategory) {
+      const catMsg = 'Please select an Applicable Category.'
+      setApplicableCategoryError(catMsg)
+      setFormError(catMsg)
+      setIsSubmitting(false)
+      return
+    }
+
     if (isOffer && !formData.image && !formData.imageFile) {
       setFormError('Offer image is required.')
       setIsSubmitting(false)
@@ -1046,15 +1365,26 @@ function OffersCoupons() {
     const nextMonthStr = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0]
     const startDate = formData.startDate && formData.startDate !== '-' ? formData.startDate : todayStr
     const endDate = formData.endDate && formData.endDate !== '-' ? formData.endDate : nextMonthStr
+    if (startDate && endDate && endDate < startDate) {
+      setFormError('End Date cannot be earlier than Start Date.')
+      setIsSubmitting(false)
+      return
+    }
     const couponLocation = formData.location || 'Home'
     const statusVal = formData.status || 'Active'
     const valueStr = formData.value ? formData.value : (discountNum > 0 ? `${discountNum}% off` : `${itemTitle} Offer`)
     const descriptionStr = formData.description && formData.description.trim() ? formData.description.trim() : `${itemTitle} - ${valueStr}`
 
+    const categoryPayloadAdd = isOffer ? buildOfferCategoryFields(formData.applicableCategory) : {}
+    const selectedCategoryObjAdd = isOffer && formData.applicableCategory !== 'ALL'
+      ? offerCategories.find((c) => c.id === formData.applicableCategory)
+      : null
+
     try {
       const payload = {
         type,
         ...(isOffer ? { isExclusive: Boolean(formData.isExclusive) } : {}),
+        ...categoryPayloadAdd,
         title: itemTitle,
         offerTitle: itemTitle,
         offerName: itemTitle,
@@ -1095,6 +1425,13 @@ function OffersCoupons() {
           tags: formData.tags || '',
           startDate,
           endDate,
+          applicableCategoriesType: dataObj?.applicableCategoriesType || categoryPayloadAdd.applicableCategoriesType,
+          categories: dataObj?.categories || categoryPayloadAdd.categories,
+          targetCategory: dataObj?.targetCategory !== undefined
+            ? dataObj.targetCategory
+            : (formData.applicableCategory === 'ALL'
+                ? null
+                : (selectedCategoryObjAdd ? { _id: selectedCategoryObjAdd.id, name: selectedCategoryObjAdd.name, slug: selectedCategoryObjAdd.slug } : formData.applicableCategory)),
           description: dataObj?.description || descriptionStr,
           image: extractOfferImage(dataObj, formData.image || ''),
         }
@@ -1126,9 +1463,14 @@ function OffersCoupons() {
       console.error('Error creating offer/coupon:', err)
       const exclErr = extractFieldError(err, 'isExclusive')
       const descErr = extractFieldError(err, 'description')
+      const catErr =
+        extractFieldError(err, 'categories') ||
+        extractFieldError(err, 'targetCategory') ||
+        extractFieldError(err, 'applicableCategoriesType')
       if (exclErr) setIsExclusiveError(exclErr)
       if (descErr) setDescriptionError(descErr)
-      const errorMsg = err.response?.data?.message || exclErr || descErr || err.message || 'Failed to create. Please try again.'
+      if (catErr) setApplicableCategoryError(catErr)
+      const errorMsg = err.response?.data?.message || exclErr || catErr || descErr || err.message || 'Failed to create. Please try again.'
       setFormError(errorMsg)
       showToast(errorMsg, 'error')
     } finally {
@@ -1139,14 +1481,21 @@ function OffersCoupons() {
   // Edit submission via API (PUT /api/super-admin/offers-coupons/update/:id)
   const handleEditSubmit = async (e) => {
     e.preventDefault()
+    if (isSubmitting || editLoading) return
     setIsSubmitting(true)
     setFormError(null)
     setIsExclusiveError('')
     setDescriptionError('')
+    setApplicableCategoryError('')
 
     const isOffer = Boolean(editingOffer)
     const currentItem = isOffer ? editingOffer : editingCoupon
     const itemId = currentItem?._id || currentItem?.id
+    if (!itemId) {
+      setFormError('Offer / Coupon ID is missing. Please close and reopen edit.')
+      setIsSubmitting(false)
+      return
+    }
     const type = isOffer ? 'OFFER' : 'COUPON'
     const itemTitle = (isOffer ? (formData.title || formData.name || formData.offerName) : (formData.title || formData.code) || '').trim()
 
@@ -1164,6 +1513,28 @@ function OffersCoupons() {
       return
     }
 
+    if (isOffer && formData.isExclusive) {
+      const wasExclusive = isSpecialOfferItem(editingOffer)
+      const otherActiveExclusiveCount = countEligibleActiveExclusiveOffers(offersList, offersSummary, {
+        isFilteredByExclusive: exclusiveFilter === 'false',
+        excludeId: itemId,
+      })
+      const draftWillBeEligibleActive = isEligibleActiveExclusiveOffer({
+        isExclusive: true,
+        status: formData.status || 'Active',
+        startDate: formData.startDate,
+        endDate: formData.endDate,
+      })
+      if ((!wasExclusive && otherActiveExclusiveCount >= MAX_ACTIVE_EXCLUSIVE_OFFERS) ||
+          (draftWillBeEligibleActive && otherActiveExclusiveCount >= MAX_ACTIVE_EXCLUSIVE_OFFERS)) {
+        setIsExclusiveError(EXCLUSIVE_LIMIT_MESSAGE)
+        setFormError(EXCLUSIVE_LIMIT_MESSAGE)
+        showToast(EXCLUSIVE_LIMIT_MESSAGE, 'error')
+        setIsSubmitting(false)
+        return
+      }
+    }
+
     const rawDiscount = formData.discount !== '' && formData.discount !== undefined
       ? formData.discount
       : (formData.value ? formData.value.replace(/[^0-9.]/g, '') : '0')
@@ -1173,15 +1544,42 @@ function OffersCoupons() {
     const nextMonthStr = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0]
     const startDate = formData.startDate && formData.startDate !== '-' ? formData.startDate : todayStr
     const endDate = formData.endDate && formData.endDate !== '-' ? formData.endDate : nextMonthStr
+    if (startDate && endDate && endDate < startDate) {
+      setFormError('End Date cannot be earlier than Start Date.')
+      setIsSubmitting(false)
+      return
+    }
     const couponLocation = formData.location || 'Home'
     const statusVal = formData.status || 'Active'
     const valueStr = formData.value ? formData.value : (discountNum > 0 ? `${discountNum}% off` : `${itemTitle} Offer`)
     const descriptionStr = formData.description && formData.description.trim() ? formData.description.trim() : `${itemTitle} - ${valueStr}`
 
+    if (isOffer && !formData.applicableCategory) {
+      const catMsg = 'Please select an Applicable Category.'
+      setApplicableCategoryError(catMsg)
+      setFormError(catMsg)
+      setIsSubmitting(false)
+      return
+    }
+
+    const categoryPayloadEdit = isOffer ? buildOfferCategoryFields(formData.applicableCategory) : {}
+    const selectedCategoryObjEdit = isOffer && formData.applicableCategory !== 'ALL'
+      ? offerCategories.find((c) => c.id === formData.applicableCategory)
+      : null
+    const existingCleanImageUrl =
+      !formData.imageFile &&
+      typeof formData.image === 'string' &&
+      formData.image.trim() &&
+      !formData.image.startsWith('data:') &&
+      !formData.image.startsWith('blob:')
+        ? formData.image.trim()
+        : ''
+
     try {
       const payload = {
         type,
         ...(isOffer ? { isExclusive: Boolean(formData.isExclusive) } : {}),
+        ...categoryPayloadEdit,
         title: itemTitle,
         offerTitle: itemTitle,
         offerName: itemTitle,
@@ -1198,37 +1596,55 @@ function OffersCoupons() {
         endDate,
         status: statusVal,
         tags: formData.tags || '',
-        ...(isOffer ? {
-          image: formData.image || '',
-          imageFile: formData.imageFile || null,
+        ...(isOffer && formData.imageFile ? {
+          imageFile: formData.imageFile,
+        } : {}),
+        ...(isOffer && !formData.imageFile && existingCleanImageUrl ? {
+          image: existingCleanImageUrl,
         } : {}),
       }
 
       const response = await updateOfferCoupon(itemId, payload)
-      const dataObj = response?.data || response
+      const dataObj =
+        response?.data?.offer ||
+        response?.data?.data?.offer ||
+        response?.offer ||
+        response?.data?.data ||
+        response?.data ||
+        response
 
       if (isOffer) {
-        setOffersList((prev) => {
-          const next = prev.map((o) =>
-            (o._id === itemId || o.id === itemId)
-              ? {
-                  ...o,
-                  name: dataObj?.offerName || dataObj?.title || itemTitle,
-                  isExclusive: dataObj?.isExclusive !== undefined ? isSpecialOfferItem(dataObj) : Boolean(formData.isExclusive),
-                  value: dataObj?.value || valueStr,
-                  discount: dataObj?.discount ?? discountNum,
-                  location: dataObj?.location || o.location || '',
-                  tags: formData.tags !== undefined ? formData.tags : o.tags,
-                  startDate,
-                  endDate,
-                  description: dataObj?.description || descriptionStr,
-                  image: extractOfferImage(dataObj, formData.image !== undefined ? formData.image : (o.image || '')),
-                  status: normalizeOfferStatus(dataObj?.status, statusVal),
-                }
+        const updatedOfferPatch = {
+          name: dataObj?.offerName || dataObj?.title || itemTitle,
+          offerName: dataObj?.offerName || dataObj?.title || itemTitle,
+          isExclusive: dataObj?.isExclusive !== undefined ? isSpecialOfferItem(dataObj) : Boolean(formData.isExclusive),
+          value: dataObj?.value || valueStr,
+          discount: dataObj?.discount ?? discountNum,
+          location: dataObj?.location || editingOffer?.location || '',
+          tags: formData.tags !== undefined ? formData.tags : editingOffer?.tags,
+          startDate: dataObj?.startDate || startDate,
+          endDate: dataObj?.endDate || endDate,
+          applicableCategoriesType: dataObj?.applicableCategoriesType || categoryPayloadEdit.applicableCategoriesType,
+          categories: dataObj?.categories || categoryPayloadEdit.categories,
+          targetCategory: dataObj?.targetCategory !== undefined
+            ? dataObj.targetCategory
+            : (formData.applicableCategory === 'ALL'
+                ? null
+                : (selectedCategoryObjEdit ? { _id: selectedCategoryObjEdit.id, name: selectedCategoryObjEdit.name, slug: selectedCategoryObjEdit.slug } : formData.applicableCategory)),
+          description: dataObj?.description || descriptionStr,
+          image: extractOfferImage(dataObj, existingCleanImageUrl || editingOffer?.image || formData.image || ''),
+          status: normalizeOfferStatus(dataObj?.status, statusVal),
+        }
+        setOffersList((prev) =>
+          prev.map((o) =>
+            (String(o._id || o.id) === String(itemId))
+              ? { ...o, ...updatedOfferPatch, raw: { ...(o.raw || {}), ...(dataObj && typeof dataObj === 'object' ? dataObj : {}), ...updatedOfferPatch } }
               : o
           )
-          return next
-        })
+        )
+        if (viewedOffer && String(viewedOffer._id || viewedOffer.id) === String(itemId)) {
+          setViewedOffer((prev) => (prev ? { ...prev, ...updatedOfferPatch } : prev))
+        }
         setEditingOffer(null)
       } else {
         setCouponsList((prev) =>
@@ -1256,9 +1672,14 @@ function OffersCoupons() {
       console.error('Error updating offer/coupon:', err)
       const exclErr = extractFieldError(err, 'isExclusive')
       const descErr = extractFieldError(err, 'description')
+      const catErr =
+        extractFieldError(err, 'categories') ||
+        extractFieldError(err, 'targetCategory') ||
+        extractFieldError(err, 'applicableCategoriesType')
       if (exclErr) setIsExclusiveError(exclErr)
       if (descErr) setDescriptionError(descErr)
-      const errorMsg = err.response?.data?.message || exclErr || descErr || err.message || 'Failed to update. Please try again.'
+      if (catErr) setApplicableCategoryError(catErr)
+      const errorMsg = err.response?.data?.message || exclErr || catErr || descErr || err.message || 'Failed to update. Please try again.'
       setFormError(errorMsg)
       showToast(errorMsg, 'error')
     } finally {
@@ -1323,6 +1744,7 @@ function OffersCoupons() {
         }
         setSelectedBulkIds(new Set())
         showToast(`${successCount} ${isOfferTab ? 'offer' : 'coupon'}${successCount === 1 ? '' : 's'} deleted successfully`, 'success')
+        await fetchOffersCoupons(false)
       }
       if (failCount > 0) {
         showToast(`${failCount} item${failCount === 1 ? '' : 's'} could not be deleted`, 'error')
@@ -1359,6 +1781,7 @@ function OffersCoupons() {
 
       showToast(response?.message || `${itemType} deleted successfully`, 'success')
       setDeletingItem(null)
+      await fetchOffersCoupons(false)
     } catch (err) {
       console.error('Error deleting offer/coupon:', err)
       const errorMsg = err.response?.data?.message || err.message || `Failed to delete ${itemType}`
@@ -1418,12 +1841,39 @@ function OffersCoupons() {
     return matchesSearch && matchesStatus
   })
 
+  const filteredLimitedProducts = limitedDealsProducts.filter((p) => {
+    const q = searchQuery.toLowerCase()
+    const matchesSearch =
+      !q ||
+      (p.productName || p.name || '').toLowerCase().includes(q) ||
+      (p.brandName || '').toLowerCase().includes(q) ||
+      (p.categoryId?.name || '').toLowerCase().includes(q) ||
+      (p.vendor?.storeName || p.vendor?.name || '').toLowerCase().includes(q)
+    const matchesStatus = !statusFilter || normalizeOfferStatus(p.status).toLowerCase() === statusFilter.toLowerCase()
+    return matchesSearch && matchesStatus
+  })
+
+  const filteredLimitedOffers = limitedDealsOffers.filter((o) => {
+    const q = searchQuery.toLowerCase()
+    const name = o.offerName || o.title || o.name || ''
+    const matchesSearch = !q || name.toLowerCase().includes(q)
+    const matchesStatus = !statusFilter || normalizeOfferStatus(o.status).toLowerCase() === statusFilter.toLowerCase()
+    return matchesSearch && matchesStatus
+  })
+
+  const hasLimitedDealsClientFilter = Boolean(searchQuery.trim() || statusFilter)
+
   // Sliced data for current page
   const totalItems =
     activeTab === 'Exclusive Offers'
       ? filteredExclusiveOffers.length
-      : (activeTab === 'Offers' ? filteredOffers.length : filteredCoupons.length)
-  const totalPages = Math.ceil(totalItems / itemsPerPage) || 1
+      : activeTab === 'Limited Time Deals'
+        ? (hasLimitedDealsClientFilter ? filteredLimitedProducts.length : limitedDealsMeta.count)
+        : (activeTab === 'Offers' ? filteredOffers.length : filteredCoupons.length)
+  const totalPages =
+    activeTab === 'Limited Time Deals'
+      ? (hasLimitedDealsClientFilter ? 1 : (limitedDealsMeta.totalPages || 1))
+      : (Math.ceil(totalItems / itemsPerPage) || 1)
   const startIndex = (currentPage - 1) * itemsPerPage
   
   const paginatedOffers = filteredOffers.slice(startIndex, startIndex + itemsPerPage)
@@ -1456,9 +1906,15 @@ function OffersCoupons() {
   const totalCouponsCount = offersSummary?.totalCoupons ?? couponsList.length
   const activeOffersCount = offersSummary?.activeOffers ?? offersList.filter((o) => normalizeOfferStatus(o.status) === 'Active').length
   const activeCouponsCount = offersSummary?.activeCoupons ?? couponsList.filter((c) => normalizeOfferStatus(c.status) === 'Active').length
+  const eligibleActiveExclusiveOffersCount = countEligibleActiveExclusiveOffers(offersList, offersSummary, {
+    isFilteredByExclusive: exclusiveFilter === 'false',
+  })
   const activeExclusiveOffersCount =
-    offersSummary?.activeExclusiveOffers ??
-    exclusiveOffers.filter((offer) => normalizeOfferStatus(offer.status) === 'Active').length
+    offersSummary?.activeExclusiveOffers ?? eligibleActiveExclusiveOffersCount
+
+  const editingOfferWasExclusive = Boolean(editingOffer && isSpecialOfferItem(editingOffer))
+  const isExclusiveLimitReached = eligibleActiveExclusiveOffersCount >= MAX_ACTIVE_EXCLUSIVE_OFFERS
+  const isExclusiveToggleDisabled = isExclusiveLimitReached && !editingOfferWasExclusive && !formData.isExclusive
 
   return (
     <div className="offers-coupons-view">
@@ -1528,6 +1984,18 @@ function OffersCoupons() {
           <div className="offers-stat-value">{activeCouponsCount}</div>
           <div className="offers-stat-label">Active Coupons</div>
         </div>
+
+        <div
+          className={`offers-stat-card card-yellow clickable ${activeTab === 'Limited Time Deals' ? 'active-filter' : ''}`}
+          onClick={() => { setActiveTab('Limited Time Deals'); setExclusiveFilter(''); setSelectedBulkIds(new Set()); setCurrentPage(1); }}
+          style={{ cursor: 'pointer', color: '#f59e0b' }}
+        >
+          <div className="offers-stat-icon icon-yellow">
+            <Zap />
+          </div>
+          <div className="offers-stat-value">{limitedDealsMeta.count}</div>
+          <div className="offers-stat-label">Limited Time Deals</div>
+        </div>
       </div>
 
       {/* Main filter + tabs block */}
@@ -1537,16 +2005,23 @@ function OffersCoupons() {
           <button
             ref={offersTabRef}
             className={`offers-tab-btn ${activeTab === 'Offers' ? 'active' : ''}`}
-            onClick={() => { setActiveTab('Offers'); setCurrentPage(1); }}
+            onClick={() => { setActiveTab('Offers'); setSelectedBulkIds(new Set()); setCurrentPage(1); }}
           >
             Offers
           </button>
           <button
             ref={couponsTabRef}
             className={`offers-tab-btn ${activeTab === 'Coupons' ? 'active' : ''}`}
-            onClick={() => { setActiveTab('Coupons'); setExclusiveFilter(''); setCurrentPage(1); }}
+            onClick={() => { setActiveTab('Coupons'); setExclusiveFilter(''); setSelectedBulkIds(new Set()); setCurrentPage(1); }}
           >
             Coupons
+          </button>
+          <button
+            ref={dealsTabRef}
+            className={`offers-tab-btn ${activeTab === 'Limited Time Deals' ? 'active' : ''}`}
+            onClick={() => { setActiveTab('Limited Time Deals'); setExclusiveFilter(''); setSelectedBulkIds(new Set()); setCurrentPage(1); }}
+          >
+            Limited Time Deals
           </button>
           <span
             className="offers-tab-indicator"
@@ -1602,9 +2077,15 @@ function OffersCoupons() {
             <button
               type="button"
               className="refresh-btn-secondary"
-              onClick={() => fetchOffersCoupons(true)}
-              disabled={loading}
-              title="Refresh Offers & Coupons"
+              onClick={() => {
+                if (activeTab === 'Limited Time Deals') {
+                  fetchLimitedTimeDeals(currentPage, itemsPerPage, true)
+                } else {
+                  fetchOffersCoupons(true)
+                }
+              }}
+              disabled={activeTab === 'Limited Time Deals' ? limitedDealsLoading : loading}
+              title={activeTab === 'Limited Time Deals' ? 'Refresh Limited Time Deals' : 'Refresh Offers & Coupons'}
               style={{
                 display: 'flex',
                 alignItems: 'center',
@@ -1613,29 +2094,31 @@ function OffersCoupons() {
                 backgroundColor: '#ffffff',
                 border: '1px solid #cfd8dc',
                 borderRadius: '8px',
-                cursor: loading ? 'not-allowed' : 'pointer',
+                cursor: (activeTab === 'Limited Time Deals' ? limitedDealsLoading : loading) ? 'not-allowed' : 'pointer',
                 color: '#455a64',
                 fontSize: '13px',
                 fontWeight: '600',
                 transition: 'all 0.2s',
               }}
             >
-              <RotateCw className={loading ? 'btn-spinner' : ''} style={{ width: '15px', height: '15px' }} />
+              <RotateCw className={(activeTab === 'Limited Time Deals' ? limitedDealsLoading : loading) ? 'btn-spinner' : ''} style={{ width: '15px', height: '15px' }} />
               <span>Refresh</span>
             </button>
 
-            <button
-              className="add-offer-green-btn"
-              onClick={handleOpenAdd}
-            >
-              <Plus style={{ width: '16px', height: '16px' }} />
-              {activeTab === 'Offers' || activeTab === 'Exclusive Offers' ? 'Add Offer' : 'Add Coupon'}
-            </button>
+            {activeTab !== 'Limited Time Deals' && (
+              <button
+                className="add-offer-green-btn"
+                onClick={handleOpenAdd}
+              >
+                <Plus style={{ width: '16px', height: '16px' }} />
+                {activeTab === 'Offers' || activeTab === 'Exclusive Offers' ? 'Add Offer' : 'Add Coupon'}
+              </button>
+            )}
           </div>
         </div>
 
         {/* Fetch error banner if any */}
-        {fetchError && (
+        {(activeTab === 'Limited Time Deals' ? limitedDealsError : fetchError) && (
           <div
             style={{
               display: 'flex',
@@ -1652,10 +2135,10 @@ function OffersCoupons() {
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
               <AlertCircle size={18} />
-              <span>{fetchError}</span>
+              <span>{activeTab === 'Limited Time Deals' ? limitedDealsError : fetchError}</span>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              {exclusiveFilter && (
+              {activeTab !== 'Limited Time Deals' && exclusiveFilter && (
                 <button
                   type="button"
                   onClick={() => { setExclusiveFilter(''); setCurrentPage(1); }}
@@ -1675,7 +2158,13 @@ function OffersCoupons() {
               )}
               <button
                 type="button"
-                onClick={() => fetchOffersCoupons(true)}
+                onClick={() => {
+                  if (activeTab === 'Limited Time Deals') {
+                    fetchLimitedTimeDeals(currentPage, itemsPerPage, true)
+                  } else {
+                    fetchOffersCoupons(true)
+                  }
+                }}
                 style={{
                   background: '#e65100',
                   color: '#fff',
@@ -1693,14 +2182,16 @@ function OffersCoupons() {
           </div>
         )}
 
-        <BulkDeleteBar
-          selectedCount={selectedBulkIds.size}
-          itemLabel={activeTab === 'Coupons' ? 'coupon' : 'offer'}
-          pluralLabel={activeTab === 'Coupons' ? 'coupons' : 'offers'}
-          loading={bulkDeleteLoading}
-          onDeleteConfirm={handleBulkDeleteItems}
-          onClear={() => setSelectedBulkIds(new Set())}
-        />
+        {activeTab !== 'Limited Time Deals' && (
+          <BulkDeleteBar
+            selectedCount={selectedBulkIds.size}
+            itemLabel={activeTab === 'Coupons' ? 'coupon' : 'offer'}
+            pluralLabel={activeTab === 'Coupons' ? 'coupons' : 'offers'}
+            loading={bulkDeleteLoading}
+            onDeleteConfirm={handleBulkDeleteItems}
+            onClear={() => setSelectedBulkIds(new Set())}
+          />
+        )}
 
         {/* Offers list rendering */}
         {activeTab === 'Exclusive Offers' ? (
@@ -1724,6 +2215,9 @@ function OffersCoupons() {
                   <div className="exclusive-offer-card-body">
                     <span className="exclusive-offer-discount">{offer.discount ? `${offer.discount}% OFF` : offer.value}</span>
                     <h3>{offer.name}</h3>
+                    <span style={{ fontSize: '12px', fontWeight: 600, color: '#6d28d9' }}>
+                      Category: {resolveOfferCategoryLabel(offer.raw || offer, offerCategoryNameMap)}
+                    </span>
                     {offer.description && (
                       <div className="exclusive-offer-description rte-preview-box" dangerouslySetInnerHTML={{ __html: offer.description }} />
                     )}
@@ -1741,6 +2235,152 @@ function OffersCoupons() {
             ) : (
               <div className="exclusive-offers-empty">No exclusive offers found.</div>
             )}
+          </div>
+        ) : activeTab === 'Limited Time Deals' ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+            {limitedDealsMeta.serverTime && (
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', fontSize: '12px', color: '#64748b' }}>
+                <span>Live customer Limited Time Deals feed ({limitedDealsMeta.count} product{limitedDealsMeta.count === 1 ? '' : 's'}, {filteredLimitedOffers.length} offer{filteredLimitedOffers.length === 1 ? '' : 's'})</span>
+                <span>Server Time: {new Date(limitedDealsMeta.serverTime).toLocaleString()}</span>
+              </div>
+            )}
+
+            {filteredLimitedOffers.length > 0 && (
+              <div className="admins-table-wrapper">
+                <table className="admins-table offers-table">
+                  <thead>
+                    <tr>
+                      <th style={{ width: '80px' }}>Sr.No.</th>
+                      <th>Offer Image</th>
+                      <th>Deal Offer Name</th>
+                      <th>Discount</th>
+                      <th>Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredLimitedOffers.map((offer, idx) => {
+                      const imgUrl = extractOfferImage(offer)
+                      const offerTitle = offer.offerName || offer.title || offer.name || 'Limited Time Offer'
+                      const discountDisplay = offer.value || (offer.discountPercent !== undefined ? `${offer.discountPercent}% OFF` : (offer.discount !== undefined ? `${offer.discount}% OFF` : '-'))
+                      return (
+                        <tr key={offer._id || offer.id || `ltd-offer-${idx}`}>
+                          <td style={{ fontWeight: '500' }}>{idx + 1}</td>
+                          <td>
+                            {imgUrl ? (
+                              <img src={imgUrl} alt={offerTitle} className="table-offer-banner-img" />
+                            ) : (
+                              <div className="table-offer-banner-empty" title="No image">
+                                <span>No image</span>
+                              </div>
+                            )}
+                          </td>
+                          <td style={{ fontWeight: '600' }}>{offerTitle}</td>
+                          <td style={{ fontWeight: '500' }}>{discountDisplay}</td>
+                          <td>
+                            <span className={`offer-status-badge ${normalizeOfferStatus(offer.status).toLowerCase()}`}>
+                              {normalizeOfferStatus(offer.status)}
+                            </span>
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            <div className="admins-table-wrapper">
+              <table className="admins-table offers-table">
+                <thead>
+                  <tr>
+                    <th style={{ width: '70px' }}>Sr.No.</th>
+                    <th>Image</th>
+                    <th>Product</th>
+                    <th>Category</th>
+                    <th>Actual Price</th>
+                    <th>Deal Price</th>
+                    <th>Discount</th>
+                    <th>Stock</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {limitedDealsLoading ? (
+                    <tr>
+                      <td colSpan="9" style={{ textAlign: 'center', padding: '40px', color: '#607d8b' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '10px' }}>
+                          <Loader2 className="btn-spinner" size={20} color="#2e7d32" />
+                          <span style={{ fontWeight: 500 }}>Loading limited time deals...</span>
+                        </div>
+                      </td>
+                    </tr>
+                  ) : filteredLimitedProducts.length > 0 ? (
+                    filteredLimitedProducts.map((p, idx) => {
+                      const rawImg = Array.isArray(p.images) && p.images.length > 0 ? p.images[0] : (p.image || p.categoryId?.image || '')
+                      const imgUrl = resolveOfferImageUrl(rawImg)
+                      const actualPrice = Number(p.price ?? 0)
+                      const dealPrice = Number(p.discountPrice ?? p.price ?? 0)
+                      const discountPct = Number(p.discountPercent ?? 0)
+                      const srNo = hasLimitedDealsClientFilter ? idx + 1 : ((currentPage - 1) * itemsPerPage) + idx + 1
+                      return (
+                        <tr key={p._id || p.id || `ltd-prod-${idx}`}>
+                          <td style={{ fontWeight: '500' }}>{srNo}</td>
+                          <td>
+                            {imgUrl ? (
+                              <img src={imgUrl} alt={p.productName || 'Deal product'} className="table-offer-banner-img" />
+                            ) : (
+                              <div className="table-offer-banner-empty" title="No image">
+                                <span>No image</span>
+                              </div>
+                            )}
+                          </td>
+                          <td>
+                            <div style={{ fontWeight: '600', color: '#0f172a' }}>{p.productName || p.name || 'Untitled Product'}</div>
+                            {(p.brandName || p.vendor?.storeName || p.vendor?.name) && (
+                              <div style={{ fontSize: '12px', color: '#64748b' }}>
+                                {[p.brandName, p.vendor?.storeName || p.vendor?.name].filter(Boolean).join(' • ')}
+                              </div>
+                            )}
+                          </td>
+                          <td style={{ fontWeight: '500' }}>{p.categoryId?.name || '-'}</td>
+                          <td style={{ color: dealPrice < actualPrice ? '#94a3b8' : '#0f172a', textDecoration: dealPrice < actualPrice ? 'line-through' : 'none' }}>
+                            ₹{actualPrice.toLocaleString('en-IN')}
+                          </td>
+                          <td style={{ fontWeight: '700', color: '#15803d' }}>
+                            ₹{dealPrice.toLocaleString('en-IN')}
+                          </td>
+                          <td>
+                            <span style={{
+                              display: 'inline-block',
+                              padding: '3px 8px',
+                              borderRadius: '999px',
+                              background: '#fef3c7',
+                              color: '#b45309',
+                              fontSize: '12px',
+                              fontWeight: 700,
+                            }}>
+                              {discountPct}% OFF
+                            </span>
+                          </td>
+                          <td style={{ fontWeight: '500' }}>{p.stock ?? 0}</td>
+                          <td>
+                            <span className={`offer-status-badge ${normalizeOfferStatus(p.status).toLowerCase()}`}>
+                              {normalizeOfferStatus(p.status)}
+                            </span>
+                          </td>
+                        </tr>
+                      )
+                    })
+                  ) : (
+                    <tr>
+                      <td colSpan="9" style={{ textAlign: 'center', padding: '32px', color: '#90a4ae' }}>
+                        No limited time deals found.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         ) : activeTab === 'Offers' ? (
           <div className="admins-table-wrapper">
@@ -2035,6 +2675,7 @@ function OffersCoupons() {
             setFormError(null)
             setIsExclusiveError('')
             setDescriptionError('')
+            setApplicableCategoryError('')
           }
         }
         return (
@@ -2094,8 +2735,11 @@ function OffersCoupons() {
                     <input
                       type="text"
                       placeholder="e.g. Festival Sale"
-                      value={formData.title || formData.name}
-                      onChange={(e) => setFormData({ ...formData, title: e.target.value, name: e.target.value })}
+                      value={formData.title ?? formData.name ?? ''}
+                      onChange={(e) => {
+                        const val = e.target.value
+                        setFormData((prev) => ({ ...prev, title: val, name: val, offerName: val }))
+                      }}
                       required
                     />
                   </div>
@@ -2108,8 +2752,11 @@ function OffersCoupons() {
                       min="0"
                       max="100"
                       placeholder="e.g. 20"
-                      value={formData.discount !== undefined && formData.discount !== '' ? formData.discount : (formData.value ? formData.value.replace(/[^0-9.]/g, '') : '')}
-                      onChange={(e) => setFormData({ ...formData, discount: e.target.value, value: `${e.target.value}% off` })}
+                      value={formData.discount !== undefined && formData.discount !== null ? formData.discount : ''}
+                      onChange={(e) => {
+                        const val = e.target.value
+                        setFormData((prev) => ({ ...prev, discount: val, value: val !== '' ? `${val}% off` : '' }))
+                      }}
                       required
                     />
                   </div>
@@ -2117,25 +2764,89 @@ function OffersCoupons() {
                   <div className="exclusive-offer-toggle-row">
                     <div>
                       <label>Exclusive Offer</label>
-                      <p>Mark this offer as an Exclusive Offer.</p>
+                      <p>Mark this offer as an Exclusive Offer (max {MAX_ACTIVE_EXCLUSIVE_OFFERS} active).</p>
                     </div>
                     <label className="exclusive-offer-toggle">
                       <input
                         type="checkbox"
                         checked={formData.isExclusive}
+                        disabled={isExclusiveToggleDisabled}
                         onChange={(e) => {
+                          const nextChecked = e.target.checked
+                          if (nextChecked && isExclusiveLimitReached && !editingOfferWasExclusive) {
+                            setIsExclusiveError(EXCLUSIVE_LIMIT_MESSAGE)
+                            return
+                          }
                           setIsExclusiveError('')
-                          setFormData((prev) => ({ ...prev, isExclusive: e.target.checked }))
+                          setFormData((prev) => ({ ...prev, isExclusive: nextChecked }))
                         }}
                       />
                       <span className="exclusive-offer-toggle-track" />
                     </label>
                   </div>
-                  {isExclusiveError && (
+                  {(isExclusiveError || isExclusiveToggleDisabled) && (
                     <div className="exclusive-offer-limit-message" role="alert">
-                      {isExclusiveError}
+                      {isExclusiveError || EXCLUSIVE_LIMIT_MESSAGE}
                     </div>
                   )}
+
+                  <div className="offer-modal-field">
+                    <label htmlFor="offer-applicable-category">Applicable Category *</label>
+                    <div className="orders-select-wrapper">
+                      <select
+                        id="offer-applicable-category"
+                        className="status-select"
+                        value={formData.applicableCategory}
+                        disabled={categoriesLoading}
+                        onChange={(e) => {
+                          setApplicableCategoryError('')
+                          setFormData((prev) => ({ ...prev, applicableCategory: e.target.value }))
+                        }}
+                      >
+                        <option value="">
+                          {categoriesLoading
+                            ? 'Loading categories...'
+                            : (categoriesError ? 'Unable to load categories' : 'Select Category')}
+                        </option>
+                        <option value="ALL">All Categories</option>
+                        {offerCategories.map((cat) => (
+                          <option key={cat.id} value={cat.id}>
+                            {cat.name}
+                          </option>
+                        ))}
+                        {formData.applicableCategory &&
+                          formData.applicableCategory !== 'ALL' &&
+                          !offerCategories.some((c) => c.id === formData.applicableCategory) && (
+                            <option value={formData.applicableCategory}>
+                              {formData.applicableCategoryName || 'Selected Category'}
+                            </option>
+                          )}
+                      </select>
+                      <ChevronDown className="select-chevron" />
+                    </div>
+                    {categoriesError && (
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: '4px', fontSize: '12px', color: '#b91c1c' }}>
+                        <span>{categoriesError}</span>
+                        <button
+                          type="button"
+                          onClick={fetchOfferCategories}
+                          style={{ background: 'none', border: 'none', color: '#6d28d9', fontWeight: 600, cursor: 'pointer', padding: 0 }}
+                        >
+                          Retry
+                        </button>
+                      </div>
+                    )}
+                    {!categoriesLoading && !categoriesError && offerCategories.length === 0 && (
+                      <div style={{ marginTop: '4px', fontSize: '12px', color: '#64748b' }}>
+                        No active categories found. You can select All Categories.
+                      </div>
+                    )}
+                    {applicableCategoryError && (
+                      <div className="exclusive-offer-limit-message" role="alert">
+                        {applicableCategoryError}
+                      </div>
+                    )}
+                  </div>
 
                   <div className="offer-modal-field">
                     <label>Tags</label>
