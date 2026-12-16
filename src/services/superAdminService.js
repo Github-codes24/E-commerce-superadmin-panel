@@ -407,12 +407,30 @@ export const getProductById = async (id) => {
   }
 };
 
+const cloneFormDataWithSingleImageField = (fd, targetField = 'image') => {
+  if (typeof FormData === 'undefined' || !(fd instanceof FormData)) return fd;
+  const cloned = new FormData();
+  for (const [key, val] of fd.entries()) {
+    if (key === 'images' || key === 'image') {
+      cloned.append(targetField, val);
+    } else {
+      cloned.append(key, val);
+    }
+  }
+  return cloned;
+};
+
+const isUnexpectedFieldError = (err) => {
+  const msg = String(err?.response?.data?.message || err?.response?.data?.error || err?.message || '').toLowerCase();
+  return msg.includes('unexpected field') || msg.includes('unexpected file');
+};
+
 // 17. Create Product (POST /api/superadmin/products or /api/products)
 export const createProduct = async (data, secondaryJson = null) => {
   const isFormData = typeof FormData !== 'undefined' && data instanceof FormData;
   const primaryConfig = isFormData ? undefined : {};
 
-  // Try 1: Primary route with provided data
+  // Try 1: Primary route with multipart/form-data
   try {
     const response = await api.post('/superadmin/products', data, primaryConfig);
     return response.data;
@@ -421,7 +439,14 @@ export const createProduct = async (data, secondaryJson = null) => {
     const hasFieldValidationErrors =
       Array.isArray(err1?.response?.data?.data) && err1.response.data.data.length > 0;
 
-    // If 404, fallback to /products or /admin/products
+    // If multer rejected 'images' field name, retry once with 'image'
+    if (isFormData && isUnexpectedFieldError(err1)) {
+      const retryFd = cloneFormDataWithSingleImageField(data, 'image');
+      const retryRes = await api.post('/superadmin/products', retryFd, { headers: primaryHeaders });
+      return retryRes.data;
+    }
+
+    // Only fallback to legacy routes if /superadmin/products does not exist (404)
     if (status1 === 404) {
       try {
         const fb1 = await api.post('/products', data, primaryConfig);
@@ -431,11 +456,12 @@ export const createProduct = async (data, secondaryJson = null) => {
           try {
             const fb2 = await api.post('/admin/products', data, primaryConfig);
             return fb2.data;
-          } catch { }
+          } catch {}
         }
       }
     }
 
+<<<<<<< Updated upstream
     // If multipart failed with 415/500 (or 400 without field validation errors), try JSON payload
     if (secondaryJson && isFormData && !hasFieldValidationErrors && (status1 === 415 || status1 === 500 || status1 === 400)) {
       const jsonRoutes = ['/superadmin/products', '/products', '/admin/products'];
@@ -462,6 +488,14 @@ export const createProduct = async (data, secondaryJson = null) => {
           return fdRes.data;
         } catch { }
       }
+=======
+    // Only fallback to JSON on /superadmin/products if server rejected multipart Content-Type (415)
+    if (secondaryJson && isFormData && status1 === 415) {
+      const jsonRes = await api.post('/superadmin/products', secondaryJson, {
+        headers: { 'Content-Type': 'application/json' },
+      });
+      return jsonRes.data;
+>>>>>>> Stashed changes
     }
 
     throw err1;
@@ -470,16 +504,75 @@ export const createProduct = async (data, secondaryJson = null) => {
 
 // 18. Update Product (PUT /api/superadmin/products/:id or /api/products/:id)
 export const updateProduct = async (id, data) => {
+  const isFormData = typeof FormData !== 'undefined' && data instanceof FormData;
+  const headers = isFormData ? { 'Content-Type': 'multipart/form-data' } : {};
   try {
-    const response = await api.put(`/superadmin/products/${id}`, data);
+    const response = await api.put(`/superadmin/products/${id}`, data, { headers });
     return response.data;
   } catch (err) {
+    if (isFormData && isUnexpectedFieldError(err)) {
+      const retryFd = cloneFormDataWithSingleImageField(data, 'image');
+      const retryRes = await api.put(`/superadmin/products/${id}`, retryFd, { headers });
+      return retryRes.data;
+    }
     if (err?.response?.status === 404) {
-      const fallback = await api.put(`/products/${id}`, data);
+      const fallback = await api.put(`/products/${id}`, data, { headers });
       return fallback.data;
     }
     throw err;
   }
+};
+
+// 18b. Get All Variants (GET /api/superadmin/products/:id/variants)
+export const getProductVariants = async (productId) => {
+  const response = await api.get(`/superadmin/products/${encodeURIComponent(String(productId))}/variants`);
+  return response.data;
+};
+
+// 18c. Add Single Variant (POST /api/superadmin/products/:id/variants)
+export const addProductVariant = async (productId, payload) => {
+  const response = await api.post(`/superadmin/products/${encodeURIComponent(String(productId))}/variants`, payload);
+  return response.data;
+};
+
+// 18d. Update Single Variant (PUT /api/superadmin/products/:id/variants/:variantId)
+export const updateProductVariant = async (productId, variantId, payload) => {
+  const response = await api.put(
+    `/superadmin/products/${encodeURIComponent(String(productId))}/variants/${encodeURIComponent(String(variantId))}`,
+    payload
+  );
+  return response.data;
+};
+
+// 18e. Delete / Deactivate Variant (DELETE /api/superadmin/products/:id/variants/:variantId)
+export const deleteProductVariant = async (productId, variantId) => {
+  const response = await api.delete(
+    `/superadmin/products/${encodeURIComponent(String(productId))}/variants/${encodeURIComponent(String(variantId))}`
+  );
+  return response.data;
+};
+
+// 18f. Add Product Color (POST /api/superadmin/products/:id/colors)
+export const addProductColor = async (productId, payload) => {
+  const response = await api.post(`/superadmin/products/${encodeURIComponent(String(productId))}/colors`, payload);
+  return response.data;
+};
+
+// 18g. Update Product Color (PUT /api/superadmin/products/:id/colors/:colorId)
+export const updateProductColor = async (productId, colorId, payload) => {
+  const response = await api.put(
+    `/superadmin/products/${encodeURIComponent(String(productId))}/colors/${encodeURIComponent(String(colorId))}`,
+    payload
+  );
+  return response.data;
+};
+
+// 18h. Delete / Deactivate Color (DELETE /api/superadmin/products/:id/colors/:colorId)
+export const deleteProductColor = async (productId, colorId) => {
+  const response = await api.delete(
+    `/superadmin/products/${encodeURIComponent(String(productId))}/colors/${encodeURIComponent(String(colorId))}`
+  );
+  return response.data;
 };
 
 // 19. Delete Product (DELETE /api/superadmin/products/:id or /api/products/:id)
@@ -2759,6 +2852,13 @@ export default {
   getProductById,
   createProduct,
   updateProduct,
+  getProductVariants,
+  addProductVariant,
+  updateProductVariant,
+  deleteProductVariant,
+  addProductColor,
+  updateProductColor,
+  deleteProductColor,
   deleteProduct,
   updateProductStatus,
   getAllCustomers,
