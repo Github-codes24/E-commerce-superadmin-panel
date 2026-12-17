@@ -2699,7 +2699,7 @@ function OrderDetailView({
                 <form className="raise-complaint-form" onSubmit={handleRaiseComplaint}>
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '14px' }}>
                     <div className="form-group-help">
-                      <label htmlFor="complaint-category">Issue / Enquiry Category *</label>
+                      <label htmlFor="complaint-category">Issue / Enquiry Category <span style={{ color: '#ef4444' }}>*</span></label>
                       <select 
                         id="complaint-category"
                         value={newComplaintForm.category}
@@ -2717,7 +2717,7 @@ function OrderDetailView({
                     </div>
 
                     <div className="form-group-help">
-                      <label htmlFor="complaint-priority">Priority Level *</label>
+                      <label htmlFor="complaint-priority">Priority Level <span style={{ color: '#ef4444' }}>*</span></label>
                       <select 
                         id="complaint-priority"
                         value={newComplaintForm.priority}
@@ -2733,7 +2733,7 @@ function OrderDetailView({
                   </div>
 
                   <div className="form-group-help">
-                    <label htmlFor="complaint-subject">Subject / Title *</label>
+                    <label htmlFor="complaint-subject">Subject / Title <span style={{ color: '#ef4444' }}>*</span></label>
                     <input 
                       id="complaint-subject"
                       type="text"
@@ -2745,7 +2745,7 @@ function OrderDetailView({
                   </div>
 
                   <div className="form-group-help">
-                    <label htmlFor="complaint-description">Detailed Description & Complaint Details *</label>
+                    <label htmlFor="complaint-description">Detailed Description & Complaint Details <span style={{ color: '#ef4444' }}>*</span></label>
                     <textarea 
                       id="complaint-description"
                       rows={4}

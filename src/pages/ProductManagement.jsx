@@ -5872,7 +5872,7 @@ function ProductManagement() {
 
             {/* Product Name */}
             <div className="form-field-item">
-              <label htmlFor="product-name">Product Name *</label>
+              <label htmlFor="product-name">Product Name <span style={{ color: '#ef4444' }}>*</span></label>
               <input
                 id="product-name"
                 type="text"
@@ -5892,7 +5892,7 @@ function ProductManagement() {
 
             {/* Brand */}
             <div className="form-field-item">
-              <label htmlFor="product-brand">Brand Name *</label>
+              <label htmlFor="product-brand">Brand Name <span style={{ color: '#ef4444' }}>*</span></label>
               <input
                 id="product-brand"
                 type="text"
@@ -5912,7 +5912,7 @@ function ProductManagement() {
 
             {/* SKU */}
             <div className="form-field-item">
-              <label htmlFor="product-sku">SKU (Stock Keeping Unit) *</label>
+              <label htmlFor="product-sku">SKU (Stock Keeping Unit) <span style={{ color: '#ef4444' }}>*</span></label>
               <input
                 id="product-sku"
                 type="text"
@@ -5952,7 +5952,7 @@ function ProductManagement() {
 
             {/* Actual Price */}
             <div className="form-field-item">
-              <label htmlFor="product-price">Actual Price (₹) *</label>
+              <label htmlFor="product-price">Actual Price (₹) <span style={{ color: '#ef4444' }}>*</span></label>
               <input
                 id="product-price"
                 type="number"
@@ -6017,7 +6017,7 @@ function ProductManagement() {
 
             {/* Stock */}
             <div className="form-field-item">
-              <label htmlFor="product-stock">Stock Quantity *</label>
+              <label htmlFor="product-stock">Stock Quantity <span style={{ color: '#ef4444' }}>*</span></label>
               <input
                 id="product-stock"
                 type="number"
@@ -6039,7 +6039,7 @@ function ProductManagement() {
 
             {/* Category Dropdown */}
             <div className="form-field-item">
-              <label htmlFor="product-category">Category *</label>
+              <label htmlFor="product-category">Category <span style={{ color: '#ef4444' }}>*</span></label>
               <select
                 id="product-category"
                 value={formData.category}
@@ -6062,7 +6062,7 @@ function ProductManagement() {
 
             {/* Parent Category Dropdown */}
             <div className="form-field-item">
-              <label htmlFor="product-parent-category">Parent Category *</label>
+              <label htmlFor="product-parent-category">Parent Category <span style={{ color: '#ef4444' }}>*</span></label>
               <select
                 id="product-parent-category"
                 value={formData.parentCategoryId}
@@ -6097,7 +6097,7 @@ function ProductManagement() {
 
             {/* Subcategory Dropdown */}
             <div className="form-field-item">
-              <label htmlFor="product-sub-category">Subcategory *</label>
+              <label htmlFor="product-sub-category">Subcategory <span style={{ color: '#ef4444' }}>*</span></label>
               <select
                 id="product-sub-category"
                 value={formData.subCategoryId}
@@ -6185,7 +6185,7 @@ function ProductManagement() {
 
             {/* Initial Rating Dropdown */}
             <div className="form-field-item">
-              <label htmlFor="product-initial-rating">Initial Rating *</label>
+              <label htmlFor="product-initial-rating">Initial Rating <span style={{ color: '#ef4444' }}>*</span></label>
               <select
                 id="product-initial-rating"
                 value={formData.initialRating}
@@ -6454,7 +6454,7 @@ function ProductManagement() {
 
                       <div className="variant-color-fields">
                         <div className="form-field-item">
-                          <label htmlFor={`color-name-${col.id}`}>Color Name *</label>
+                          <label htmlFor={`color-name-${col.id}`}>Color Name <span style={{ color: '#ef4444' }}>*</span></label>
                           <input
                             id={`color-name-${col.id}`}
                             type="text"
@@ -6561,9 +6561,9 @@ function ProductManagement() {
                       <tr>
                         <th>Variant</th>
                         <th>Auto Price</th>
-                        <th>Final Price (₹) *</th>
-                        <th>Stock *</th>
-                        <th>SKU *</th>
+                        <th>Final Price (₹) <span style={{ color: '#ef4444' }}>*</span></th>
+                        <th>Stock <span style={{ color: '#ef4444' }}>*</span></th>
+                        <th>SKU <span style={{ color: '#ef4444' }}>*</span></th>
                         {isEditingExistingProduct && <th>Status</th>}
                         {isEditingExistingProduct && <th>Actions</th>}
                       </tr>

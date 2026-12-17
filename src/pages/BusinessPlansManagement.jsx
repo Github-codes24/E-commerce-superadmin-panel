@@ -1002,7 +1002,7 @@ export default function BusinessPlansManagement({ onNavigate }) {
                 <div className="form-section-heading">1. General Plan Details</div>
                 <div className="form-grid-2">
                   <div className="form-field">
-                    <label>Plan Key / Tier *</label>
+                    <label>Plan Key / Tier <span style={{ color: '#ef4444' }}>*</span></label>
                     <select
                       value={formData.planKey}
                       onChange={(e) => setFormData({ ...formData, planKey: e.target.value })}
@@ -1014,7 +1014,7 @@ export default function BusinessPlansManagement({ onNavigate }) {
                     </select>
                   </div>
                   <div className="form-field">
-                    <label>Plan Name *</label>
+                    <label>Plan Name <span style={{ color: '#ef4444' }}>*</span></label>
                     <input
                       type="text"
                       placeholder="e.g. Starter Growth Plan, Premium Annual Plan"
@@ -1027,7 +1027,7 @@ export default function BusinessPlansManagement({ onNavigate }) {
 
                 <div className="form-grid-3">
                   <div className="form-field">
-                    <label>Billing Cycle *</label>
+                    <label>Billing Cycle <span style={{ color: '#ef4444' }}>*</span></label>
                     <select
                       value={formData.billingCycle}
                       onChange={(e) => {
@@ -1068,7 +1068,7 @@ export default function BusinessPlansManagement({ onNavigate }) {
                 <div className="form-section-heading">2. Pricing & Financials</div>
                 <div className="form-grid-3">
                   <div className="form-field">
-                    <label>Price (₹) *</label>
+                    <label>Price (₹) <span style={{ color: '#ef4444' }}>*</span></label>
                     <input
                       type="number"
                       min="0"
@@ -1406,7 +1406,7 @@ export default function BusinessPlansManagement({ onNavigate }) {
                 </div>
 
                 <div className="form-field">
-                  <label>Price (₹) *</label>
+                  <label>Price (₹) <span style={{ color: '#ef4444' }}>*</span></label>
                   <input
                     type="number"
                     min="0"
@@ -1419,7 +1419,7 @@ export default function BusinessPlansManagement({ onNavigate }) {
                 </div>
 
                 <div className="form-field">
-                  <label>Registration Charges (₹) *</label>
+                  <label>Registration Charges (₹) <span style={{ color: '#ef4444' }}>*</span></label>
                   <input
                     type="number"
                     min="0"
