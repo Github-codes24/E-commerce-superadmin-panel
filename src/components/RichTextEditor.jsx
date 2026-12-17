@@ -813,7 +813,7 @@ export default function RichTextEditor({
           <div className="rte-dialog-card" onClick={(e) => e.stopPropagation()}>
             <h4 className="rte-dialog-title">Insert Link</h4>
             <div className="rte-dialog-field">
-              <label>Web Link / URL *</label>
+              <label>Web Link / URL <span style={{ color: '#ef4444' }}>*</span></label>
               <input
                 type="url"
                 placeholder="https://shopnow4u.com/product/..."
@@ -857,7 +857,7 @@ export default function RichTextEditor({
           <div className="rte-dialog-card" onClick={(e) => e.stopPropagation()}>
             <h4 className="rte-dialog-title">Insert Inline Image</h4>
             <div className="rte-dialog-field">
-              <label>Image URL *</label>
+              <label>Image URL <span style={{ color: '#ef4444' }}>*</span></label>
               <input
                 type="url"
                 placeholder="https://images.unsplash.com/... or S3 image URL"

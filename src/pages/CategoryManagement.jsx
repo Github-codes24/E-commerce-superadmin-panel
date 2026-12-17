@@ -957,6 +957,7 @@ function CategoryManagement() {
   const handleImageChange = (e) => {
     const file = e.target.files[0]
     if (file) {
+      setFormError('')
       const reader = new FileReader()
       reader.onloadend = () => {
         setFormData(prev => ({ 
@@ -990,6 +991,10 @@ function CategoryManagement() {
     e.preventDefault()
     if (!formData.name.trim()) {
       setFormError('Category name is required.')
+      return
+    }
+    if (!formData.imageFile && !formData.imagePreview) {
+      setFormError('Category image is required.')
       return
     }
 
@@ -3492,7 +3497,7 @@ function CategoryManagement() {
 
             <div className="form-fields-grid" style={{ marginBottom: '20px' }}>
               <div className="form-field-item" style={{ gridColumn: 'span 2' }}>
-                <label htmlFor="cat-name">Category Name *</label>
+                <label htmlFor="cat-name">Category Name <span style={{ color: '#ef4444' }}>*</span></label>
                 <input
                   id="cat-name"
                   type="text"
@@ -3538,7 +3543,9 @@ function CategoryManagement() {
 
             {/* Category Image Uploader */}
             <div style={{ marginBottom: '20px' }}>
-              <label style={{ fontSize: '13px', fontWeight: '600', color: 'var(--text-dark)', marginBottom: '8px', display: 'block' }}>Category Image</label>
+              <label style={{ fontSize: '13px', fontWeight: '600', color: 'var(--text-dark)', marginBottom: '8px', display: 'block' }}>
+                Category Image <span style={{ color: '#ef4444' }}>*</span>
+              </label>
               <input
                 type="file"
                 ref={fileInputRef}
@@ -3585,10 +3592,26 @@ function CategoryManagement() {
                   </div>
                 </div>
               ) : (
-                <div className="image-upload-box" style={{ height: '140px', cursor: 'pointer' }} onClick={handleImageClick}>
+                <div
+                  className="image-upload-box"
+                  style={{
+                    height: '140px',
+                    cursor: 'pointer',
+                    ...(formError.toLowerCase().includes('image') ? { borderColor: '#ef4444' } : {}),
+                  }}
+                  onClick={handleImageClick}
+                >
                   <Upload className="upload-icon-cloud" />
-                  <span className="upload-primary-text" style={{ fontSize: '13px' }}>Upload Category Image</span>
+                  <span className="upload-primary-text" style={{ fontSize: '13px' }}>
+                    Upload Category Image <span style={{ color: '#ef4444' }}>*</span>
+                  </span>
                 </div>
+              )}
+              {formError.toLowerCase().includes('image') && (
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '12px', color: '#ef4444', marginTop: '6px', fontWeight: 500 }}>
+                  <AlertCircle style={{ width: '13px', height: '13px', flexShrink: 0 }} />
+                  Category image is required.
+                </span>
               )}
             </div>
 

@@ -63,7 +63,15 @@ function SearchableMultiSelect({
     <div className="cm-field-group" ref={wrapperRef}>
       {label && (
         <label className="cm-field-label" title={tooltip || undefined}>
-          <span>{label}</span>
+          <span>
+            {typeof label === 'string' && label.endsWith(' *')
+              ? (
+                <>
+                  {label.slice(0, -2)} <span style={{ color: '#ef4444' }}>*</span>
+                </>
+              )
+              : label}
+          </span>
           {selectedSet.size > 0 && (
             <span className="cm-count-pill">{selectedSet.size} selected</span>
           )}

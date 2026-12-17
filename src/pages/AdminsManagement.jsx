@@ -1721,7 +1721,7 @@ function AdminsManagement() {
             {/* Name Field */}
             <div className="form-field-item">
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-                <label htmlFor="admin-name" style={{ margin: 0 }}>Name *</label>
+                <label htmlFor="admin-name" style={{ margin: 0 }}>Name <span style={{ color: '#ef4444' }}>*</span></label>
                 <span style={{ fontSize: '12px', color: formData.name.length >= 50 ? '#DC2626' : '#90a4ae', fontWeight: formData.name.length >= 50 ? '600' : '400' }}>
                   {formData.name.length}/50
                 </span>
@@ -1764,7 +1764,7 @@ function AdminsManagement() {
 
             {/* Email Address Field */}
             <div className="form-field-item">
-              <label htmlFor="admin-email">Email Address *</label>
+              <label htmlFor="admin-email">Email Address <span style={{ color: '#ef4444' }}>*</span></label>
               <input
                 id="admin-email"
                 name="admin_email_field"
@@ -1783,7 +1783,7 @@ function AdminsManagement() {
             {/* Password Field */}
             <div className="form-field-item">
               <label htmlFor="admin-password">
-                {editingAdmin ? 'Password (Leave blank to keep unchanged)' : 'Password *'}
+                {editingAdmin ? 'Password (Leave blank to keep unchanged)' : <>Password <span style={{ color: '#ef4444' }}>*</span></>}
               </label>
               <input
                 id="admin-password"
@@ -1802,7 +1802,7 @@ function AdminsManagement() {
 
             {/* Phone Field */}
             <div className="form-field-item">
-              <label htmlFor="admin-phone">Phone Number *</label>
+              <label htmlFor="admin-phone">Phone Number <span style={{ color: '#ef4444' }}>*</span></label>
               <input
                 id="admin-phone"
                 name="admin_phone_field"
@@ -1833,7 +1833,7 @@ function AdminsManagement() {
 
             {/* Gender Field */}
             <div className="form-field-item">
-              <label htmlFor="admin-gender">Gender *</label>
+              <label htmlFor="admin-gender">Gender <span style={{ color: '#ef4444' }}>*</span></label>
               <select
                 id="admin-gender"
                 name="admin_gender_field"
@@ -1849,7 +1849,7 @@ function AdminsManagement() {
 
             {/* Role Field */}
             <div className="form-field-item">
-              <label htmlFor="admin-role">Role *</label>
+              <label htmlFor="admin-role">Role <span style={{ color: '#ef4444' }}>*</span></label>
               <select
                 id="admin-role"
                 name="admin_role_field"
@@ -2604,7 +2604,7 @@ function AdminsManagement() {
 
             <form onSubmit={handleSaveEdit} className="modal-form">
               <div className="modal-field">
-                <label htmlFor="edit-name">Name *</label>
+                <label htmlFor="edit-name">Name <span style={{ color: '#ef4444' }}>*</span></label>
                 <input
                   id="edit-name"
                   type="text"
@@ -2616,7 +2616,7 @@ function AdminsManagement() {
               </div>
 
               <div className="modal-field">
-                <label htmlFor="edit-email">Email Address *</label>
+                <label htmlFor="edit-email">Email Address <span style={{ color: '#ef4444' }}>*</span></label>
                 <input
                   id="edit-email"
                   type="email"

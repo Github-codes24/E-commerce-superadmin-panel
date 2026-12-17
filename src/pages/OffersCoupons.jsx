@@ -2497,7 +2497,7 @@ function OffersCoupons({ defaultTab = 'Offers' }) {
                 /* Offers Fields */
                 <>
                   <div className="offer-modal-field">
-                    <label>Offer Title / Name *</label>
+                    <label>Offer Title / Name <span style={{ color: '#ef4444' }}>*</span></label>
                     <input
                       type="text"
                       placeholder="e.g. Festival Sale"
@@ -2511,7 +2511,7 @@ function OffersCoupons({ defaultTab = 'Offers' }) {
                   </div>
 
                   <div className="offer-modal-field">
-                    <label>Discount Value (%) *</label>
+                    <label>Discount Value (%) <span style={{ color: '#ef4444' }}>*</span></label>
                     <input
                       type="number"
                       step="any"
@@ -2557,7 +2557,7 @@ function OffersCoupons({ defaultTab = 'Offers' }) {
                   )}
 
                   <div className="offer-modal-field">
-                    <label htmlFor="offer-applicable-category">Applicable Category *</label>
+                    <label htmlFor="offer-applicable-category">Applicable Category <span style={{ color: '#ef4444' }}>*</span></label>
                     <div className="orders-select-wrapper">
                       <select
                         id="offer-applicable-category"
@@ -2721,7 +2721,7 @@ function OffersCoupons({ defaultTab = 'Offers' }) {
                 /* Coupons Fields */
                 <>
                   <div className="offer-modal-field">
-                    <label>Coupon Code / Title *</label>
+                    <label>Coupon Code / Title <span style={{ color: '#ef4444' }}>*</span></label>
                     <input
                       type="text"
                       placeholder="e.g. FESTIVAL20"
@@ -2732,7 +2732,7 @@ function OffersCoupons({ defaultTab = 'Offers' }) {
                   </div>
 
                   <div className="offer-modal-field">
-                    <label>Discount Value (%) *</label>
+                    <label>Discount Value (%) <span style={{ color: '#ef4444' }}>*</span></label>
                     <input
                       type="number"
                       step="any"
@@ -2783,7 +2783,7 @@ function OffersCoupons({ defaultTab = 'Offers' }) {
               {/* Start Date & End Date Row (Used by both) */}
               <div className="offer-modal-form-row">
                 <div className="offer-modal-field flex-1">
-                  <label>Start Date *</label>
+                  <label>Start Date <span style={{ color: '#ef4444' }}>*</span></label>
                   <div className="date-input-wrapper">
                     <input
                       type="date"
@@ -2796,7 +2796,7 @@ function OffersCoupons({ defaultTab = 'Offers' }) {
                 </div>
 
                 <div className="offer-modal-field flex-1">
-                  <label>End Date *</label>
+                  <label>End Date <span style={{ color: '#ef4444' }}>*</span></label>
                   <div className="date-input-wrapper">
                     <input
                       type="date"
