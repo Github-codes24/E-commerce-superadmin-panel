@@ -24,7 +24,6 @@ import {
   DEFAULT_COUPON_FORM,
   DISCOUNT_TYPES,
   DISCOUNT_METHODS,
-  TIME_ZONES,
   SHIPPING_METHODS,
   CUSTOMER_GROUPS,
   generateUniqueCouponCode,
@@ -807,7 +806,7 @@ function CouponFormPage({
                     onChange={(e) => {
                       const val = e.target.value
                       updateField('customerEligibility', val)
-                      if (val === 'NEW') updateField('firstOrderOnly', true)
+                      updateField('firstOrderOnly', val === 'NEW')
                     }}
                   >
                     <option value="ALL">All Customers</option>
@@ -816,18 +815,6 @@ function CouponFormPage({
                     <option value="SELECTED_CUSTOMERS">Selected Customers</option>
                     <option value="SELECTED_GROUPS">Selected Customer Groups</option>
                   </select>
-                </div>
-
-                <div className="cm-field-group" style={{ justifyContent: 'flex-end' }}>
-                  <label className="cm-inline-check-card">
-                    <input
-                      type="checkbox"
-                      className="table-bulk-checkbox"
-                      checked={Boolean(form.firstOrderOnly)}
-                      onChange={(e) => updateField('firstOrderOnly', e.target.checked)}
-                    />
-                    <span>Restrict to First-Order Purchases Only</span>
-                  </label>
                 </div>
               </div>
 
@@ -912,30 +899,10 @@ function CouponFormPage({
                   <input
                     type="checkbox"
                     className="table-bulk-checkbox"
-                    checked={Boolean(form.onePerOrder)}
-                    onChange={(e) => updateField('onePerOrder', e.target.checked)}
-                  />
-                  <span>Restrict Usage to One Manual Coupon Per Order</span>
-                </label>
-
-                <label className="cm-inline-check-card">
-                  <input
-                    type="checkbox"
-                    className="table-bulk-checkbox"
                     checked={Boolean(form.allowWithAutomaticDiscounts)}
                     onChange={(e) => updateField('allowWithAutomaticDiscounts', e.target.checked)}
                   />
                   <span>Allow Stacking with Automatic Discounts</span>
-                </label>
-
-                <label className="cm-inline-check-card">
-                  <input
-                    type="checkbox"
-                    className="table-bulk-checkbox"
-                    checked={Boolean(form.releaseOnPaymentFailure)}
-                    onChange={(e) => updateField('releaseOnPaymentFailure', e.target.checked)}
-                  />
-                  <span>Release Temporary Reservation on Failed Payment</span>
                 </label>
 
                 <label className="cm-inline-check-card">
@@ -959,7 +926,7 @@ function CouponFormPage({
               <span className="cm-section-icon"><Calendar size={17} /></span>
               <div>
                 <h3>Section G: Coupon Validity Schedule</h3>
-                <p>Configure start/end dates, exact times, and time zone with automatic lifecycle transitions.</p>
+                <p>Configure start/end dates and exact times with automatic lifecycle transitions.</p>
               </div>
             </div>
             <ChevronDown size={18} className={`cm-chevron ${openSections.G ? 'rotated' : ''}`} />
@@ -967,7 +934,7 @@ function CouponFormPage({
 
           {openSections.G && (
             <div className="cm-section-body">
-              <div className="cm-grid-3">
+              <div className="cm-grid-2">
                 <div className="cm-field-group">
                   <label className="cm-field-label">Start Date <span className="cm-req">*</span></label>
                   <input
@@ -987,19 +954,6 @@ function CouponFormPage({
                     value={form.startTime}
                     onChange={(e) => updateField('startTime', e.target.value)}
                   />
-                </div>
-
-                <div className="cm-field-group">
-                  <label className="cm-field-label">Time Zone</label>
-                  <select
-                    className="cm-select"
-                    value={form.timeZone}
-                    onChange={(e) => updateField('timeZone', e.target.value)}
-                  >
-                    {TIME_ZONES.map((tz) => (
-                      <option key={tz.value} value={tz.value}>{tz.label}</option>
-                    ))}
-                  </select>
                 </div>
 
                 <div className="cm-field-group">
@@ -1048,8 +1002,6 @@ function CouponFormPage({
                   { key: 'showOnProductPage', label: 'Show Coupon on Product Page' },
                   { key: 'showOnCartPage', label: 'Show Coupon on Cart Page' },
                   { key: 'showInCustomerWallet', label: 'Show Coupon in Customer Coupon Wallet' },
-                  { key: 'allowManualEntry', label: 'Allow Manual Coupon Entry' },
-                  { key: 'enableAutoApply', label: 'Enable Automatic Application' },
                 ].map((opt) => (
                   <label key={opt.key} className="cm-inline-check-card">
                     <input
