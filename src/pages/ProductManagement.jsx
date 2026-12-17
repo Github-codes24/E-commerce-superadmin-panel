@@ -1,12 +1,5 @@
 import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react'
-<<<<<<< Updated upstream
 import { LayoutGrid, Eye, Edit, Trash2, Search, ArrowLeft, Upload, Plus, X, ChevronLeft, ChevronRight, ChevronDown, Palette, Calendar, Layers, Tag, Package, CheckCircle2, RotateCw, Mail, Phone, AlertCircle, Check, Maximize2, ZoomIn, ZoomOut, Star, ThumbsUp, MessageSquare, Filter, Sparkles, Truck, Clock, DollarSign, EyeOff, Share2, Link2, Copy, ExternalLink } from 'lucide-react'
-import { getAllProducts, getProductById, approveProduct, rejectProduct, createProduct, updateProduct, deleteProduct, updateProductStatus, getAllCategories, getSuperAdminParentCategories, getSuperAdminParentCategorySubcategories, getSuperAdminMainCategorySubcategories, createCategory } from '../services/superAdminService'
-import { uploadFileToS3 } from '../services/s3Service'
-import TablePagination from '../components/TablePagination'
-import BulkDeleteBar from '../components/BulkDeleteBar'
-=======
-import { LayoutGrid, Eye, Edit, Trash2, Search, ArrowLeft, Upload, Plus, X, ChevronLeft, ChevronRight, ChevronDown, Palette, Calendar, Layers, Tag, Package, CheckCircle2, RotateCw, Mail, Phone, AlertCircle, Check, Maximize2, ZoomIn, ZoomOut, Star, ThumbsUp, MessageSquare, Filter, Sparkles, Truck, Clock, DollarSign, EyeOff, Share2 } from 'lucide-react'
 import {
   getAllProducts,
   getProductById,
@@ -24,9 +17,14 @@ import {
   deleteProduct,
   updateProductStatus,
   getAllCategories,
+  getSuperAdminParentCategories,
+  getSuperAdminParentCategorySubcategories,
+  getSuperAdminMainCategorySubcategories,
   createCategory
 } from '../services/superAdminService'
 import { uploadFileToS3 } from '../services/s3Service'
+import TablePagination from '../components/TablePagination'
+import BulkDeleteBar from '../components/BulkDeleteBar'
 import {
   createEmptyColorItem,
   createEmptyVariantState,
@@ -38,7 +36,6 @@ import {
   buildVariantApiPayload,
 } from '../utils/productVariants'
 import RichTextEditor from '../components/RichTextEditor'
->>>>>>> Stashed changes
 import './ProductManagement.css'
 
 // Helper for local persistence of custom created / edited products
@@ -1673,13 +1670,10 @@ function ProductManagement() {
   const productsRequestRef = useRef(0)
   const productStatsRequestRef = useRef(0)
   const productViewRequestRef = useRef(0)
-<<<<<<< Updated upstream
   const parentFetchSeqRef = useRef(0)
   const subFetchSeqRef = useRef(0)
-=======
   const productEditRequestRef = useRef(0)
   const variantDirtyRef = useRef(false)
->>>>>>> Stashed changes
 
   // Helper to get backend base URL for relative image paths
   // Helper to get backend base URL for relative image paths
@@ -1983,7 +1977,6 @@ function ProductManagement() {
 
   // Backend categories live state
   const [backendCategories, setBackendCategories] = useState([])
-<<<<<<< Updated upstream
   const [parentCategories, setParentCategories] = useState([])
   const [subcategories, setSubcategories] = useState([])
   const [parentCategoriesLoading, setParentCategoriesLoading] = useState(false)
@@ -2066,8 +2059,6 @@ function ProductManagement() {
       }
     }
   }, [])
-=======
->>>>>>> Stashed changes
 
   // Fetch all categories from backend API
   const fetchCategories = async () => {
@@ -3642,16 +3633,6 @@ function ProductManagement() {
 
       if (editingProduct) {
         const prodId = editingProduct._id || editingProduct.id
-<<<<<<< Updated upstream
-        const updatePayload = {
-          productName: formData.name.trim(),
-          name: formData.name.trim(),
-          price: Number(formData.price),
-          discountPrice: computedDiscountPrice,
-          stock: Number(formData.stock) || 0,
-          status: nextStatus === 'active' ? 'ACTIVE' : (nextStatus === 'out-of-stock' ? 'OUT_OF_STOCK' : 'INACTIVE'),
-          isActive: Boolean(formData.isActive)
-=======
         let resolvedEditImages = imagesToSave
         if (formData.imageFiles && formData.imageFiles.length > 0) {
           const uploadedEditUrls = []
@@ -3670,7 +3651,6 @@ function ProductManagement() {
             uploadedEditUrls.push(imgItem)
           }
           resolvedEditImages = uploadedEditUrls
->>>>>>> Stashed changes
         }
         const resolvedEditPrimary = resolvedEditImages[0] || primaryImage
 
@@ -3684,6 +3664,7 @@ function ProductManagement() {
         editFd.append('title', formData.name.trim())
         editFd.append('price', String(Number(formData.price)))
         editFd.append('basePrice', String(Number(formData.price)))
+        editFd.append('discountPrice', String(computedDiscountPrice))
         editFd.append('stock', String(Number(formData.stock) || 0))
         editFd.append('quantity', String(Number(formData.stock) || 0))
         editFd.append('countInStock', String(Number(formData.stock) || 0))
@@ -3695,12 +3676,6 @@ function ProductManagement() {
         if (formData.sku) {
           editFd.append('sku', formData.sku.trim())
         }
-<<<<<<< Updated upstream
-=======
-        if (formData.discountPrice) {
-          editFd.append('discountPrice', String(Number(formData.discountPrice)))
-        }
->>>>>>> Stashed changes
         if (formData.brand) {
           editFd.append('brand', formData.brand.trim())
           editFd.append('brandName', formData.brand.trim())
@@ -3736,27 +3711,22 @@ function ProductManagement() {
           editFd.append('category', formData.category)
         }
         if (formData.parentCategoryId) {
-          updatePayload.parentCategoryId = formData.parentCategoryId
+          editFd.append('parentCategoryId', String(formData.parentCategoryId))
         }
         if (formData.subCategoryId) {
-          updatePayload.subCategoryId = formData.subCategoryId
+          editFd.append('subCategoryId', String(formData.subCategoryId))
         }
         if (formData.weightKg) {
-          updatePayload.weightKg = Number(formData.weightKg) || 0.5
+          editFd.append('weightKg', String(Number(formData.weightKg) || 0.5))
         }
-        updatePayload.dimensions = {
+        editFd.append('dimensions', JSON.stringify({
           lengthCm: Number(formData.lengthCm) || 20,
           breadthCm: Number(formData.breadthCm) || 15,
           heightCm: Number(formData.heightCm) || 10,
-        }
+        }))
         if (formData.category) {
           editFd.append('categoryName', formData.category)
         }
-<<<<<<< Updated upstream
-        if (imagesToSave.length > 0) {
-          updatePayload.images = imagesToSave
-          updatePayload.image = primaryImage
-=======
         if (formData.imageFiles && formData.imageFiles.length > 0) {
           formData.imageFiles.forEach(file => {
             editFd.append('images', file)
@@ -3780,7 +3750,6 @@ function ProductManagement() {
         editFd.append('variants', JSON.stringify(variantPayload.variants))
         if (variantPayload.hasVariants || hadSavedVariants) {
           editFd.append('variantConfig', JSON.stringify(variantPayload.variantConfig))
->>>>>>> Stashed changes
         }
 
         // Call PUT /api/superadmin/products/:id if it's a valid 24-character hex MongoDB ID
@@ -3806,14 +3775,8 @@ function ProductManagement() {
               stock: parseInt(formData.stock) || 0,
               sku: formData.sku.trim() || p.sku,
               category: formData.category,
-<<<<<<< Updated upstream
-              desc: formData.desc.trim(),
-              description: formData.desc.trim(),
-=======
-              vendor: formData.vendor || p.vendor,
               desc: normalizedDesc,
               description: normalizedDesc,
->>>>>>> Stashed changes
               tag: formData.tag.trim(),
               returnPolicy: formData.returnPolicy.trim() || '',
               deliveryTime: formData.deliveryTime ? formData.deliveryTime.trim() : (p.deliveryTime || ''),
@@ -3901,14 +3864,10 @@ function ProductManagement() {
           }
         }
 
-<<<<<<< Updated upstream
         const targetParentCategoryId = String(formData.parentCategoryId || '').trim()
         const targetSubCategoryId = String(formData.subCategoryId || '').trim()
 
-        // 3. Build comprehensive Multipart FormData
-=======
         // 3. Build comprehensive Multipart FormData (no vendorId needed)
->>>>>>> Stashed changes
         const fd = new FormData()
         // Name
         fd.append('name', formData.name.trim())
@@ -3917,18 +3876,10 @@ function ProductManagement() {
         // Brand
         fd.append('brand', formData.brand.trim())
         fd.append('brandName', formData.brand.trim())
-<<<<<<< Updated upstream
-        // Price & Calculated Discount Price
+        // Price, BasePrice & Calculated Discount Price
         fd.append('price', String(Number(formData.price)))
+        fd.append('basePrice', String(Number(formData.price)))
         fd.append('discountPrice', String(computedDiscountPrice))
-=======
-        // Price & BasePrice
-        fd.append('price', String(formData.price))
-        fd.append('basePrice', String(formData.price))
-        if (formData.discountPrice) {
-          fd.append('discountPrice', String(formData.discountPrice))
-        }
->>>>>>> Stashed changes
         // Stock
         fd.append('stock', String(formData.stock || 0))
         fd.append('quantity', String(formData.stock || 0))
@@ -4006,11 +3957,7 @@ function ProductManagement() {
           fd.append('variantConfig', JSON.stringify(variantPayload.variantConfig))
         }
 
-<<<<<<< Updated upstream
-        // 4. Build comprehensive JSON payload for endpoints expecting application/json
-=======
         // 4. Build comprehensive JSON payload fallback
->>>>>>> Stashed changes
         const jsonPayload = {
           name: formData.name.trim(),
           productName: formData.name.trim(),
@@ -4018,12 +3965,8 @@ function ProductManagement() {
           brand: formData.brand.trim(),
           brandName: formData.brand.trim(),
           price: Number(formData.price),
-<<<<<<< Updated upstream
-          discountPrice: computedDiscountPrice,
-=======
           basePrice: Number(formData.price),
-          discountPrice: formData.discountPrice ? Number(formData.discountPrice) : undefined,
->>>>>>> Stashed changes
+          discountPrice: computedDiscountPrice,
           stock: Number(formData.stock) || 0,
           quantity: Number(formData.stock) || 0,
           countInStock: Number(formData.stock) || 0,
@@ -4040,13 +3983,8 @@ function ProductManagement() {
             heightCm: Number(formData.heightCm) || 10,
           },
           categoryName: formData.category,
-<<<<<<< Updated upstream
-          description: formData.desc ? formData.desc.trim() : undefined,
-          desc: formData.desc ? formData.desc.trim() : undefined,
-=======
           description: normalizedDesc || undefined,
           desc: normalizedDesc || undefined,
->>>>>>> Stashed changes
           returnPolicy: formData.returnPolicy ? formData.returnPolicy.trim() : undefined,
           deliveryTime: formData.deliveryTime ? formData.deliveryTime.trim() : undefined,
           image: effectivePrimaryImage,
@@ -4206,13 +4144,9 @@ function ProductManagement() {
   }
 
   // Open Edit Mode
-<<<<<<< Updated upstream
   const handleOpenEdit = async (product) => {
-=======
-  const handleOpenEdit = (product) => {
     const editReqId = ++productEditRequestRef.current
     variantDirtyRef.current = false
->>>>>>> Stashed changes
     setEditingProduct(product)
     const stored = getStoredCustomProducts()
     const customMatch = stored.find(cp => (cp._id && String(cp._id) === String(product._id || product.id)) || (cp.id && String(cp.id) === String(product.id || product._id)))
@@ -4258,15 +4192,9 @@ function ProductManagement() {
       stock: product.stock !== undefined ? product.stock.toString() : '',
       sku: effectiveSku || fallbackSku,
       category: product.category || '',
-<<<<<<< Updated upstream
       categoryId: resolvedCatId,
       parentCategoryId: resolvedParentId,
       subCategoryId: resolvedSubId,
-=======
-      categoryId: product.categoryId?._id || product.categoryId || product.categoryRefId || '',
-      vendor: product.vendor || '',
-      vendorId: product.vendorId?._id || product.vendorId || '',
->>>>>>> Stashed changes
       desc: product.description || product.desc || '',
       tag: product.tag || '',
       returnPolicy: product.returnPolicy || '',
@@ -4280,14 +4208,11 @@ function ProductManagement() {
       imageFiles: []
     })
     setFormError('')
-<<<<<<< Updated upstream
     setTaxonomyError('')
-=======
     setVariantState(extractVariantStateFromProduct(product, customMatch, (img) => getFullImageUrl(img) || img))
     setCustomSizeInput('')
     setVariantError('')
     setVariantRowErrors({})
->>>>>>> Stashed changes
     setFieldErrors({
       image: '',
       name: '',
@@ -4307,26 +4232,60 @@ function ProductManagement() {
     setIsAdding(true)
 
     const prodId = product._id || product.id
-<<<<<<< Updated upstream
-    if (typeof prodId === 'string' && /^[0-9a-fA-F]{24}$/.test(prodId) && (!resolvedCatId || !resolvedParentId || !resolvedSubId)) {
+    if (typeof prodId === 'string' && /^[0-9a-fA-F]{24}$/.test(prodId)) {
+      setVariantsSyncing(true)
       try {
-        const res = await getProductById(prodId)
-        const detail = res?.data?.product || res?.product || res?.data || res
-        if (detail && typeof detail === 'object') {
-          resolvedCatId = extractRefId(detail.categoryId || detail.category) || resolvedCatId
-          resolvedParentId = extractRefId(detail.parentCategoryId || detail.parentCategory) || resolvedParentId
-          resolvedSubId = extractRefId(detail.subCategoryId || detail.subcategoryId || detail.subCategory || detail.subcategory) || resolvedSubId
-          const detailCatName = detail.categoryId?.name || detail.categoryId?.categoryName || detail.categoryName || product.category || ''
-          setFormData(prev => ({
-            ...prev,
-            category: detailCatName || prev.category,
-            categoryId: resolvedCatId || prev.categoryId,
-            parentCategoryId: resolvedParentId || prev.parentCategoryId,
-            subCategoryId: resolvedSubId || prev.subCategoryId
-          }))
+        const [prodRes, variantsRes] = await Promise.allSettled([getProductById(prodId), getProductVariants(prodId)])
+        if (editReqId !== productEditRequestRef.current) return
+        const res = prodRes.status === 'fulfilled' ? prodRes.value : null
+        const container = res?.data || res || {}
+        const productObj = container?.product || res?.product || container || {}
+        const vData = variantsRes.status === 'fulfilled' ? (variantsRes.value?.data || variantsRes.value || {}) : {}
+
+        resolvedCatId = extractRefId(productObj.categoryId || productObj.category) || resolvedCatId
+        resolvedParentId = extractRefId(productObj.parentCategoryId || productObj.parentCategory) || resolvedParentId
+        resolvedSubId = extractRefId(productObj.subCategoryId || productObj.subcategoryId || productObj.subCategory || productObj.subcategory) || resolvedSubId
+        const detailCatName = productObj.categoryId?.name || productObj.categoryId?.categoryName || productObj.categoryName || product.category || ''
+
+        const mergedData = {
+          ...productObj,
+          sizes: (Array.isArray(container?.sizes) && container.sizes.length > 0)
+            ? container.sizes
+            : (Array.isArray(vData?.sizes) && vData.sizes.length > 0 ? vData.sizes : (productObj?.sizes || [])),
+          colors: (Array.isArray(container?.colors) && container.colors.length > 0)
+            ? container.colors
+            : (Array.isArray(vData?.colors) && vData.colors.length > 0 ? vData.colors : (productObj?.colors || [])),
+          variants: (Array.isArray(container?.variants) && container.variants.length > 0)
+            ? container.variants
+            : (Array.isArray(vData?.variants) && vData.variants.length > 0 ? vData.variants : (productObj?.variants || [])),
+          hasSizeVariants: container?.hasSizeVariants ?? productObj?.hasSizeVariants ?? vData?.hasSizeVariants,
+          hasColorVariants: container?.hasColorVariants ?? productObj?.hasColorVariants ?? vData?.hasColorVariants,
         }
+
+        if (!variantDirtyRef.current && mergedData && typeof mergedData === 'object') {
+          const hydrated = extractVariantStateFromProduct(mergedData, null, (img) => getFullImageUrl(img) || img)
+          if (hydrated.enableSize || hydrated.enableColor || mergedData.variants.length > 0) {
+            setVariantState(hydrated)
+          }
+        }
+
+        const freshBasePrice = mergedData.basePrice ?? mergedData.price
+        const freshStock = mergedData.stockQuantity ?? mergedData.stock
+        setFormData(prev => ({
+          ...prev,
+          category: detailCatName || prev.category,
+          categoryId: resolvedCatId || prev.categoryId,
+          parentCategoryId: resolvedParentId || prev.parentCategoryId,
+          subCategoryId: resolvedSubId || prev.subCategoryId,
+          ...(freshBasePrice !== undefined && freshBasePrice !== null ? { price: String(freshBasePrice) } : {}),
+          ...(freshStock !== undefined && freshStock !== null ? { stock: String(freshStock) } : {}),
+        }))
       } catch (err) {
-        console.warn('Could not fetch product details for edit categories:', err)
+        console.warn('Could not fetch product details for edit:', err)
+      } finally {
+        if (editReqId === productEditRequestRef.current) {
+          setVariantsSyncing(false)
+        }
       }
     }
 
@@ -4339,58 +4298,6 @@ function ProductManagement() {
       await fetchSubcategoriesForParent(resolvedParentId, resolvedCatId)
     } else {
       setSubcategories([])
-=======
-    if (typeof prodId === 'string' && /^[0-9a-fA-F]{24}$/.test(prodId)) {
-      setVariantsSyncing(true)
-      Promise.allSettled([getProductById(prodId), getProductVariants(prodId)])
-        .then(([prodRes, variantsRes]) => {
-          if (editReqId !== productEditRequestRef.current) return
-          const res = prodRes.status === 'fulfilled' ? prodRes.value : null
-          const container = res?.data || res || {}
-          const productObj = container?.product || res?.product || container || {}
-          const vData = variantsRes.status === 'fulfilled' ? (variantsRes.value?.data || variantsRes.value || {}) : {}
-
-          const mergedData = {
-            ...productObj,
-            sizes: (Array.isArray(container?.sizes) && container.sizes.length > 0)
-              ? container.sizes
-              : (Array.isArray(vData?.sizes) && vData.sizes.length > 0 ? vData.sizes : (productObj?.sizes || [])),
-            colors: (Array.isArray(container?.colors) && container.colors.length > 0)
-              ? container.colors
-              : (Array.isArray(vData?.colors) && vData.colors.length > 0 ? vData.colors : (productObj?.colors || [])),
-            variants: (Array.isArray(container?.variants) && container.variants.length > 0)
-              ? container.variants
-              : (Array.isArray(vData?.variants) && vData.variants.length > 0 ? vData.variants : (productObj?.variants || [])),
-            hasSizeVariants: container?.hasSizeVariants ?? productObj?.hasSizeVariants ?? vData?.hasSizeVariants,
-            hasColorVariants: container?.hasColorVariants ?? productObj?.hasColorVariants ?? vData?.hasColorVariants,
-          }
-
-          if (!variantDirtyRef.current && mergedData && typeof mergedData === 'object') {
-            const hydrated = extractVariantStateFromProduct(mergedData, null, (img) => getFullImageUrl(img) || img)
-            if (hydrated.enableSize || hydrated.enableColor || mergedData.variants.length > 0) {
-              setVariantState(hydrated)
-            }
-          }
-
-          const freshBasePrice = mergedData.basePrice ?? mergedData.price
-          const freshStock = mergedData.stockQuantity ?? mergedData.stock
-          const freshCatId = mergedData.categoryId?._id || mergedData.categoryId || ''
-          setFormData(prev => ({
-            ...prev,
-            ...(freshBasePrice !== undefined && freshBasePrice !== null ? { price: String(freshBasePrice) } : {}),
-            ...(freshStock !== undefined && freshStock !== null ? { stock: String(freshStock) } : {}),
-            ...(freshCatId && !prev.categoryId ? { categoryId: String(freshCatId) } : {}),
-          }))
-        })
-        .catch(() => {
-          // Keep locally hydrated variant state when detail fetch fails
-        })
-        .finally(() => {
-          if (editReqId === productEditRequestRef.current) {
-            setVariantsSyncing(false)
-          }
-        })
->>>>>>> Stashed changes
     }
   }
 
@@ -6105,7 +6012,6 @@ function ProductManagement() {
               )}
             </div>
 
-<<<<<<< Updated upstream
             {/* Parent Category Dropdown */}
             <div className="form-field-item">
               <label htmlFor="product-parent-category">Parent Category *</label>
@@ -6181,9 +6087,6 @@ function ProductManagement() {
                 </span>
               )}
             </div>
-
-=======
->>>>>>> Stashed changes
             {/* Tags */}
             <div className="form-field-item">
               <label htmlFor="product-tag">Tags</label>
