@@ -3685,15 +3685,6 @@ function ProductManagement() {
 
       if (editingProduct) {
         const prodId = editingProduct._id || editingProduct.id
-        const updatePayload = {
-          productName: formData.name.trim(),
-          name: formData.name.trim(),
-          price: Number(formData.price),
-          discountPrice: computedDiscountPrice,
-          stock: Number(formData.stock) || 0,
-          initialRating: Number(formData.initialRating),
-          status: nextStatus === 'active' ? 'ACTIVE' : (nextStatus === 'out-of-stock' ? 'OUT_OF_STOCK' : 'INACTIVE'),
-          isActive: Boolean(formData.isActive)
         let resolvedEditImages = imagesToSave
         if (formData.imageFiles && formData.imageFiles.length > 0) {
           const uploadedEditUrls = []
@@ -3731,6 +3722,7 @@ function ProductManagement() {
         editFd.append('countInStock', String(Number(formData.stock) || 0))
         editFd.append('status', editStatusStr)
         editFd.append('isActive', String(Boolean(formData.isActive)))
+        editFd.append('initialRating', String(Number(formData.initialRating)))
         editFd.append('description', normalizedDesc)
         editFd.append('desc', normalizedDesc)
 
@@ -4139,8 +4131,6 @@ function ProductManagement() {
             returnPolicy: formData.returnPolicy.trim() || createdNewProduct.returnPolicy,
             deliveryTime: formData.deliveryTime.trim() || createdNewProduct.deliveryTime,
             initialRating: createdNewProduct.initialRating ?? Number(formData.initialRating),
-            desc: formData.desc.trim() || createdNewProduct.desc,
-            description: formData.desc.trim() || createdNewProduct.description,
             desc: normalizedDesc || createdNewProduct.desc,
             description: normalizedDesc || createdNewProduct.description,
             image: effectivePrimaryImage || createdNewProduct.image,
@@ -4169,8 +4159,6 @@ function ProductManagement() {
             returnPolicy: formData.returnPolicy.trim() || '7 Days Replacement',
             deliveryTime: formData.deliveryTime ? formData.deliveryTime.trim() : 'Delivery within 3–5 business days',
             initialRating: Number(formData.initialRating),
-            desc: formData.desc.trim() || '',
-            description: formData.desc.trim() || '',
             desc: normalizedDesc || '',
             description: normalizedDesc || '',
             image: effectivePrimaryImage,
@@ -4309,24 +4297,6 @@ function ProductManagement() {
     setIsAdding(true)
 
     const prodId = product._id || product.id
-    if (typeof prodId === 'string' && /^[0-9a-fA-F]{24}$/.test(prodId) && (!resolvedCatId || !resolvedParentId || !resolvedSubId || !resolvedInitialRating)) {
-      try {
-        const res = await getProductById(prodId)
-        const detail = res?.data?.product || res?.product || res?.data || res
-        if (detail && typeof detail === 'object') {
-          resolvedCatId = extractRefId(detail.categoryId || detail.category) || resolvedCatId
-          resolvedParentId = extractRefId(detail.parentCategoryId || detail.parentCategory) || resolvedParentId
-          resolvedSubId = extractRefId(detail.subCategoryId || detail.subcategoryId || detail.subCategory || detail.subcategory) || resolvedSubId
-          const detailCatName = detail.categoryId?.name || detail.categoryId?.categoryName || detail.categoryName || product.category || ''
-          const detailInitialRating = normalizeInitialRating(detail.initialRating)
-          setFormData(prev => ({
-            ...prev,
-            category: detailCatName || prev.category,
-            categoryId: resolvedCatId || prev.categoryId,
-            parentCategoryId: resolvedParentId || prev.parentCategoryId,
-            subCategoryId: resolvedSubId || prev.subCategoryId,
-            initialRating: detailInitialRating || prev.initialRating
-          }))
     if (typeof prodId === 'string' && /^[0-9a-fA-F]{24}$/.test(prodId)) {
       setVariantsSyncing(true)
       try {
@@ -4341,6 +4311,7 @@ function ProductManagement() {
         resolvedParentId = extractRefId(productObj.parentCategoryId || productObj.parentCategory) || resolvedParentId
         resolvedSubId = extractRefId(productObj.subCategoryId || productObj.subcategoryId || productObj.subCategory || productObj.subcategory) || resolvedSubId
         const detailCatName = productObj.categoryId?.name || productObj.categoryId?.categoryName || productObj.categoryName || product.category || ''
+        const detailInitialRating = normalizeInitialRating(productObj.initialRating)
 
         const mergedData = {
           ...productObj,
@@ -4372,6 +4343,7 @@ function ProductManagement() {
           categoryId: resolvedCatId || prev.categoryId,
           parentCategoryId: resolvedParentId || prev.parentCategoryId,
           subCategoryId: resolvedSubId || prev.subCategoryId,
+          initialRating: detailInitialRating || prev.initialRating,
           ...(freshBasePrice !== undefined && freshBasePrice !== null ? { price: String(freshBasePrice) } : {}),
           ...(freshStock !== undefined && freshStock !== null ? { stock: String(freshStock) } : {}),
         }))
@@ -6740,8 +6712,6 @@ function ProductManagement() {
               id="product-desc"
               className={`product-desc-rte-wrap ${fieldErrors.desc ? 'input-error' : ''}`}
               onBlur={handleDescBlur}
-              className={`product-desc-textarea ${fieldErrors.desc ? 'input-error' : ''}`}
-            />
             >
               <RichTextEditor
                 value={formData.desc}
