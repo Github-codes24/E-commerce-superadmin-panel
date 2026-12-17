@@ -3722,6 +3722,7 @@ function ProductManagement() {
         editFd.append('countInStock', String(Number(formData.stock) || 0))
         editFd.append('status', editStatusStr)
         editFd.append('isActive', String(Boolean(formData.isActive)))
+        editFd.append('initialRating', String(Number(formData.initialRating)))
         editFd.append('description', normalizedDesc)
         editFd.append('desc', normalizedDesc)
 
