@@ -734,15 +734,26 @@ function CategoryManagement() {
     setProdPage(1)
   }, [subcatPage, subcatSearch, subcatStatusFilter])
 
-  // Persist state changes to localStorage
+  // Clear legacy bloated zyvora_categoriesList key (unused) to reclaim localStorage quota
   useEffect(() => {
-    localStorage.setItem('zyvora_categoriesList', JSON.stringify(categoriesList))
-  }, [categoriesList])
+    try {
+      localStorage.removeItem('zyvora_categoriesList')
+    } catch {
+      // Ignore storage access errors
+    }
+  }, [])
 
   useEffect(() => {
     try {
       localStorage.setItem('zyvora_subcategoriesData', JSON.stringify(subcategoriesData))
     } catch (error) {
+      if (error?.name === 'QuotaExceededError') {
+        try {
+          localStorage.removeItem('zyvora_categoriesList')
+        } catch {
+          // Ignore storage cleanup errors
+        }
+      }
       console.warn('Failed to persist sub-categories:', error)
     }
   }, [subcategoriesData])
@@ -918,7 +929,11 @@ function CategoryManagement() {
   }, [viewedCategoryId, viewedCategoryName, viewedCategorySubcategories])
 
   useEffect(() => {
-    localStorage.setItem('zyvora_productsData', JSON.stringify(productsData))
+    try {
+      localStorage.setItem('zyvora_productsData', JSON.stringify(productsData))
+    } catch (error) {
+      console.warn('Failed to persist products data:', error)
+    }
   }, [productsData])
 
   const handleSelectAll = (e) => {
