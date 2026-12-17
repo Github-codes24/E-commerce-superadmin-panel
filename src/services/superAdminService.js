@@ -418,8 +418,15 @@ export const createProduct = async (data, secondaryJson = null) => {
     return response.data;
   } catch (err1) {
     const status1 = err1?.response?.status;
+    const validationErrors = Array.isArray(err1?.response?.data?.data) ? err1.response.data.data : [];
+    const hasOnlyDimensionsValidationError =
+      validationErrors.length > 0 &&
+      validationErrors.every((item) => {
+        const field = String(item?.field || '');
+        return field === 'dimensions' || field.startsWith('dimensions.');
+      });
     const hasFieldValidationErrors =
-      Array.isArray(err1?.response?.data?.data) && err1.response.data.data.length > 0;
+      validationErrors.length > 0 && !hasOnlyDimensionsValidationError;
 
     // If 404, fallback to /products or /admin/products
     if (status1 === 404) {

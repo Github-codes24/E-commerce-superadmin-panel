@@ -1433,6 +1433,39 @@ export const validateSubCategory = (subCategoryId) => {
   return ''
 }
 
+const INITIAL_RATING_OPTIONS = ['1', '1.5', '2', '2.5', '3', '3.5', '4', '4.5', '5']
+
+const RETURN_POLICY_OPTIONS = [
+  '3 Days',
+  '5 Days',
+  '7 Days',
+  '10 Days',
+  '15 Days',
+  '30 Days',
+  'No Return',
+  'Non-Returnable',
+]
+
+export const normalizeInitialRating = (val) => {
+  if (val === '' || val === null || val === undefined) return ''
+  const num = Number(val)
+  if (!Number.isFinite(num)) return ''
+  const matched = INITIAL_RATING_OPTIONS.find(opt => Number(opt) === num)
+  return matched || ''
+}
+
+// Validation helper for Initial Rating
+export const validateInitialRating = (rating) => {
+  if (rating === '' || rating === null || rating === undefined) {
+    return 'Initial Rating is required.'
+  }
+  const num = Number(rating)
+  if (!Number.isFinite(num) || !INITIAL_RATING_OPTIONS.some(opt => Number(opt) === num)) {
+    return 'Please select a valid Initial Rating between 1 and 5.'
+  }
+  return ''
+}
+
 const extractRefId = (val) => {
   if (!val) return ''
   if (typeof val === 'object') return String(val._id || val.id || '')
@@ -1824,6 +1857,7 @@ function ProductManagement() {
       tag: Array.isArray(product.tags) ? product.tags.join(', ') : (product.tag || ''),
       returnPolicy: product.returnPolicy || '',
       deliveryTime: product.deliveryTime || product.estimatedDelivery || '',
+      initialRating: normalizeInitialRating(product.initialRating) !== '' ? Number(normalizeInitialRating(product.initialRating)) : (product.initialRating ?? null),
       desc: product.description || product.desc || product.details || '',
       image: directImage || fallbackImage,
       images: productImages.length > 0 ? productImages : (directImage ? [directImage] : [fallbackImage]),
@@ -2333,6 +2367,7 @@ function ProductManagement() {
           categoryId: data.categoryId,
           deliveryTime: data.deliveryTime || data.estimatedDelivery || product.deliveryTime || '',
           returnPolicy: data.returnPolicy || product.returnPolicy || '',
+          initialRating: data.initialRating ?? prev?.initialRating ?? product.initialRating ?? null,
           images: imagesList,
           image: imagesList[0] || product.image,
         }))
@@ -2646,6 +2681,7 @@ function ProductManagement() {
     desc: '',
     tag: '',
     returnPolicy: '',
+    initialRating: '',
     deliveryTime: 'Delivery within 3–5 business days',
     weightKg: '0.5',
     lengthCm: '20',
@@ -2672,6 +2708,7 @@ function ProductManagement() {
     subCategoryId: '',
     tag: '',
     returnPolicy: '',
+    initialRating: '',
     desc: ''
   })
 
@@ -2762,6 +2799,7 @@ function ProductManagement() {
       desc: '',
       tag: '',
       returnPolicy: '',
+      initialRating: '',
       deliveryTime: 'Delivery within 3–5 business days',
       weightKg: '0.5',
       lengthCm: '20',
@@ -2786,6 +2824,7 @@ function ProductManagement() {
       subCategoryId: '',
       tag: '',
       returnPolicy: '',
+      initialRating: '',
       desc: ''
     })
   }
@@ -2958,6 +2997,17 @@ function ProductManagement() {
     setFieldErrors(prev => ({ ...prev, returnPolicy: validateReturnPolicy(formData.returnPolicy) }))
   }
 
+  const handleInitialRatingChange = (e) => {
+    const val = e.target.value
+    setFormData(prev => ({ ...prev, initialRating: val }))
+    if (fieldErrors.initialRating) {
+      setFieldErrors(prev => ({ ...prev, initialRating: validateInitialRating(val) }))
+    }
+  }
+  const handleInitialRatingBlur = () => {
+    setFieldErrors(prev => ({ ...prev, initialRating: validateInitialRating(formData.initialRating) }))
+  }
+
   const handleDeliveryTimeChange = (e) => {
     const val = e.target.value
     setFormData(prev => ({ ...prev, deliveryTime: val }))
@@ -2991,6 +3041,7 @@ function ProductManagement() {
     const subCatErr = validateSubCategory(formData.subCategoryId)
     const tagErr = validateTags(formData.tag)
     const returnErr = validateReturnPolicy(formData.returnPolicy)
+    const initialRatingErr = validateInitialRating(formData.initialRating)
     const descErr = validateDescription(formData.desc)
     const imageErr = (!formData.imagePreviews || formData.imagePreviews.length === 0)
       ? 'Product image is required. Please upload at least one image.'
@@ -3010,6 +3061,7 @@ function ProductManagement() {
       subCategoryId: subCatErr,
       tag: tagErr,
       returnPolicy: returnErr,
+      initialRating: initialRatingErr,
       desc: descErr
     }
 
@@ -3050,6 +3102,7 @@ function ProductManagement() {
           price: Number(formData.price),
           discountPrice: computedDiscountPrice,
           stock: Number(formData.stock) || 0,
+          initialRating: Number(formData.initialRating),
           status: nextStatus === 'active' ? 'ACTIVE' : (nextStatus === 'out-of-stock' ? 'OUT_OF_STOCK' : 'INACTIVE'),
           isActive: Boolean(formData.isActive)
         }
@@ -3128,6 +3181,7 @@ function ProductManagement() {
               tag: formData.tag.trim(),
               returnPolicy: formData.returnPolicy.trim() || '',
               deliveryTime: formData.deliveryTime ? formData.deliveryTime.trim() : (p.deliveryTime || ''),
+              initialRating: Number(formData.initialRating),
               status: nextStatus,
               image: primaryImage,
               images: imagesToSave
@@ -3230,10 +3284,11 @@ function ProductManagement() {
         if (formData.color) {
           fd.append('color', formData.color.trim())
         }
-        // Return Policy & Delivery
+        // Return Policy, Initial Rating & Delivery
         if (formData.returnPolicy) {
           fd.append('returnPolicy', formData.returnPolicy.trim())
         }
+        fd.append('initialRating', String(Number(formData.initialRating)))
         if (formData.deliveryTime) {
           fd.append('deliveryTime', formData.deliveryTime.trim())
         }
@@ -3256,11 +3311,14 @@ function ProductManagement() {
         if (formData.weightKg) {
           fd.append('weightKg', String(Number(formData.weightKg) || 0.5))
         }
-        fd.append('dimensions', JSON.stringify({
+        const dimensionsPayload = {
           lengthCm: Number(formData.lengthCm) || 20,
           breadthCm: Number(formData.breadthCm) || 15,
           heightCm: Number(formData.heightCm) || 10,
-        }))
+        }
+        fd.append('dimensions[lengthCm]', String(dimensionsPayload.lengthCm))
+        fd.append('dimensions[breadthCm]', String(dimensionsPayload.breadthCm))
+        fd.append('dimensions[heightCm]', String(dimensionsPayload.heightCm))
         if (formData.category) {
           fd.append('categoryName', formData.category.trim())
         }
@@ -3304,6 +3362,7 @@ function ProductManagement() {
           description: formData.desc ? formData.desc.trim() : undefined,
           desc: formData.desc ? formData.desc.trim() : undefined,
           returnPolicy: formData.returnPolicy ? formData.returnPolicy.trim() : undefined,
+          initialRating: Number(formData.initialRating),
           deliveryTime: formData.deliveryTime ? formData.deliveryTime.trim() : undefined,
           image: effectivePrimaryImage,
           images: effectiveImages,
@@ -3339,6 +3398,7 @@ function ProductManagement() {
             tag: 'tag',
             tags: 'tag',
             returnPolicy: 'returnPolicy',
+            initialRating: 'initialRating',
             description: 'desc',
             desc: 'desc',
             image: 'image',
@@ -3378,6 +3438,7 @@ function ProductManagement() {
             color: formData.color.trim() || createdNewProduct.color,
             returnPolicy: formData.returnPolicy.trim() || createdNewProduct.returnPolicy,
             deliveryTime: formData.deliveryTime.trim() || createdNewProduct.deliveryTime,
+            initialRating: createdNewProduct.initialRating ?? Number(formData.initialRating),
             desc: formData.desc.trim() || createdNewProduct.desc,
             description: formData.desc.trim() || createdNewProduct.description,
             image: effectivePrimaryImage || createdNewProduct.image,
@@ -3404,6 +3465,7 @@ function ProductManagement() {
             tag: formData.tag.trim() || `${formData.category}, ${formData.brand}`,
             returnPolicy: formData.returnPolicy.trim() || '7 Days Replacement',
             deliveryTime: formData.deliveryTime ? formData.deliveryTime.trim() : 'Delivery within 3–5 business days',
+            initialRating: Number(formData.initialRating),
             desc: formData.desc.trim() || '',
             description: formData.desc.trim() || '',
             image: effectivePrimaryImage,
@@ -3472,6 +3534,7 @@ function ProductManagement() {
     let resolvedCatId = extractRefId(product.categoryId || product.categoryRefId) || (matchedBackendCat?._id || matchedBackendCat?.id || '')
     let resolvedParentId = extractRefId(product.parentCategoryId || product.parentCategory)
     let resolvedSubId = extractRefId(product.subCategoryId || product.subcategoryId || product.subCategory || product.subcategory)
+    const resolvedInitialRating = normalizeInitialRating(product.initialRating ?? product.rawData?.initialRating ?? customMatch?.initialRating)
 
     const editActualNum = Number(product.price)
     const editDiscPriceRaw = product.discountPrice
@@ -3502,6 +3565,7 @@ function ProductManagement() {
       desc: product.description || product.desc || '',
       tag: product.tag || '',
       returnPolicy: product.returnPolicy || '',
+      initialRating: resolvedInitialRating,
       deliveryTime: product.deliveryTime || product.estimatedDelivery || 'Delivery within 3–5 business days',
       weightKg: product.weightKg ?? '0.5',
       lengthCm: product.dimensions?.lengthCm ?? '20',
@@ -3527,12 +3591,13 @@ function ProductManagement() {
       subCategoryId: '',
       tag: '',
       returnPolicy: '',
+      initialRating: '',
       desc: ''
     })
     setIsAdding(true)
 
     const prodId = product._id || product.id
-    if (typeof prodId === 'string' && /^[0-9a-fA-F]{24}$/.test(prodId) && (!resolvedCatId || !resolvedParentId || !resolvedSubId)) {
+    if (typeof prodId === 'string' && /^[0-9a-fA-F]{24}$/.test(prodId) && (!resolvedCatId || !resolvedParentId || !resolvedSubId || !resolvedInitialRating)) {
       try {
         const res = await getProductById(prodId)
         const detail = res?.data?.product || res?.product || res?.data || res
@@ -3541,12 +3606,14 @@ function ProductManagement() {
           resolvedParentId = extractRefId(detail.parentCategoryId || detail.parentCategory) || resolvedParentId
           resolvedSubId = extractRefId(detail.subCategoryId || detail.subcategoryId || detail.subCategory || detail.subcategory) || resolvedSubId
           const detailCatName = detail.categoryId?.name || detail.categoryId?.categoryName || detail.categoryName || product.category || ''
+          const detailInitialRating = normalizeInitialRating(detail.initialRating)
           setFormData(prev => ({
             ...prev,
             category: detailCatName || prev.category,
             categoryId: resolvedCatId || prev.categoryId,
             parentCategoryId: resolvedParentId || prev.parentCategoryId,
-            subCategoryId: resolvedSubId || prev.subCategoryId
+            subCategoryId: resolvedSubId || prev.subCategoryId,
+            initialRating: detailInitialRating || prev.initialRating
           }))
         }
       } catch (err) {
@@ -4882,7 +4949,7 @@ function ProductManagement() {
   // 2. Render Add / Edit Form View
   if (isAdding) {
     return (
-      <div className="admin-form-panel">
+      <div className="admin-form-panel product-form-panel">
         {renderToast()}
         <div className="form-workspace-header">
           <button
@@ -4901,18 +4968,7 @@ function ProductManagement() {
 
         {/* Form Error Banner */}
         {formError && (
-          <div style={{
-            backgroundColor: '#ffebee',
-            color: '#c62828',
-            padding: '12px 16px',
-            borderRadius: '8px',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '8px',
-            fontSize: '14px',
-            border: '1px solid #ffcdd2',
-            marginBottom: '20px'
-          }}>
+          <div className="product-form-error-banner">
             <AlertCircle style={{ width: '18px', height: '18px', flexShrink: 0 }} />
             <span><strong>Error:</strong> {formError}</span>
           </div>
@@ -4920,7 +4976,7 @@ function ProductManagement() {
 
         <form onSubmit={handleSubmit} noValidate>
           {/* Uploader Image container - Full Width at Top */}
-          <div className="form-section-card" style={{ padding: '20px 24px', margin: '0 0 24px 0', width: '100%', boxSizing: 'border-box' }}>
+          <div className="form-section-card product-upload-card">
             <span className="image-upload-label" style={{ marginBottom: '12px', display: 'block', fontWeight: '600' }}>
               Upload Product Images <span style={{ color: '#e53935' }}>*</span>
             </span>
@@ -4934,19 +4990,11 @@ function ProductManagement() {
             />
 
             <div
-              className={`dropzone-area clickable ${fieldErrors.image ? 'input-error' : ''}`}
+              className={`dropzone-area clickable product-dropzone ${fieldErrors.image ? 'input-error' : ''}`}
               onClick={handleImageClick}
               style={{
-                padding: '20px 16px',
-                display: 'flex',
-                flexDirection: 'column',
-                alignItems: 'center',
-                justifyContent: 'center',
-                cursor: 'pointer',
                 border: fieldErrors.image ? '2px dashed #e53935' : '2px dashed #90caf9',
-                borderRadius: '12px',
                 backgroundColor: fieldErrors.image ? '#fff5f5' : '#f5faff',
-                transition: 'border-color 0.2s, background-color 0.2s'
               }}
             >
               <Upload style={{ width: '28px', height: '28px', color: fieldErrors.image ? '#e53935' : '#1976d2', marginBottom: '8px' }} />
@@ -4955,7 +5003,7 @@ function ProductManagement() {
             </div>
 
             {fieldErrors.image && (
-              <span className="field-validation-error" style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '8px', color: '#e53935', fontSize: '12px', fontWeight: '500' }}>
+              <span className="field-validation-error" style={{ marginTop: '8px' }}>
                 <AlertCircle style={{ width: '13px', height: '13px', flexShrink: 0 }} />
                 {fieldErrors.image}
               </span>
@@ -4963,19 +5011,20 @@ function ProductManagement() {
 
             {/* Uploaded Images Preview list */}
             {formData.imagePreviews.length > 0 && (
-              <div style={{ display: 'flex', gap: '12px', marginTop: '16px', flexWrap: 'wrap' }}>
+              <div className="product-image-preview-grid">
                 {formData.imagePreviews.map((preview, index) => (
-                  <div key={index} style={{ position: 'relative', width: '70px', height: '70px', borderRadius: '8px', overflow: 'hidden', border: '1px solid var(--border-light)' }}>
+                  <div key={index} className="product-image-preview-item">
                     <img
                       src={getFullImageUrl(preview) || preview}
                       alt={`upload-${index}`}
-                      style={{ width: '100%', height: '100%', objectFit: 'cover' }}
                       onError={(e) => {
                         e.target.src = getProductFallbackImage({ productName: formData.name, category: formData.category }) || 'https://via.placeholder.com/150'
                       }}
                     />
                     <button
                       type="button"
+                      className="product-image-remove-btn"
+                      aria-label={`Remove image ${index + 1}`}
                       onClick={() => {
                         setFormData(prev => {
                           const updatedPreviews = prev.imagePreviews.filter((_, i) => i !== index)
@@ -4990,7 +5039,6 @@ function ProductManagement() {
                           }
                         })
                       }}
-                      style={{ position: 'absolute', top: '2px', right: '2px', backgroundColor: 'rgba(0,0,0,0.6)', color: '#fff', border: 'none', borderRadius: '50%', width: '18px', height: '18px', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', padding: 0 }}
                     >
                       <X style={{ width: '12px', height: '12px' }} />
                     </button>
@@ -5106,7 +5154,7 @@ function ProductManagement() {
             </div>
 
             {/* Discount Percentage & Auto-Calculated Discounted Price */}
-            <div className="form-field-item">
+            <div className="form-field-item product-discount-field">
               <label htmlFor="product-discount-percent">Discount Percentage (%)</label>
               <input
                 id="product-discount-percent"
@@ -5289,22 +5337,56 @@ function ProductManagement() {
               )}
             </div>
 
-            {/* Return Policy */}
+            {/* Return Policy Dropdown */}
             <div className="form-field-item">
               <label htmlFor="product-return-policy">Return Policy</label>
-              <input
+              <select
                 id="product-return-policy"
-                type="text"
-                placeholder="e.g. 7 Days Replacement"
                 value={formData.returnPolicy}
                 onChange={handleReturnPolicyChange}
                 onBlur={handleReturnPolicyBlur}
                 className={fieldErrors.returnPolicy ? 'input-error' : ''}
-              />
+              >
+                <option value="">Select Return Policy</option>
+                {RETURN_POLICY_OPTIONS.map((policyOpt) => (
+                  <option key={policyOpt} value={policyOpt}>
+                    {policyOpt}
+                  </option>
+                ))}
+                {formData.returnPolicy && !RETURN_POLICY_OPTIONS.includes(formData.returnPolicy) && (
+                  <option value={formData.returnPolicy}>{formData.returnPolicy}</option>
+                )}
+              </select>
               {fieldErrors.returnPolicy && (
                 <span className="field-validation-error">
                   <AlertCircle style={{ width: '13px', height: '13px', flexShrink: 0 }} />
                   {fieldErrors.returnPolicy}
+                </span>
+              )}
+            </div>
+
+            {/* Initial Rating Dropdown */}
+            <div className="form-field-item">
+              <label htmlFor="product-initial-rating">Initial Rating *</label>
+              <select
+                id="product-initial-rating"
+                value={formData.initialRating}
+                onChange={handleInitialRatingChange}
+                onBlur={handleInitialRatingBlur}
+                required
+                className={fieldErrors.initialRating ? 'input-error' : ''}
+              >
+                <option value="">Select Initial Rating</option>
+                {INITIAL_RATING_OPTIONS.map((ratingOpt) => (
+                  <option key={ratingOpt} value={ratingOpt}>
+                    {ratingOpt} ★
+                  </option>
+                ))}
+              </select>
+              {fieldErrors.initialRating && (
+                <span className="field-validation-error">
+                  <AlertCircle style={{ width: '13px', height: '13px', flexShrink: 0 }} />
+                  {fieldErrors.initialRating}
                 </span>
               )}
             </div>
@@ -5336,14 +5418,15 @@ function ProductManagement() {
             </div>
 
             {/* Shipping Dimensions */}
-            <div className="form-field-item">
+            <div className="form-field-item product-dimensions-field">
               <label>Package Dimensions L × B × H (cm)</label>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '8px' }}>
+              <div className="product-dimensions-grid">
                 <input
                   type="number"
                   min="1"
                   step="0.1"
                   placeholder="L (cm)"
+                  aria-label="Package Length (cm)"
                   value={formData.lengthCm}
                   onChange={(e) => setFormData(prev => ({ ...prev, lengthCm: e.target.value }))}
                 />
@@ -5352,6 +5435,7 @@ function ProductManagement() {
                   min="1"
                   step="0.1"
                   placeholder="B (cm)"
+                  aria-label="Package Breadth (cm)"
                   value={formData.breadthCm}
                   onChange={(e) => setFormData(prev => ({ ...prev, breadthCm: e.target.value }))}
                 />
@@ -5360,6 +5444,7 @@ function ProductManagement() {
                   min="1"
                   step="0.1"
                   placeholder="H (cm)"
+                  aria-label="Package Height (cm)"
                   value={formData.heightCm}
                   onChange={(e) => setFormData(prev => ({ ...prev, heightCm: e.target.value }))}
                 />
@@ -5369,7 +5454,7 @@ function ProductManagement() {
           </div>
 
           {/* Description */}
-          <div className="form-field-item" style={{ marginTop: '20px' }}>
+          <div className="form-field-item product-description-field">
             <label htmlFor="product-desc">Product Description</label>
             <textarea
               id="product-desc"
@@ -5378,8 +5463,7 @@ function ProductManagement() {
               value={formData.desc}
               onChange={handleDescChange}
               onBlur={handleDescBlur}
-              className={fieldErrors.desc ? 'input-error' : ''}
-              style={{ width: '100%', borderRadius: '8px', border: '1px solid var(--border-light)', padding: '12px', fontSize: '13px', resize: 'vertical' }}
+              className={`product-desc-textarea ${fieldErrors.desc ? 'input-error' : ''}`}
             />
             {fieldErrors.desc && (
               <span className="field-validation-error">
@@ -5390,7 +5474,7 @@ function ProductManagement() {
           </div>
 
           {/* Active Status toggle */}
-          <div className="status-toggle-wrapper" style={{ marginTop: '20px' }}>
+          <div className="status-toggle-wrapper product-status-toggle-wrapper">
             <div
               className={`status-toggle-container ${formData.isActive ? 'active' : ''}`}
               onClick={() => setFormData(prev => ({ ...prev, isActive: !prev.isActive }))}
@@ -5404,7 +5488,7 @@ function ProductManagement() {
           </div>
 
           {/* Form Actions */}
-          <div className="form-actions-row" style={{ marginTop: '32px' }}>
+          <div className="form-actions-row product-form-actions">
             <button
               type="button"
               className="btn-reset-white"
