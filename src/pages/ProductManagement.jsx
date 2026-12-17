@@ -1,9 +1,41 @@
 import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react'
 import { LayoutGrid, Eye, Edit, Trash2, Search, ArrowLeft, Upload, Plus, X, ChevronLeft, ChevronRight, ChevronDown, Palette, Calendar, Layers, Tag, Package, CheckCircle2, RotateCw, Mail, Phone, AlertCircle, Check, Maximize2, ZoomIn, ZoomOut, Star, ThumbsUp, MessageSquare, Filter, Sparkles, Truck, Clock, DollarSign, EyeOff, Share2, Link2, Copy, ExternalLink } from 'lucide-react'
-import { getAllProducts, getProductById, approveProduct, rejectProduct, createProduct, updateProduct, deleteProduct, updateProductStatus, getAllCategories, getSuperAdminParentCategories, getSuperAdminParentCategorySubcategories, getSuperAdminMainCategorySubcategories, createCategory } from '../services/superAdminService'
+import {
+  getAllProducts,
+  getProductById,
+  approveProduct,
+  rejectProduct,
+  createProduct,
+  updateProduct,
+  getProductVariants,
+  addProductVariant,
+  updateProductVariant,
+  deleteProductVariant,
+  addProductColor,
+  updateProductColor,
+  deleteProductColor,
+  deleteProduct,
+  updateProductStatus,
+  getAllCategories,
+  getSuperAdminParentCategories,
+  getSuperAdminParentCategorySubcategories,
+  getSuperAdminMainCategorySubcategories,
+  createCategory
+} from '../services/superAdminService'
 import { uploadFileToS3 } from '../services/s3Service'
 import TablePagination from '../components/TablePagination'
 import BulkDeleteBar from '../components/BulkDeleteBar'
+import {
+  createEmptyColorItem,
+  createEmptyVariantState,
+  isMongoObjectId,
+  normalizeHexColor,
+  buildVariantRows,
+  validateVariantState,
+  extractVariantStateFromProduct,
+  buildVariantApiPayload,
+} from '../utils/productVariants'
+import RichTextEditor from '../components/RichTextEditor'
 import './ProductManagement.css'
 
 // Helper for local persistence of custom created / edited products
@@ -71,7 +103,7 @@ const getStoredCustomCategories = () => {
 export const detectProductCategoryType = (product) => {
   const cat = (product?.category || product?.categoryId?.name || '').toLowerCase()
   const name = (product?.productName || product?.name || '').toLowerCase()
-  const desc = (product?.description || product?.desc || '').toLowerCase()
+  const desc = stripRichTextHtml(product?.description || product?.desc || '').toLowerCase()
   const tags = (typeof product?.tag === 'string' ? product.tag : Array.isArray(product?.tags) ? product.tags.join(' ') : '').toLowerCase()
   const combined = `${cat} ${name} ${desc} ${tags}`
 
@@ -1515,19 +1547,54 @@ export const validateTags = (tag) => {
   return ''
 }
 
+// Helpers for rich text Product Description (HTML stripping, sanitization & normalization)
+export const stripRichTextHtml = (html) => {
+  if (!html) return ''
+  return html
+    .toString()
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<br\s*\/?>/gi, ' ')
+    .replace(/<\/(p|div|li|h[1-6]|tr|blockquote)>/gi, ' ')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+export const normalizeRichTextForSave = (html) => {
+  if (!html) return ''
+  return stripRichTextHtml(html) ? html.toString().trim() : ''
+}
+
+export const sanitizeDescriptionHtml = (html) => {
+  if (!html) return ''
+  return html
+    .toString()
+    .replace(/<script[\s\S]*?<\/script>/gi, '')
+    .replace(/<style[\s\S]*?<\/style>/gi, '')
+    .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+    .replace(/href\s*=\s*(["'])\s*javascript:[^"']*\1/gi, 'href="#"')
+}
+
 // Validation helper for Description
 export const validateDescription = (desc) => {
-  if (!desc || !desc.toString().trim()) {
+  const plainText = stripRichTextHtml(desc)
+  if (!plainText) {
     return ''
   }
-  const trimmed = desc.toString().trim()
-  if (trimmed.length > 2000) {
-    return 'Description cannot exceed 2000 characters.'
+  if (plainText.length > 5000) {
+    return 'Description cannot exceed 5000 characters.'
   }
-  if (trimmed.length < 5) {
+  if (plainText.length < 5) {
     return 'Description must be at least 5 characters long if provided.'
   }
-  if (!/[a-zA-Z0-9]/.test(trimmed)) {
+  if (!/[a-zA-Z0-9]/.test(plainText)) {
     return 'Description must contain descriptive words.'
   }
   return ''
@@ -1638,6 +1705,8 @@ function ProductManagement() {
   const productViewRequestRef = useRef(0)
   const parentFetchSeqRef = useRef(0)
   const subFetchSeqRef = useRef(0)
+  const productEditRequestRef = useRef(0)
+  const variantDirtyRef = useRef(false)
 
   // Helper to get backend base URL for relative image paths
   // Helper to get backend base URL for relative image paths
@@ -1835,7 +1904,8 @@ function ProductManagement() {
       productName: productTitle,
       brand: brandName,
       brandName,
-      price: product.price ?? product.actualPrice ?? product.mrp ?? product.regularPrice ?? '',
+      price: product.basePrice ?? product.price ?? product.actualPrice ?? product.mrp ?? product.regularPrice ?? '',
+      basePrice: product.basePrice ?? product.price ?? '',
       discountPrice: product.discountPrice ?? product.discountedPrice ?? product.sellingPrice ?? null,
       discountPercent: product.discountPercent ?? product.discount ?? null,
       stock: rawStockVal ?? '',
@@ -1865,6 +1935,17 @@ function ProductManagement() {
         ? new Date(joinedOnValue).toLocaleDateString('en-US', { day: '2-digit', month: 'long', year: 'numeric' })
         : '',
       sales: product.sales ?? product.totalSales ?? 0,
+      hasVariants: Boolean(product.hasVariants ?? product.hasSizeVariants ?? product.hasColorVariants ?? product.variantConfig?.enableSize ?? product.variantConfig?.enableColor ?? (Array.isArray(product.variants) && product.variants.length > 0)),
+      enableSize: Boolean(product.hasSizeVariants ?? product.enableSize ?? product.variantConfig?.enableSize ?? (Array.isArray(product.sizes) && product.sizes.length > 0)),
+      enableColor: Boolean(product.hasColorVariants ?? product.enableColor ?? product.variantConfig?.enableColor ?? (Array.isArray(product.colors) && product.colors.length > 0)),
+      hasSizeVariants: Boolean(product.hasSizeVariants ?? product.enableSize ?? product.variantConfig?.enableSize ?? (Array.isArray(product.sizes) && product.sizes.length > 0)),
+      hasColorVariants: Boolean(product.hasColorVariants ?? product.enableColor ?? product.variantConfig?.enableColor ?? (Array.isArray(product.colors) && product.colors.length > 0)),
+      sizes: Array.isArray(product.sizes) ? product.sizes : [],
+      sizeOptions: Array.isArray(product.sizeOptions) ? product.sizeOptions : [],
+      colors: Array.isArray(product.colors) ? product.colors : [],
+      colorOptions: Array.isArray(product.colorOptions) ? product.colorOptions : [],
+      variants: Array.isArray(product.variants) ? product.variants : [],
+      variantConfig: product.variantConfig || null,
       checked: false
     }
   }
@@ -2289,18 +2370,38 @@ function ProductManagement() {
     try {
       requireSuperAdminSession()
       setProductDetailsLoading(true)
-      const res = await getProductById(productId)
+      const [prodResult, variantsResult] = await Promise.allSettled([
+        getProductById(productId),
+        isMongoObjectId(String(productId)) ? getProductVariants(productId) : Promise.resolve(null),
+      ])
       if (viewReqId !== productViewRequestRef.current) return
-      const data = res?.data?.product || res?.product || res?.data || res
+      if (prodResult.status === 'rejected') {
+        throw prodResult.reason
+      }
+      const res = prodResult.value
+      const container = res?.data || res
+      const productObj = container?.product || res?.product || container
+      const variantsContainer = variantsResult.status === 'fulfilled'
+        ? (variantsResult.value?.data || variantsResult.value)
+        : null
+
+      const data = productObj && typeof productObj === 'object'
+        ? {
+            ...productObj,
+            sizes: variantsContainer?.sizes ?? container?.sizes ?? productObj?.sizes ?? [],
+            colors: variantsContainer?.colors ?? container?.colors ?? productObj?.colors ?? [],
+            variants: variantsContainer?.variants ?? container?.variants ?? productObj?.variants ?? [],
+          }
+        : null
 
       if (data && typeof data === 'object') {
         const rawId = data._id || data.id || product.id
         const rawName = data.productName || data.name || data.title || product.name
         const rawBrand = data.brandName || data.brand || product.brand
         const rawDesc = data.description || data.desc || product.desc
-        const rawPrice = data.price !== undefined ? data.price : product.price
+        const rawPrice = data.basePrice !== undefined ? data.basePrice : (data.price !== undefined ? data.price : product.price)
         const rawDiscountPrice = data.discountPrice !== undefined ? data.discountPrice : product.discountPrice
-        const rawStock = data.stock !== undefined ? Number(data.stock) : (data.quantity !== undefined ? Number(data.quantity) : product.stock)
+        const rawStock = data.stockQuantity !== undefined ? Number(data.stockQuantity) : (data.stock !== undefined ? Number(data.stock) : (data.quantity !== undefined ? Number(data.quantity) : product.stock))
         const rawSku = data.sku || product.sku
         const rawColor = data.color || product.color
         const rawStatus = (data.status || product.status || 'active').toString().toLowerCase() === 'active'
@@ -2370,6 +2471,17 @@ function ProductManagement() {
           initialRating: data.initialRating ?? prev?.initialRating ?? product.initialRating ?? null,
           images: imagesList,
           image: imagesList[0] || product.image,
+          hasVariants: Boolean(data.hasVariants ?? data.hasSizeVariants ?? data.hasColorVariants ?? data.variantConfig?.enableSize ?? data.variantConfig?.enableColor ?? (Array.isArray(data.variants) && data.variants.length > 0) ?? product.hasVariants),
+          enableSize: Boolean(data.hasSizeVariants ?? data.enableSize ?? data.variantConfig?.enableSize ?? (Array.isArray(data.sizes) && data.sizes.length > 0) ?? product.enableSize),
+          enableColor: Boolean(data.hasColorVariants ?? data.enableColor ?? data.variantConfig?.enableColor ?? (Array.isArray(data.colors) && data.colors.length > 0) ?? product.enableColor),
+          hasSizeVariants: Boolean(data.hasSizeVariants ?? data.enableSize ?? data.variantConfig?.enableSize ?? (Array.isArray(data.sizes) && data.sizes.length > 0)),
+          hasColorVariants: Boolean(data.hasColorVariants ?? data.enableColor ?? data.variantConfig?.enableColor ?? (Array.isArray(data.colors) && data.colors.length > 0)),
+          sizes: Array.isArray(data.sizes) ? data.sizes : (product.sizes || []),
+          sizeOptions: Array.isArray(data.sizeOptions) ? data.sizeOptions : (product.sizeOptions || []),
+          colors: Array.isArray(data.colors) ? data.colors : (product.colors || []),
+          colorOptions: Array.isArray(data.colorOptions) ? data.colorOptions : (product.colorOptions || []),
+          variants: Array.isArray(data.variants) ? data.variants : (product.variants || []),
+          variantConfig: data.variantConfig || product.variantConfig || null,
         }))
       }
     } catch (err) {
@@ -2694,6 +2806,13 @@ function ProductManagement() {
 
   const [formLoading, setFormLoading] = useState(false)
   const [formError, setFormError] = useState('')
+  const [variantState, setVariantState] = useState(createEmptyVariantState)
+  const [customSizeInput, setCustomSizeInput] = useState('')
+  const [variantError, setVariantError] = useState('')
+  const [variantRowErrors, setVariantRowErrors] = useState({})
+  const [variantsSyncing, setVariantsSyncing] = useState(false)
+  const [variantActionKey, setVariantActionKey] = useState('')
+  const [colorActionId, setColorActionId] = useState('')
   const [fieldErrors, setFieldErrors] = useState({
     image: '',
     name: '',
@@ -2713,6 +2832,442 @@ function ProductManagement() {
   })
 
   const fileInputRef = useRef(null)
+
+  const variantRows = useMemo(
+    () => buildVariantRows(variantState, formData.price, formData.stock, formData.sku),
+    [variantState, formData.price, formData.stock, formData.sku]
+  )
+
+  const updateVariantState = (updater) => {
+    variantDirtyRef.current = true
+    setVariantState(updater)
+    if (variantError) setVariantError('')
+  }
+
+  const handleToggleEnableSize = (checked) => {
+    updateVariantState(prev => ({ ...prev, enableSize: checked }))
+    setVariantRowErrors({})
+  }
+
+  const handleToggleEnableColor = (checked) => {
+    updateVariantState(prev => ({
+      ...prev,
+      enableColor: checked,
+      colors: checked && prev.colors.length === 0 ? [createEmptyColorItem()] : prev.colors,
+    }))
+    setVariantRowErrors({})
+  }
+
+  const handleToggleSizeOption = (sizeName) => {
+    updateVariantState(prev => {
+      const exists = prev.selectedSizes.some(s => s.name === sizeName)
+      const selectedSizes = exists
+        ? prev.selectedSizes.filter(s => s.name !== sizeName)
+        : [...prev.selectedSizes, { name: sizeName, additionalPrice: '0' }]
+      return { ...prev, selectedSizes }
+    })
+  }
+
+  const handleAddCustomSize = () => {
+    const clean = customSizeInput.trim()
+    if (!clean) return
+    updateVariantState(prev => {
+      const existingAvail = prev.availableSizes.find(s => s.toLowerCase() === clean.toLowerCase())
+      const canonical = existingAvail || clean
+      const availableSizes = existingAvail ? prev.availableSizes : [...prev.availableSizes, canonical]
+      const alreadySelected = prev.selectedSizes.some(s => s.name.toLowerCase() === canonical.toLowerCase())
+      const selectedSizes = alreadySelected
+        ? prev.selectedSizes
+        : [...prev.selectedSizes, { name: canonical, additionalPrice: '0' }]
+      return { ...prev, availableSizes, selectedSizes }
+    })
+    setCustomSizeInput('')
+  }
+
+  const handleSizeAdditionalPriceChange = (sizeName, value) => {
+    updateVariantState(prev => ({
+      ...prev,
+      selectedSizes: prev.selectedSizes.map(s =>
+        s.name === sizeName ? { ...s, additionalPrice: value } : s
+      ),
+    }))
+  }
+
+  const handleAddColorVariant = () => {
+    updateVariantState(prev => ({
+      ...prev,
+      colors: [...prev.colors, createEmptyColorItem()],
+    }))
+  }
+
+  const handleRemoveColorVariant = (colorId) => {
+    updateVariantState(prev => ({
+      ...prev,
+      colors: prev.colors.filter(c => c.id !== colorId),
+    }))
+  }
+
+  const handleColorVariantFieldChange = (colorId, field, value) => {
+    updateVariantState(prev => ({
+      ...prev,
+      colors: prev.colors.map(c => (c.id === colorId ? { ...c, [field]: value } : c)),
+    }))
+  }
+
+  const handleColorImagesUpload = (colorId, event) => {
+    const files = Array.from(event.target.files || [])
+    event.target.value = ''
+    if (files.length === 0) return
+
+    files.forEach(file => {
+      const reader = new FileReader()
+      reader.onloadend = () => {
+        const dataUrl = reader.result
+        if (!dataUrl) return
+        updateVariantState(prev => ({
+          ...prev,
+          colors: prev.colors.map(c => {
+            if (c.id !== colorId) return c
+            return {
+              ...c,
+              images: [...(c.images || []), dataUrl],
+              fileByPreview: { ...(c.fileByPreview || {}), [dataUrl]: file },
+            }
+          }),
+        }))
+      }
+      reader.readAsDataURL(file)
+    })
+  }
+
+  const handleRemoveColorImage = (colorId, imgIndex) => {
+    updateVariantState(prev => ({
+      ...prev,
+      colors: prev.colors.map(c => {
+        if (c.id !== colorId) return c
+        const targetImg = c.images?.[imgIndex]
+        const nextFileMap = { ...(c.fileByPreview || {}) }
+        if (targetImg && nextFileMap[targetImg]) {
+          delete nextFileMap[targetImg]
+        }
+        return {
+          ...c,
+          images: (c.images || []).filter((_, i) => i !== imgIndex),
+          fileByPreview: nextFileMap,
+        }
+      }),
+    }))
+  }
+
+  const handleVariantRowFieldChange = (rowKey, field, value) => {
+    updateVariantState(prev => {
+      const existing = prev.variantMap[rowKey] || {}
+      const nextEntry = {
+        ...existing,
+        [field]: value,
+        ...(field === 'finalPrice' ? { priceOverridden: value !== '' } : {}),
+      }
+      return {
+        ...prev,
+        variantMap: {
+          ...prev.variantMap,
+          [rowKey]: nextEntry,
+        },
+      }
+    })
+    setVariantRowErrors(prev => {
+      if (!prev[rowKey]?.[field]) return prev
+      return {
+        ...prev,
+        [rowKey]: { ...prev[rowKey], [field]: '' },
+      }
+    })
+  }
+
+  const handleResetVariantPriceToAuto = (rowKey) => {
+    updateVariantState(prev => {
+      const existing = prev.variantMap[rowKey]
+      if (!existing) return prev
+      const { priceOverridden: _ignored, finalPrice: _ignoredPrice, ...rest } = existing
+      return {
+        ...prev,
+        variantMap: {
+          ...prev.variantMap,
+          [rowKey]: rest,
+        },
+      }
+    })
+  }
+
+  const resolveVariantColorImages = async (colors = []) => {
+    const resolved = []
+    for (const col of colors) {
+      const finalUrls = []
+      for (const img of (col.images || [])) {
+        const pendingFile = col.fileByPreview?.[img]
+        if (pendingFile || (typeof img === 'string' && img.startsWith('data:'))) {
+          try {
+            const s3Res = await uploadFileToS3(pendingFile || img, 'products')
+            if (s3Res?.url) {
+              finalUrls.push(s3Res.url)
+              continue
+            }
+          } catch (s3Err) {
+            console.warn('S3 color variant image upload warning:', s3Err?.message)
+          }
+        }
+        finalUrls.push(img)
+      }
+      resolved.push({
+        ...col,
+        images: finalUrls,
+      })
+    }
+    return resolved
+  }
+
+  // Sync live variants, sizes, and colors via GET /api/superadmin/products/:id/variants
+  const syncEditingVariantsFromApi = async (prodId, { showSuccessToast = false } = {}) => {
+    if (!isMongoObjectId(String(prodId || ''))) return null
+    try {
+      setVariantsSyncing(true)
+      const res = await getProductVariants(prodId)
+      const vData = res?.data || res || {}
+      const mergedSource = {
+        ...(editingProduct || {}),
+        basePrice: formData.price || editingProduct?.basePrice || editingProduct?.price,
+        price: formData.price || editingProduct?.price,
+        sizes: Array.isArray(vData.sizes) ? vData.sizes : (vData.product?.sizes || []),
+        colors: Array.isArray(vData.colors) ? vData.colors : (vData.product?.colors || []),
+        variants: Array.isArray(vData.variants) ? vData.variants : (vData.product?.variants || []),
+        hasSizeVariants: vData.hasSizeVariants ?? vData.product?.hasSizeVariants,
+        hasColorVariants: vData.hasColorVariants ?? vData.product?.hasColorVariants,
+      }
+      const hydrated = extractVariantStateFromProduct(mergedSource, null, (img) => getFullImageUrl(img) || img)
+      variantDirtyRef.current = false
+      setVariantState(hydrated)
+      setVariantError('')
+      setVariantRowErrors({})
+
+      const syncedTotalStock = vData.totalStock ?? vData.stockQuantity ?? vData.stock ?? vData.product?.stockQuantity ?? vData.product?.stock
+      if (syncedTotalStock !== undefined && syncedTotalStock !== null && Number.isFinite(Number(syncedTotalStock))) {
+        setFormData(prev => ({ ...prev, stock: String(syncedTotalStock) }))
+      }
+      if (showSuccessToast) {
+        showToast('Variants synced from server.', 'success')
+      }
+      return vData
+    } catch (err) {
+      console.warn('Could not sync variants from API:', err)
+      if (showSuccessToast) {
+        showToast(err?.response?.data?.message || err?.message || 'Failed to sync variants.', 'error')
+      }
+      return null
+    } finally {
+      setVariantsSyncing(false)
+    }
+  }
+
+  // Add / Update Product Color (POST /colors or PUT /colors/:colorId)
+  const handleSaveColorApi = async (col) => {
+    const prodId = editingProduct?._id || editingProduct?.id
+    if (!isMongoObjectId(String(prodId || ''))) return
+
+    const cleanName = String(col.name || '').trim()
+    if (!cleanName) {
+      setVariantError('Color name is required before saving.')
+      showToast('Color name is required before saving.', 'error')
+      return
+    }
+    const hexCode = normalizeHexColor(col.code)
+    const addPrice = Number(col.additionalPrice) || 0
+    if (addPrice < 0) {
+      setVariantError('Color additional price must be 0 or greater.')
+      showToast('Color additional price must be 0 or greater.', 'error')
+      return
+    }
+
+    const mongoColorId = isMongoObjectId(String(col._id || col.id || '')) ? String(col._id || col.id) : ''
+    try {
+      requireSuperAdminSession()
+      setColorActionId(col.id)
+      const fd = new FormData()
+      fd.append('colorName', cleanName)
+      fd.append('colorCode', hexCode)
+      fd.append('additionalPrice', String(addPrice))
+
+      const firstImg = Array.isArray(col.images) && col.images.length > 0 ? col.images[0] : ''
+      const pendingFile = firstImg ? col.fileByPreview?.[firstImg] : null
+      if (pendingFile) {
+        fd.append('image', pendingFile)
+      } else if (firstImg && !firstImg.startsWith('data:')) {
+        fd.append('image', firstImg)
+      }
+
+      const res = mongoColorId
+        ? await updateProductColor(prodId, mongoColorId, fd)
+        : await addProductColor(prodId, fd)
+
+      showToast(res?.message || (mongoColorId ? 'Color updated successfully.' : 'Color added successfully.'), 'success')
+      await syncEditingVariantsFromApi(prodId)
+      await fetchProducts(currentPage)
+    } catch (err) {
+      const msg = err?.response?.data?.message || err?.message || 'Failed to save product color.'
+      setVariantError(msg)
+      showToast(msg, 'error')
+    } finally {
+      setColorActionId('')
+    }
+  }
+
+  // Delete / Deactivate Product Color (DELETE /api/superadmin/products/:id/colors/:colorId)
+  const handleDeleteColorApi = async (col) => {
+    const prodId = editingProduct?._id || editingProduct?.id
+    const mongoColorId = isMongoObjectId(String(col._id || col.id || '')) ? String(col._id || col.id) : ''
+
+    if (!isMongoObjectId(String(prodId || '')) || !mongoColorId) {
+      handleRemoveColorVariant(col.id)
+      return
+    }
+
+    try {
+      requireSuperAdminSession()
+      setColorActionId(col.id)
+      const res = await deleteProductColor(prodId, mongoColorId)
+      showToast(res?.message || 'Color deactivated/removed successfully.', 'success')
+      await syncEditingVariantsFromApi(prodId)
+      await fetchProducts(currentPage)
+      await fetchUnfilteredProductStats()
+    } catch (err) {
+      const msg = err?.response?.data?.message || err?.message || 'Failed to delete product color.'
+      setVariantError(msg)
+      showToast(msg, 'error')
+    } finally {
+      setColorActionId('')
+    }
+  }
+
+  // Add Single Variant (POST /api/superadmin/products/:id/variants)
+  const handleAddSingleVariantApi = async (row) => {
+    const prodId = editingProduct?._id || editingProduct?.id
+    if (!isMongoObjectId(String(prodId || ''))) return
+
+    if (variantState.enableSize && !isMongoObjectId(String(row.sizeId || ''))) {
+      const msg = 'This size does not have a backend ID yet. Click "Update Product" first to register new sizes.'
+      setVariantError(msg)
+      showToast(msg, 'error')
+      return
+    }
+    if (variantState.enableColor && !isMongoObjectId(String(row.colorMongoId || ''))) {
+      const msg = 'Save the color card first (or click "Update Product") before adding this variant.'
+      setVariantError(msg)
+      showToast(msg, 'error')
+      return
+    }
+
+    const cleanSku = String(row.sku || '').trim()
+    const stockQty = Number(row.stock)
+    const finalPriceNum = Number(row.finalPrice)
+    if (!cleanSku || cleanSku.length < 2) {
+      showToast('Valid SKU is required.', 'error')
+      return
+    }
+    if (!Number.isInteger(stockQty) || stockQty < 0) {
+      showToast('Stock must be a whole number ≥ 0.', 'error')
+      return
+    }
+
+    try {
+      requireSuperAdminSession()
+      setVariantActionKey(row.key)
+      const payload = {
+        ...(variantState.enableSize && row.sizeId ? { sizeId: row.sizeId } : {}),
+        ...(variantState.enableColor && row.colorMongoId ? { colorId: row.colorMongoId } : {}),
+        sku: cleanSku,
+        stockQuantity: stockQty,
+        ...(row.priceOverridden && Number.isFinite(finalPriceNum) && finalPriceNum > 0 ? { finalPrice: finalPriceNum } : {}),
+      }
+      const res = await addProductVariant(prodId, payload)
+      showToast(res?.message || 'Variant added successfully.', 'success')
+      await syncEditingVariantsFromApi(prodId)
+      await fetchProducts(currentPage)
+      await fetchUnfilteredProductStats()
+    } catch (err) {
+      const msg = err?.response?.data?.message || err?.message || 'Failed to add variant.'
+      setVariantError(msg)
+      showToast(msg, 'error')
+    } finally {
+      setVariantActionKey('')
+    }
+  }
+
+  // Update Single Variant (PUT /api/superadmin/products/:id/variants/:variantId)
+  const handleUpdateSingleVariantApi = async (row, nextActiveOverride = null) => {
+    const prodId = editingProduct?._id || editingProduct?.id
+    if (!isMongoObjectId(String(prodId || '')) || !isMongoObjectId(String(row.variantId || ''))) return
+
+    const cleanSku = String(row.sku || '').trim()
+    const stockQty = Number(row.stock)
+    const finalPriceNum = Number(row.finalPrice)
+    const nextIsActive = nextActiveOverride !== null ? Boolean(nextActiveOverride) : (row.isActive !== false)
+
+    if (!cleanSku || cleanSku.length < 2) {
+      showToast('Valid SKU is required.', 'error')
+      return
+    }
+    if (!Number.isInteger(stockQty) || stockQty < 0) {
+      showToast('Stock must be a whole number ≥ 0.', 'error')
+      return
+    }
+    if (!Number.isFinite(finalPriceNum) || finalPriceNum <= 0) {
+      showToast('Final price must be greater than ₹0.', 'error')
+      return
+    }
+
+    try {
+      requireSuperAdminSession()
+      setVariantActionKey(row.key)
+      const payload = {
+        finalPrice: finalPriceNum,
+        stockQuantity: stockQty,
+        sku: cleanSku,
+        isActive: nextIsActive,
+      }
+      const res = await updateProductVariant(prodId, row.variantId, payload)
+      showToast(res?.message || 'Variant updated successfully.', 'success')
+      await syncEditingVariantsFromApi(prodId)
+      await fetchProducts(currentPage)
+      await fetchUnfilteredProductStats()
+    } catch (err) {
+      const msg = err?.response?.data?.message || err?.message || 'Failed to update variant.'
+      setVariantError(msg)
+      showToast(msg, 'error')
+    } finally {
+      setVariantActionKey('')
+    }
+  }
+
+  // Delete / Deactivate Single Variant (DELETE /api/superadmin/products/:id/variants/:variantId)
+  const handleDeleteSingleVariantApi = async (row) => {
+    const prodId = editingProduct?._id || editingProduct?.id
+    if (!isMongoObjectId(String(prodId || '')) || !isMongoObjectId(String(row.variantId || ''))) return
+
+    try {
+      requireSuperAdminSession()
+      setVariantActionKey(row.key)
+      const res = await deleteProductVariant(prodId, row.variantId)
+      showToast(res?.message || 'Variant removed/deactivated and stock synced.', 'success')
+      await syncEditingVariantsFromApi(prodId)
+      await fetchProducts(currentPage)
+      await fetchUnfilteredProductStats()
+    } catch (err) {
+      const msg = err?.response?.data?.message || err?.message || 'Failed to delete variant.'
+      setVariantError(msg)
+      showToast(msg, 'error')
+    } finally {
+      setVariantActionKey('')
+    }
+  }
 
   // Dynamic category dropdown options derived from live backend categories, custom categories & products
   const categoriesList = useMemo(() => {
@@ -2810,6 +3365,11 @@ function ProductManagement() {
       imageFiles: []
     })
     setFormError('')
+    variantDirtyRef.current = false
+    setVariantState(createEmptyVariantState())
+    setCustomSizeInput('')
+    setVariantError('')
+    setVariantRowErrors({})
     setFieldErrors({
       image: '',
       name: '',
@@ -3013,14 +3573,17 @@ function ProductManagement() {
     setFormData(prev => ({ ...prev, deliveryTime: val }))
   }
 
-  const handleDescChange = (e) => {
-    const val = e.target.value
+  const handleDescChange = (valOrEvent) => {
+    const val = typeof valOrEvent === 'string' ? valOrEvent : (valOrEvent?.target?.value ?? '')
     setFormData(prev => ({ ...prev, desc: val }))
     if (fieldErrors.desc) {
       setFieldErrors(prev => ({ ...prev, desc: validateDescription(val) }))
     }
   }
-  const handleDescBlur = () => {
+  const handleDescBlur = (e) => {
+    if (e?.currentTarget && e?.relatedTarget && e.currentTarget.contains(e.relatedTarget)) {
+      return
+    }
     setFieldErrors(prev => ({ ...prev, desc: validateDescription(formData.desc) }))
   }
 
@@ -3074,6 +3637,19 @@ function ProductManagement() {
       return
     }
 
+    const normalizedDesc = normalizeRichTextForSave(formData.desc)
+
+    const { error: varErr, rowErrors: varRowErrs } = validateVariantState(variantState, variantRows)
+    if (varErr) {
+      setVariantError(varErr)
+      setVariantRowErrors(varRowErrs)
+      setFormError(varErr)
+      showToast(varErr, 'error')
+      return
+    }
+    setVariantError('')
+    setVariantRowErrors({})
+
     let nextStatus = 'inactive'
     if (formData.isActive) {
       nextStatus = parseInt(formData.stock) === 0 ? 'out-of-stock' : 'active'
@@ -3094,69 +3670,144 @@ function ProductManagement() {
     try {
       setFormLoading(true)
 
+      const resolvedColorOptions = variantState.enableColor
+        ? await resolveVariantColorImages(variantState.colors)
+        : []
+      const variantPayload = buildVariantApiPayload(variantState, variantRows, resolvedColorOptions)
+      const hadSavedVariants = Boolean(
+        editingProduct?.hasVariants ||
+        editingProduct?.enableSize ||
+        editingProduct?.enableColor ||
+        editingProduct?.variantConfig?.enableSize ||
+        editingProduct?.variantConfig?.enableColor ||
+        (Array.isArray(editingProduct?.variants) && editingProduct.variants.length > 0)
+      )
+
       if (editingProduct) {
         const prodId = editingProduct._id || editingProduct.id
-        const updatePayload = {
-          productName: formData.name.trim(),
-          name: formData.name.trim(),
-          price: Number(formData.price),
-          discountPrice: computedDiscountPrice,
-          stock: Number(formData.stock) || 0,
-          initialRating: Number(formData.initialRating),
-          status: nextStatus === 'active' ? 'ACTIVE' : (nextStatus === 'out-of-stock' ? 'OUT_OF_STOCK' : 'INACTIVE'),
-          isActive: Boolean(formData.isActive)
+        let resolvedEditImages = imagesToSave
+        if (formData.imageFiles && formData.imageFiles.length > 0) {
+          const uploadedEditUrls = []
+          for (const imgItem of imagesToSave) {
+            if (typeof imgItem === 'string' && imgItem.startsWith('data:')) {
+              try {
+                const s3Res = await uploadFileToS3(imgItem, 'products')
+                if (s3Res?.url) {
+                  uploadedEditUrls.push(s3Res.url)
+                  continue
+                }
+              } catch (s3Err) {
+                console.warn('S3 edit product image upload warning:', s3Err?.message)
+              }
+            }
+            uploadedEditUrls.push(imgItem)
+          }
+          resolvedEditImages = uploadedEditUrls
         }
+        const resolvedEditPrimary = resolvedEditImages[0] || primaryImage
+
+        const existingUrlImages = resolvedEditImages.filter(img => typeof img === 'string' && !img.startsWith('data:'))
+        const editStatusStr = nextStatus === 'active' ? 'ACTIVE' : (nextStatus === 'out-of-stock' ? 'OUT_OF_STOCK' : 'INACTIVE')
+
+        // Build multipart/form-data payload for PUT /api/superadmin/products/:id
+        const editFd = new FormData()
+        editFd.append('name', formData.name.trim())
+        editFd.append('productName', formData.name.trim())
+        editFd.append('title', formData.name.trim())
+        editFd.append('price', String(Number(formData.price)))
+        editFd.append('basePrice', String(Number(formData.price)))
+        editFd.append('discountPrice', String(computedDiscountPrice))
+        editFd.append('stock', String(Number(formData.stock) || 0))
+        editFd.append('quantity', String(Number(formData.stock) || 0))
+        editFd.append('countInStock', String(Number(formData.stock) || 0))
+        editFd.append('status', editStatusStr)
+        editFd.append('isActive', String(Boolean(formData.isActive)))
+        editFd.append('description', normalizedDesc)
+        editFd.append('desc', normalizedDesc)
+
         if (formData.sku) {
-          updatePayload.sku = formData.sku.trim()
+          editFd.append('sku', formData.sku.trim())
         }
         if (formData.brand) {
-          updatePayload.brandName = formData.brand.trim()
-        }
-        if (formData.desc) {
-          updatePayload.description = formData.desc.trim()
+          editFd.append('brand', formData.brand.trim())
+          editFd.append('brandName', formData.brand.trim())
         }
         if (formData.color) {
-          updatePayload.color = formData.color.trim()
+          editFd.append('color', formData.color.trim())
         }
         if (formData.returnPolicy) {
-          updatePayload.returnPolicy = formData.returnPolicy.trim()
+          editFd.append('returnPolicy', formData.returnPolicy.trim())
         }
         if (formData.deliveryTime) {
-          updatePayload.deliveryTime = formData.deliveryTime.trim()
+          editFd.append('deliveryTime', formData.deliveryTime.trim())
         }
         if (formData.tag) {
-          updatePayload.tag = formData.tag.trim()
-          updatePayload.tags = formData.tag.split(',').map(t => t.trim()).filter(Boolean)
+          editFd.append('tag', formData.tag.trim())
+          editFd.append('tags', JSON.stringify(formData.tag.split(',').map(t => t.trim()).filter(Boolean)))
         }
-        if (formData.categoryId) {
-          updatePayload.categoryId = formData.categoryId
+        let resolvedEditCategoryId = formData.categoryId && isMongoObjectId(String(formData.categoryId)) ? String(formData.categoryId) : ''
+        if (!resolvedEditCategoryId && formData.category) {
+          const matchBackendCat = backendCategories.find(c =>
+            (c.name && c.name.toLowerCase() === formData.category.toLowerCase()) ||
+            (c.categoryName && c.categoryName.toLowerCase() === formData.category.toLowerCase())
+          )
+          const rawCatId = matchBackendCat?._id || matchBackendCat?.id
+          if (isMongoObjectId(String(rawCatId || ''))) {
+            resolvedEditCategoryId = String(rawCatId)
+          }
+        }
+        if (resolvedEditCategoryId) {
+          editFd.append('categoryId', resolvedEditCategoryId)
+          editFd.append('category', resolvedEditCategoryId)
+        } else if (formData.category) {
+          editFd.append('category', formData.category)
         }
         if (formData.parentCategoryId) {
-          updatePayload.parentCategoryId = formData.parentCategoryId
+          editFd.append('parentCategoryId', String(formData.parentCategoryId))
         }
         if (formData.subCategoryId) {
-          updatePayload.subCategoryId = formData.subCategoryId
+          editFd.append('subCategoryId', String(formData.subCategoryId))
         }
         if (formData.weightKg) {
-          updatePayload.weightKg = Number(formData.weightKg) || 0.5
+          editFd.append('weightKg', String(Number(formData.weightKg) || 0.5))
         }
-        updatePayload.dimensions = {
+        editFd.append('dimensions', JSON.stringify({
           lengthCm: Number(formData.lengthCm) || 20,
           breadthCm: Number(formData.breadthCm) || 15,
           heightCm: Number(formData.heightCm) || 10,
-        }
+        }))
         if (formData.category) {
-          updatePayload.category = formData.category
+          editFd.append('categoryName', formData.category)
         }
-        if (imagesToSave.length > 0) {
-          updatePayload.images = imagesToSave
-          updatePayload.image = primaryImage
+        if (formData.imageFiles && formData.imageFiles.length > 0) {
+          formData.imageFiles.forEach(file => {
+            editFd.append('images', file)
+          })
+        }
+        if (existingUrlImages.length > 0) {
+          editFd.append('imageUrls', JSON.stringify(existingUrlImages))
+          editFd.append('imageUrl', existingUrlImages[0])
+        }
+
+        // Always send variant flags and updated sizes, colors, and variants arrays
+        editFd.append('hasVariants', String(variantPayload.hasVariants))
+        editFd.append('hasSizeVariants', String(variantPayload.hasSizeVariants))
+        editFd.append('hasColorVariants', String(variantPayload.hasColorVariants))
+        editFd.append('enableSize', String(variantPayload.enableSize))
+        editFd.append('enableColor', String(variantPayload.enableColor))
+        editFd.append('sizes', JSON.stringify(variantPayload.sizes))
+        editFd.append('sizeOptions', JSON.stringify(variantPayload.sizeOptions))
+        editFd.append('colors', JSON.stringify(variantPayload.colors))
+        editFd.append('colorOptions', JSON.stringify(variantPayload.colorOptions))
+        editFd.append('variants', JSON.stringify(variantPayload.variants))
+        if (variantPayload.hasVariants || hadSavedVariants) {
+          editFd.append('variantConfig', JSON.stringify(variantPayload.variantConfig))
         }
 
         // Call PUT /api/superadmin/products/:id if it's a valid 24-character hex MongoDB ID
         const isValidMongoId = typeof prodId === 'string' && /^[0-9a-fA-F]{24}$/.test(prodId)
         if (isValidMongoId) {
-          await updateProduct(prodId, updatePayload)
+          await updateProduct(prodId, editFd)
         }
 
         // Update local products state
@@ -3176,15 +3827,16 @@ function ProductManagement() {
               stock: parseInt(formData.stock) || 0,
               sku: formData.sku.trim() || p.sku,
               category: formData.category,
-              desc: formData.desc.trim(),
-              description: formData.desc.trim(),
+              desc: normalizedDesc,
+              description: normalizedDesc,
               tag: formData.tag.trim(),
               returnPolicy: formData.returnPolicy.trim() || '',
               deliveryTime: formData.deliveryTime ? formData.deliveryTime.trim() : (p.deliveryTime || ''),
               initialRating: Number(formData.initialRating),
               status: nextStatus,
-              image: primaryImage,
-              images: imagesToSave
+              image: resolvedEditPrimary,
+              images: resolvedEditImages,
+              ...(variantPayload.hasVariants || hadSavedVariants ? variantPayload : {}),
             }
             targetUpdatedProduct = updatedProduct
             if (viewedProduct && (viewedProduct.id === editingProduct.id || viewedProduct._id === prodId)) {
@@ -3195,6 +3847,14 @@ function ProductManagement() {
           return p
         })
         setProductsList(updatedProducts)
+        if (targetUpdatedProduct && (variantPayload.hasVariants || hadSavedVariants)) {
+          const currentCustom = getStoredCustomProducts()
+          const nextCustom = [
+            targetUpdatedProduct,
+            ...currentCustom.filter(cp => cp.id !== targetUpdatedProduct.id && cp._id !== targetUpdatedProduct._id)
+          ]
+          saveCustomProducts(nextCustom)
+        }
 
         showToast('Product updated successfully.', 'success')
         await fetchProducts()
@@ -3260,7 +3920,7 @@ function ProductManagement() {
         const targetParentCategoryId = String(formData.parentCategoryId || '').trim()
         const targetSubCategoryId = String(formData.subCategoryId || '').trim()
 
-        // 3. Build comprehensive Multipart FormData
+        // 3. Build comprehensive Multipart FormData (no vendorId needed)
         const fd = new FormData()
         // Name
         fd.append('name', formData.name.trim())
@@ -3269,8 +3929,9 @@ function ProductManagement() {
         // Brand
         fd.append('brand', formData.brand.trim())
         fd.append('brandName', formData.brand.trim())
-        // Price & Calculated Discount Price
+        // Price, BasePrice & Calculated Discount Price
         fd.append('price', String(Number(formData.price)))
+        fd.append('basePrice', String(Number(formData.price)))
         fd.append('discountPrice', String(computedDiscountPrice))
         // Stock
         fd.append('stock', String(formData.stock || 0))
@@ -3293,9 +3954,13 @@ function ProductManagement() {
           fd.append('deliveryTime', formData.deliveryTime.trim())
         }
         // Description
-        if (formData.desc) {
-          fd.append('description', formData.desc.trim())
-          fd.append('desc', formData.desc.trim())
+        if (normalizedDesc) {
+          fd.append('description', normalizedDesc)
+          fd.append('desc', normalizedDesc)
+        }
+        if (formData.tag) {
+          fd.append('tag', formData.tag.trim())
+          fd.append('tags', JSON.stringify(formData.tag.split(',').map(t => t.trim()).filter(Boolean)))
         }
         // Category, Parent Category & Subcategory
         if (targetCategoryId) {
@@ -3326,15 +3991,30 @@ function ProductManagement() {
         if (formData.imageFiles && formData.imageFiles.length > 0) {
           formData.imageFiles.forEach(file => {
             fd.append('images', file)
-            fd.append('image', file)
           })
         }
         if (effectiveImages.length > 0) {
-          fd.append('imageUrls', JSON.stringify(effectiveImages))
-          fd.append('imageUrl', effectivePrimaryImage)
+          const cleanUrlImages = effectiveImages.filter(u => typeof u === 'string' && !u.startsWith('data:') && !u.startsWith('blob:'))
+          if (cleanUrlImages.length > 0) {
+            fd.append('imageUrls', JSON.stringify(cleanUrlImages))
+            fd.append('imageUrl', cleanUrlImages[0])
+          }
+        }
+        fd.append('hasVariants', String(variantPayload.hasVariants))
+        fd.append('hasSizeVariants', String(variantPayload.hasSizeVariants))
+        fd.append('hasColorVariants', String(variantPayload.hasColorVariants))
+        fd.append('enableSize', String(variantPayload.enableSize))
+        fd.append('enableColor', String(variantPayload.enableColor))
+        fd.append('sizes', JSON.stringify(variantPayload.sizes))
+        fd.append('sizeOptions', JSON.stringify(variantPayload.sizeOptions))
+        fd.append('colors', JSON.stringify(variantPayload.colors))
+        fd.append('colorOptions', JSON.stringify(variantPayload.colorOptions))
+        fd.append('variants', JSON.stringify(variantPayload.variants))
+        if (variantPayload.hasVariants) {
+          fd.append('variantConfig', JSON.stringify(variantPayload.variantConfig))
         }
 
-        // 4. Build comprehensive JSON payload for endpoints expecting application/json
+        // 4. Build comprehensive JSON payload fallback
         const jsonPayload = {
           name: formData.name.trim(),
           productName: formData.name.trim(),
@@ -3342,6 +4022,7 @@ function ProductManagement() {
           brand: formData.brand.trim(),
           brandName: formData.brand.trim(),
           price: Number(formData.price),
+          basePrice: Number(formData.price),
           discountPrice: computedDiscountPrice,
           stock: Number(formData.stock) || 0,
           quantity: Number(formData.stock) || 0,
@@ -3359,15 +4040,16 @@ function ProductManagement() {
             heightCm: Number(formData.heightCm) || 10,
           },
           categoryName: formData.category,
-          description: formData.desc ? formData.desc.trim() : undefined,
-          desc: formData.desc ? formData.desc.trim() : undefined,
+          description: normalizedDesc || undefined,
+          desc: normalizedDesc || undefined,
           returnPolicy: formData.returnPolicy ? formData.returnPolicy.trim() : undefined,
           initialRating: Number(formData.initialRating),
           deliveryTime: formData.deliveryTime ? formData.deliveryTime.trim() : undefined,
           image: effectivePrimaryImage,
           images: effectiveImages,
           status: nextStatus,
-          isActive: formData.isActive
+          isActive: formData.isActive,
+          ...variantPayload,
         }
 
         // 5. Send to Backend Database API
@@ -3426,7 +4108,16 @@ function ProductManagement() {
           return
         }
 
-        const createdData = createdRes?.data || createdRes?.product || createdRes?.result || createdRes
+        const createdContainer = createdRes?.data || createdRes?.result || createdRes
+        const createdProductObj = createdContainer?.product || createdRes?.product || createdContainer
+        const createdData = createdProductObj && typeof createdProductObj === 'object'
+          ? {
+              ...createdProductObj,
+              ...(Array.isArray(createdContainer?.sizes) ? { sizes: createdContainer.sizes } : {}),
+              ...(Array.isArray(createdContainer?.colors) ? { colors: createdContainer.colors } : {}),
+              ...(Array.isArray(createdContainer?.variants) ? { variants: createdContainer.variants } : {}),
+            }
+          : createdContainer
         let createdNewProduct = formatProductItem(createdData, 0)
 
         if (createdNewProduct) {
@@ -3439,10 +4130,11 @@ function ProductManagement() {
             returnPolicy: formData.returnPolicy.trim() || createdNewProduct.returnPolicy,
             deliveryTime: formData.deliveryTime.trim() || createdNewProduct.deliveryTime,
             initialRating: createdNewProduct.initialRating ?? Number(formData.initialRating),
-            desc: formData.desc.trim() || createdNewProduct.desc,
-            description: formData.desc.trim() || createdNewProduct.description,
+            desc: normalizedDesc || createdNewProduct.desc,
+            description: normalizedDesc || createdNewProduct.description,
             image: effectivePrimaryImage || createdNewProduct.image,
-            images: effectiveImages.length > 0 ? effectiveImages : createdNewProduct.images
+            images: effectiveImages.length > 0 ? effectiveImages : createdNewProduct.images,
+            ...(variantPayload.hasVariants ? variantPayload : {}),
           }
         } else {
           const generatedId = createdData?._id || createdData?.id || `prod-custom-${Date.now()}`
@@ -3466,10 +4158,11 @@ function ProductManagement() {
             returnPolicy: formData.returnPolicy.trim() || '7 Days Replacement',
             deliveryTime: formData.deliveryTime ? formData.deliveryTime.trim() : 'Delivery within 3–5 business days',
             initialRating: Number(formData.initialRating),
-            desc: formData.desc.trim() || '',
-            description: formData.desc.trim() || '',
+            desc: normalizedDesc || '',
+            description: normalizedDesc || '',
             image: effectivePrimaryImage,
             images: effectiveImages,
+            ...(variantPayload.hasVariants ? variantPayload : {}),
             joinedOn: new Date().toLocaleDateString('en-US', {
               day: '2-digit',
               month: 'long',
@@ -3513,6 +4206,8 @@ function ProductManagement() {
 
   // Open Edit Mode
   const handleOpenEdit = async (product) => {
+    const editReqId = ++productEditRequestRef.current
+    variantDirtyRef.current = false
     setEditingProduct(product)
     const stored = getStoredCustomProducts()
     const customMatch = stored.find(cp => (cp._id && String(cp._id) === String(product._id || product.id)) || (cp.id && String(cp.id) === String(product.id || product._id)))
@@ -3577,6 +4272,10 @@ function ProductManagement() {
     })
     setFormError('')
     setTaxonomyError('')
+    setVariantState(extractVariantStateFromProduct(product, customMatch, (img) => getFullImageUrl(img) || img))
+    setCustomSizeInput('')
+    setVariantError('')
+    setVariantRowErrors({})
     setFieldErrors({
       image: '',
       name: '',
@@ -3597,27 +4296,62 @@ function ProductManagement() {
     setIsAdding(true)
 
     const prodId = product._id || product.id
-    if (typeof prodId === 'string' && /^[0-9a-fA-F]{24}$/.test(prodId) && (!resolvedCatId || !resolvedParentId || !resolvedSubId || !resolvedInitialRating)) {
+    if (typeof prodId === 'string' && /^[0-9a-fA-F]{24}$/.test(prodId)) {
+      setVariantsSyncing(true)
       try {
-        const res = await getProductById(prodId)
-        const detail = res?.data?.product || res?.product || res?.data || res
-        if (detail && typeof detail === 'object') {
-          resolvedCatId = extractRefId(detail.categoryId || detail.category) || resolvedCatId
-          resolvedParentId = extractRefId(detail.parentCategoryId || detail.parentCategory) || resolvedParentId
-          resolvedSubId = extractRefId(detail.subCategoryId || detail.subcategoryId || detail.subCategory || detail.subcategory) || resolvedSubId
-          const detailCatName = detail.categoryId?.name || detail.categoryId?.categoryName || detail.categoryName || product.category || ''
-          const detailInitialRating = normalizeInitialRating(detail.initialRating)
-          setFormData(prev => ({
-            ...prev,
-            category: detailCatName || prev.category,
-            categoryId: resolvedCatId || prev.categoryId,
-            parentCategoryId: resolvedParentId || prev.parentCategoryId,
-            subCategoryId: resolvedSubId || prev.subCategoryId,
-            initialRating: detailInitialRating || prev.initialRating
-          }))
+        const [prodRes, variantsRes] = await Promise.allSettled([getProductById(prodId), getProductVariants(prodId)])
+        if (editReqId !== productEditRequestRef.current) return
+        const res = prodRes.status === 'fulfilled' ? prodRes.value : null
+        const container = res?.data || res || {}
+        const productObj = container?.product || res?.product || container || {}
+        const vData = variantsRes.status === 'fulfilled' ? (variantsRes.value?.data || variantsRes.value || {}) : {}
+
+        resolvedCatId = extractRefId(productObj.categoryId || productObj.category) || resolvedCatId
+        resolvedParentId = extractRefId(productObj.parentCategoryId || productObj.parentCategory) || resolvedParentId
+        resolvedSubId = extractRefId(productObj.subCategoryId || productObj.subcategoryId || productObj.subCategory || productObj.subcategory) || resolvedSubId
+        const detailCatName = productObj.categoryId?.name || productObj.categoryId?.categoryName || productObj.categoryName || product.category || ''
+        const detailInitialRating = normalizeInitialRating(productObj.initialRating)
+
+        const mergedData = {
+          ...productObj,
+          sizes: (Array.isArray(container?.sizes) && container.sizes.length > 0)
+            ? container.sizes
+            : (Array.isArray(vData?.sizes) && vData.sizes.length > 0 ? vData.sizes : (productObj?.sizes || [])),
+          colors: (Array.isArray(container?.colors) && container.colors.length > 0)
+            ? container.colors
+            : (Array.isArray(vData?.colors) && vData.colors.length > 0 ? vData.colors : (productObj?.colors || [])),
+          variants: (Array.isArray(container?.variants) && container.variants.length > 0)
+            ? container.variants
+            : (Array.isArray(vData?.variants) && vData.variants.length > 0 ? vData.variants : (productObj?.variants || [])),
+          hasSizeVariants: container?.hasSizeVariants ?? productObj?.hasSizeVariants ?? vData?.hasSizeVariants,
+          hasColorVariants: container?.hasColorVariants ?? productObj?.hasColorVariants ?? vData?.hasColorVariants,
         }
+
+        if (!variantDirtyRef.current && mergedData && typeof mergedData === 'object') {
+          const hydrated = extractVariantStateFromProduct(mergedData, null, (img) => getFullImageUrl(img) || img)
+          if (hydrated.enableSize || hydrated.enableColor || mergedData.variants.length > 0) {
+            setVariantState(hydrated)
+          }
+        }
+
+        const freshBasePrice = mergedData.basePrice ?? mergedData.price
+        const freshStock = mergedData.stockQuantity ?? mergedData.stock
+        setFormData(prev => ({
+          ...prev,
+          category: detailCatName || prev.category,
+          categoryId: resolvedCatId || prev.categoryId,
+          parentCategoryId: resolvedParentId || prev.parentCategoryId,
+          subCategoryId: resolvedSubId || prev.subCategoryId,
+          initialRating: detailInitialRating || prev.initialRating,
+          ...(freshBasePrice !== undefined && freshBasePrice !== null ? { price: String(freshBasePrice) } : {}),
+          ...(freshStock !== undefined && freshStock !== null ? { stock: String(freshStock) } : {}),
+        }))
       } catch (err) {
-        console.warn('Could not fetch product details for edit categories:', err)
+        console.warn('Could not fetch product details for edit:', err)
+      } finally {
+        if (editReqId === productEditRequestRef.current) {
+          setVariantsSyncing(false)
+        }
       }
     }
 
@@ -4486,7 +5220,21 @@ function ProductManagement() {
               {/* Description */}
               <div style={{ marginTop: '8px' }}>
                 <span style={{ fontSize: '13px', fontWeight: '700', color: 'var(--text-dark)', display: 'block', marginBottom: '6px', fontFamily: 'var(--admin-font)' }}>Description</span>
-                <p style={{ fontSize: '12px', color: '#607d8b', lineHeight: '1.6', margin: 0, fontFamily: 'var(--admin-font)', borderBottom: '1px solid #e0e0e0', paddingBottom: '16px' }}>{viewedProduct.description || viewedProduct.desc}</p>
+                {(() => {
+                  const rawDesc = viewedProduct.description || viewedProduct.desc || ''
+                  if (!stripRichTextHtml(rawDesc)) {
+                    return <p className="product-rich-description product-rich-description-empty">No description provided.</p>
+                  }
+                  if (/<[a-z][\s\S]*>/i.test(rawDesc)) {
+                    return (
+                      <div
+                        className="product-rich-description"
+                        dangerouslySetInnerHTML={{ __html: sanitizeDescriptionHtml(rawDesc) }}
+                      />
+                    )
+                  }
+                  return <p className="product-rich-description" style={{ whiteSpace: 'pre-wrap' }}>{rawDesc}</p>
+                })()}
               </div>
             </div>
 
@@ -4565,6 +5313,76 @@ function ProductManagement() {
                 )}
               </div>
             </div>
+
+            {Array.isArray(viewedProduct.variants) && viewedProduct.variants.length > 0 && (
+              <div className="form-section-card variant-view-card">
+                <div className="additional-info-title variant-view-header" style={{ fontSize: '14px', marginBottom: '12px', paddingBottom: '8px', borderBottom: '1px solid #eee', fontWeight: '700', color: '#000000', fontFamily: 'var(--admin-font)' }}>
+                  <span>Product Variants ({viewedProduct.variants.length})</span>
+                  <button
+                    type="button"
+                    className="variant-secondary-btn"
+                    onClick={() => {
+                      const target = viewedProduct
+                      setViewedProduct(null)
+                      handleOpenEdit(target)
+                    }}
+                  >
+                    <Edit style={{ width: '13px', height: '13px' }} />
+                    <span>Manage Variants</span>
+                  </button>
+                </div>
+                <div className="variant-table-scroll">
+                  <table className="variant-pricing-table">
+                    <thead>
+                      <tr>
+                        <th>Variant</th>
+                        <th>SKU</th>
+                        <th>Price (₹)</th>
+                        <th>Stock</th>
+                        <th>Status</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {viewedProduct.variants.map((v, idx) => {
+                        const populatedSize = v?.sizeId && typeof v.sizeId === 'object' ? v.sizeId : null
+                        const populatedColor = v?.colorId && typeof v.colorId === 'object' ? v.colorId : null
+                        const sizeLabel = populatedSize?.size || populatedSize?.name || v.size || v.sizeName || ''
+                        const colorLabel = populatedColor?.colorName || populatedColor?.name || v.colorName || v.color || ''
+                        const colorHex = populatedColor?.colorCode || populatedColor?.code || v.colorCode || ''
+                        const stockVal = v.stockQuantity ?? v.stock ?? 0
+                        const priceVal = v.finalPrice ?? v.price ?? 0
+                        const isActiveVar = v.isActive !== false
+                        return (
+                          <tr key={v._id || v.sku || idx} className={!isActiveVar ? 'variant-row-inactive' : ''}>
+                            <td>
+                              <div className="variant-label-cell">
+                                {sizeLabel && <span className="variant-size-tag">{sizeLabel}</span>}
+                                {colorLabel && (
+                                  <span className="variant-color-tag">
+                                    {colorHex && (
+                                      <span className="variant-color-dot" style={{ backgroundColor: colorHex }} />
+                                    )}
+                                    <span>{colorLabel}</span>
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+                            <td><code className="variant-sku-code">{v.sku || '—'}</code></td>
+                            <td>₹{Number(priceVal).toLocaleString()}</td>
+                            <td>{stockVal}</td>
+                            <td>
+                              <span className={`variant-status-badge ${isActiveVar ? 'active' : 'inactive'}`}>
+                                {isActiveVar ? 'Active' : 'Inactive'}
+                              </span>
+                            </td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
 
           </div>
 
@@ -5316,7 +6134,6 @@ function ProductManagement() {
                 </span>
               )}
             </div>
-
             {/* Tags */}
             <div className="form-field-item">
               <label htmlFor="product-tag">Tags</label>
@@ -5453,18 +6270,455 @@ function ProductManagement() {
 
           </div>
 
+          {/* Optional Product Variants Section */}
+          <div className="form-section-card variant-section-card">
+            <div className="variant-section-header">
+              <div>
+                <h3>Product Variants (Optional)</h3>
+                <p>Enable sizes, colors, or size-color combinations with custom pricing, stock, and SKUs.</p>
+              </div>
+              <div className="variant-toggle-group">
+                {editingProduct && isMongoObjectId(String(editingProduct._id || editingProduct.id || '')) && (
+                  <button
+                    type="button"
+                    className="variant-secondary-btn"
+                    onClick={() => syncEditingVariantsFromApi(editingProduct._id || editingProduct.id, { showSuccessToast: true })}
+                    disabled={variantsSyncing}
+                    title="Fetch latest sizes, colors & variants from server"
+                  >
+                    <RotateCw style={{ width: '13px', height: '13px', animation: variantsSyncing ? 'spin 1s linear infinite' : 'none' }} />
+                    <span>{variantsSyncing ? 'Syncing…' : 'Sync Variants'}</span>
+                  </button>
+                )}
+                <label className={`variant-toggle-pill ${variantState.enableSize ? 'active' : ''}`}>
+                  <input
+                    type="checkbox"
+                    checked={variantState.enableSize}
+                    onChange={(e) => handleToggleEnableSize(e.target.checked)}
+                  />
+                  <span>Enable Size</span>
+                </label>
+                <label className={`variant-toggle-pill ${variantState.enableColor ? 'active' : ''}`}>
+                  <input
+                    type="checkbox"
+                    checked={variantState.enableColor}
+                    onChange={(e) => handleToggleEnableColor(e.target.checked)}
+                  />
+                  <span>Enable Color</span>
+                </label>
+              </div>
+            </div>
+
+            {variantError && (
+              <div className="variant-error-banner" role="alert">
+                <AlertCircle style={{ width: '16px', height: '16px', flexShrink: 0 }} />
+                <span>{variantError}</span>
+              </div>
+            )}
+
+            {!variantState.enableSize && !variantState.enableColor && (
+              <div className="variant-inactive-hint">
+                Neither Size nor Color is enabled. Product will be saved as a standard single-SKU listing.
+              </div>
+            )}
+
+            {/* 1. Size Options & Additional Pricing */}
+            {variantState.enableSize && (
+              <div className="variant-subpanel">
+                <div className="variant-subpanel-header">
+                  <h4>Size Options</h4>
+                  <div className="variant-custom-size-bar">
+                    <input
+                      type="text"
+                      placeholder="Add custom size (e.g. 3XL, UK 8, 256GB)"
+                      value={customSizeInput}
+                      onChange={(e) => setCustomSizeInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault()
+                          handleAddCustomSize()
+                        }
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="variant-secondary-btn"
+                      onClick={handleAddCustomSize}
+                    >
+                      <Plus style={{ width: '14px', height: '14px' }} />
+                      <span>Add Size</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="variant-size-checkboxes">
+                  {variantState.availableSizes.map((sizeName) => {
+                    const isChecked = variantState.selectedSizes.some(s => s.name === sizeName)
+                    return (
+                      <label
+                        key={sizeName}
+                        className={`variant-size-chip ${isChecked ? 'selected' : ''}`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={isChecked}
+                          onChange={() => handleToggleSizeOption(sizeName)}
+                        />
+                        <span>{sizeName}</span>
+                      </label>
+                    )
+                  })}
+                </div>
+
+                {variantState.selectedSizes.length > 0 && (
+                  <div className="variant-size-pricing-grid">
+                    {variantState.selectedSizes.map((sz) => (
+                      <div key={sz.name} className="variant-size-price-card">
+                        <span className="variant-size-tag">{sz.name}</span>
+                        <div className="variant-addon-input-wrap">
+                          <label htmlFor={`size-add-${sz.name}`}>Additional Price (+₹)</label>
+                          <input
+                            id={`size-add-${sz.name}`}
+                            type="number"
+                            min="0"
+                            step="any"
+                            value={sz.additionalPrice}
+                            onChange={(e) => handleSizeAdditionalPriceChange(sz.name, e.target.value)}
+                            placeholder="0"
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* 2. Color Options, Additional Pricing & Separate Images */}
+            {variantState.enableColor && (
+              <div className="variant-subpanel">
+                <div className="variant-subpanel-header">
+                  <h4>Color Options ({variantState.colors.length})</h4>
+                  <button
+                    type="button"
+                    className="variant-secondary-btn"
+                    onClick={handleAddColorVariant}
+                  >
+                    <Plus style={{ width: '14px', height: '14px' }} />
+                    <span>Add Color</span>
+                  </button>
+                </div>
+
+                <div className="variant-colors-list">
+                  {variantState.colors.map((col, idx) => {
+                    const isEditingExistingProduct = Boolean(editingProduct && isMongoObjectId(String(editingProduct._id || editingProduct.id || '')))
+                    const isSavedColor = isMongoObjectId(String(col._id || col.id || ''))
+                    const isColorBusy = colorActionId === col.id
+                    return (
+                    <div key={col.id} className={`variant-color-card ${col.isActive === false ? 'variant-color-inactive' : ''}`}>
+                      <div className="variant-color-card-top">
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                          <span className="variant-color-index">Color #{idx + 1}</span>
+                          {isSavedColor && (
+                            <span className={`variant-status-badge ${col.isActive !== false ? 'active' : 'inactive'}`}>
+                              {col.isActive !== false ? 'Active' : 'Inactive'}
+                            </span>
+                          )}
+                        </div>
+                        <div className="variant-color-card-actions">
+                          {isEditingExistingProduct && (
+                            <button
+                              type="button"
+                              className="variant-api-save-btn"
+                              onClick={() => handleSaveColorApi(col)}
+                              disabled={isColorBusy}
+                              title={isSavedColor ? 'Update this color via API' : 'Add this color to product via API'}
+                            >
+                              <Check style={{ width: '13px', height: '13px' }} />
+                              <span>{isColorBusy ? 'Saving…' : (isSavedColor ? 'Save Color' : 'Add Color')}</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="variant-remove-color-btn"
+                            onClick={() => (isEditingExistingProduct && isSavedColor ? handleDeleteColorApi(col) : handleRemoveColorVariant(col.id))}
+                            disabled={isColorBusy}
+                            title={isEditingExistingProduct && isSavedColor ? 'Deactivate / Delete color from product' : 'Remove Color'}
+                          >
+                            <Trash2 style={{ width: '14px', height: '14px' }} />
+                            <span>{isEditingExistingProduct && isSavedColor ? 'Deactivate' : 'Remove'}</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="variant-color-fields">
+                        <div className="form-field-item">
+                          <label htmlFor={`color-name-${col.id}`}>Color Name *</label>
+                          <input
+                            id={`color-name-${col.id}`}
+                            type="text"
+                            placeholder="e.g. Midnight Black"
+                            value={col.name}
+                            onChange={(e) => handleColorVariantFieldChange(col.id, 'name', e.target.value)}
+                          />
+                        </div>
+
+                        <div className="form-field-item">
+                          <label htmlFor={`color-hex-${col.id}`}>Color Code</label>
+                          <div className="variant-color-picker-row">
+                            <input
+                              type="color"
+                              value={normalizeHexColor(col.code)}
+                              onChange={(e) => handleColorVariantFieldChange(col.id, 'code', e.target.value)}
+                              aria-label={`Pick color for ${col.name || `Color ${idx + 1}`}`}
+                              className="variant-native-color-input"
+                            />
+                            <input
+                              id={`color-hex-${col.id}`}
+                              type="text"
+                              value={col.code}
+                              onChange={(e) => handleColorVariantFieldChange(col.id, 'code', e.target.value)}
+                              onBlur={(e) => handleColorVariantFieldChange(col.id, 'code', normalizeHexColor(e.target.value))}
+                              placeholder="#000000"
+                              maxLength={7}
+                            />
+                          </div>
+                        </div>
+
+                        <div className="form-field-item">
+                          <label htmlFor={`color-price-${col.id}`}>Additional Price (+₹)</label>
+                          <input
+                            id={`color-price-${col.id}`}
+                            type="number"
+                            min="0"
+                            step="any"
+                            placeholder="0"
+                            value={col.additionalPrice}
+                            onChange={(e) => handleColorVariantFieldChange(col.id, 'additionalPrice', e.target.value)}
+                          />
+                        </div>
+                      </div>
+
+                      <div className="variant-color-images-row">
+                        <label className="variant-color-upload-btn">
+                          <Upload style={{ width: '14px', height: '14px' }} />
+                          <span>Upload Color Images</span>
+                          <input
+                            type="file"
+                            multiple
+                            accept="image/*"
+                            onChange={(e) => handleColorImagesUpload(col.id, e)}
+                          />
+                        </label>
+
+                        {Array.isArray(col.images) && col.images.length > 0 ? (
+                          <div className="variant-color-thumbs">
+                            {col.images.map((imgUrl, imgIdx) => (
+                              <div key={`${col.id}-img-${imgIdx}`} className="variant-color-thumb">
+                                <img
+                                  src={getFullImageUrl(imgUrl) || imgUrl}
+                                  alt={`${col.name || 'Color'} preview ${imgIdx + 1}`}
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveColorImage(col.id, imgIdx)}
+                                  aria-label="Remove color image"
+                                >
+                                  <X style={{ width: '11px', height: '11px' }} />
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        ) : (
+                          <span className="variant-color-no-img">No separate images uploaded for this color</span>
+                        )}
+                      </div>
+                    </div>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* 3. Variant Pricing & Combinations Table */}
+            {variantRows.length > 0 && (() => {
+              const isEditingExistingProduct = Boolean(editingProduct && isMongoObjectId(String(editingProduct._id || editingProduct.id || '')))
+              return (
+              <div className="variant-subpanel">
+                <div className="variant-subpanel-header">
+                  <h4>
+                    {variantState.enableSize && variantState.enableColor
+                      ? 'Variant Combinations (Size × Color)'
+                      : (variantState.enableSize ? 'Size Variants' : 'Color Variants')}
+                  </h4>
+                  <span className="variant-count-badge">{variantRows.length} variant{variantRows.length === 1 ? '' : 's'}</span>
+                </div>
+
+                <div className="variant-table-scroll">
+                  <table className="variant-pricing-table">
+                    <thead>
+                      <tr>
+                        <th>Variant</th>
+                        <th>Auto Price</th>
+                        <th>Final Price (₹) *</th>
+                        <th>Stock *</th>
+                        <th>SKU *</th>
+                        {isEditingExistingProduct && <th>Status</th>}
+                        {isEditingExistingProduct && <th>Actions</th>}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {variantRows.map((row) => {
+                        const rowErr = variantRowErrors[row.key] || {}
+                        const isSavedVariant = isMongoObjectId(String(row.variantId || ''))
+                        const isRowBusy = variantActionKey === row.key
+                        const isRowActive = row.isActive !== false
+                        return (
+                          <tr key={row.key} className={!isRowActive ? 'variant-row-inactive' : ''}>
+                            <td>
+                              <div className="variant-label-cell">
+                                {row.size && <span className="variant-size-tag">{row.size}</span>}
+                                {row.colorName !== undefined && variantState.enableColor && (
+                                  <span className="variant-color-tag">
+                                    <span
+                                      className="variant-color-dot"
+                                      style={{ backgroundColor: normalizeHexColor(row.colorCode) }}
+                                    />
+                                    <span>{row.colorName || 'Unnamed Color'}</span>
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+                            <td>
+                              <span className="variant-auto-price">₹{row.autoPrice}</span>
+                            </td>
+                            <td>
+                              <div className="variant-cell-input-group">
+                                <input
+                                  type="number"
+                                  min="0"
+                                  step="any"
+                                  value={row.finalPrice}
+                                  onChange={(e) => handleVariantRowFieldChange(row.key, 'finalPrice', e.target.value)}
+                                  className={rowErr.finalPrice ? 'input-error' : ''}
+                                />
+                                {row.priceOverridden && (
+                                  <button
+                                    type="button"
+                                    className="variant-reset-auto-btn"
+                                    onClick={() => handleResetVariantPriceToAuto(row.key)}
+                                    title="Reset to Base + Additional Price"
+                                  >
+                                    Auto
+                                  </button>
+                                )}
+                              </div>
+                              {rowErr.finalPrice && <span className="variant-cell-error">{rowErr.finalPrice}</span>}
+                            </td>
+                            <td>
+                              <input
+                                type="number"
+                                min="0"
+                                step="1"
+                                value={row.stock}
+                                onChange={(e) => handleVariantRowFieldChange(row.key, 'stock', e.target.value)}
+                                className={rowErr.stock ? 'input-error' : ''}
+                              />
+                              {rowErr.stock && <span className="variant-cell-error">{rowErr.stock}</span>}
+                            </td>
+                            <td>
+                              <input
+                                type="text"
+                                value={row.sku}
+                                onChange={(e) => handleVariantRowFieldChange(row.key, 'sku', e.target.value)}
+                                className={rowErr.sku ? 'input-error' : ''}
+                                maxLength={40}
+                              />
+                              {rowErr.sku && <span className="variant-cell-error">{rowErr.sku}</span>}
+                            </td>
+                            {isEditingExistingProduct && (
+                              <td>
+                                {isSavedVariant ? (
+                                  <button
+                                    type="button"
+                                    className={`variant-status-toggle-btn ${isRowActive ? 'active' : 'inactive'}`}
+                                    disabled={isRowBusy}
+                                    onClick={() => handleUpdateSingleVariantApi(row, !isRowActive)}
+                                    title="Toggle variant active/inactive status"
+                                  >
+                                    {isRowActive ? 'Active' : 'Inactive'}
+                                  </button>
+                                ) : (
+                                  <span className="variant-status-badge new">Unsaved</span>
+                                )}
+                              </td>
+                            )}
+                            {isEditingExistingProduct && (
+                              <td>
+                                <div className="variant-row-actions">
+                                  {isSavedVariant ? (
+                                    <>
+                                      <button
+                                        type="button"
+                                        className="variant-row-save-btn"
+                                        onClick={() => handleUpdateSingleVariantApi(row)}
+                                        disabled={isRowBusy}
+                                        title="Save variant price, stock & SKU"
+                                      >
+                                        <Check style={{ width: '13px', height: '13px' }} />
+                                        <span>{isRowBusy ? '…' : 'Save'}</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className="variant-row-delete-btn"
+                                        onClick={() => handleDeleteSingleVariantApi(row)}
+                                        disabled={isRowBusy}
+                                        title="Delete or deactivate variant"
+                                      >
+                                        <Trash2 style={{ width: '13px', height: '13px' }} />
+                                      </button>
+                                    </>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      className="variant-row-save-btn"
+                                      onClick={() => handleAddSingleVariantApi(row)}
+                                      disabled={isRowBusy}
+                                      title="Add this variant to product"
+                                    >
+                                      <Plus style={{ width: '13px', height: '13px' }} />
+                                      <span>{isRowBusy ? '…' : 'Add'}</span>
+                                    </button>
+                                  )}
+                                </div>
+                              </td>
+                            )}
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+              )
+            })()}
+          </div>
+
           {/* Description */}
           <div className="form-field-item product-description-field">
             <label htmlFor="product-desc">Product Description</label>
-            <textarea
+            <div
               id="product-desc"
-              rows={4}
-              placeholder="Provide a detailed description of the product..."
-              value={formData.desc}
-              onChange={handleDescChange}
+              className={`product-desc-rte-wrap ${fieldErrors.desc ? 'input-error' : ''}`}
               onBlur={handleDescBlur}
-              className={`product-desc-textarea ${fieldErrors.desc ? 'input-error' : ''}`}
-            />
+            >
+              <RichTextEditor
+                value={formData.desc}
+                onChange={handleDescChange}
+                placeholder="Provide a detailed description of the product (features, specs, materials, care instructions)..."
+                minHeight="240px"
+              />
+            </div>
             {fieldErrors.desc && (
               <span className="field-validation-error">
                 <AlertCircle style={{ width: '13px', height: '13px', flexShrink: 0 }} />
