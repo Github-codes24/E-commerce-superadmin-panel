@@ -442,7 +442,7 @@ export const createProduct = async (data, secondaryJson = null) => {
     // If multer rejected 'images' field name, retry once with 'image'
     if (isFormData && isUnexpectedFieldError(err1)) {
       const retryFd = cloneFormDataWithSingleImageField(data, 'image');
-      const retryRes = await api.post('/superadmin/products', retryFd, { headers: primaryHeaders });
+      const retryRes = await api.post('/superadmin/products', retryFd, primaryConfig);
       return retryRes.data;
     }
 
@@ -461,7 +461,6 @@ export const createProduct = async (data, secondaryJson = null) => {
       }
     }
 
-<<<<<<< Updated upstream
     // If multipart failed with 415/500 (or 400 without field validation errors), try JSON payload
     if (secondaryJson && isFormData && !hasFieldValidationErrors && (status1 === 415 || status1 === 500 || status1 === 400)) {
       const jsonRoutes = ['/superadmin/products', '/products', '/admin/products'];
@@ -488,14 +487,6 @@ export const createProduct = async (data, secondaryJson = null) => {
           return fdRes.data;
         } catch { }
       }
-=======
-    // Only fallback to JSON on /superadmin/products if server rejected multipart Content-Type (415)
-    if (secondaryJson && isFormData && status1 === 415) {
-      const jsonRes = await api.post('/superadmin/products', secondaryJson, {
-        headers: { 'Content-Type': 'application/json' },
-      });
-      return jsonRes.data;
->>>>>>> Stashed changes
     }
 
     throw err1;
