@@ -36,6 +36,7 @@ import {
   buildVariantApiPayload,
 } from '../utils/productVariants'
 import RichTextEditor from '../components/RichTextEditor'
+import { sanitizeProductDescriptionHtml, stripHtmlToText } from '../utils/htmlSanitizer'
 import './ProductManagement.css'
 
 // Helper for local persistence of custom created / edited products
@@ -1547,40 +1548,12 @@ export const validateTags = (tag) => {
   return ''
 }
 
-// Helpers for rich text Product Description (HTML stripping, sanitization & normalization)
-export const stripRichTextHtml = (html) => {
-  if (!html) return ''
-  return html
-    .toString()
-    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-    .replace(/<br\s*\/?>/gi, ' ')
-    .replace(/<\/(p|div|li|h[1-6]|tr|blockquote)>/gi, ' ')
-    .replace(/<[^>]+>/g, '')
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&amp;/gi, '&')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;/gi, "'")
-    .replace(/\s+/g, ' ')
-    .trim()
-}
+// Helpers for rich text Product Description (DOMPurify HTML sanitization, text extraction & normalization)
+export const stripRichTextHtml = (html) => stripHtmlToText(html)
 
-export const normalizeRichTextForSave = (html) => {
-  if (!html) return ''
-  return stripRichTextHtml(html) ? html.toString().trim() : ''
-}
+export const normalizeRichTextForSave = (html) => sanitizeProductDescriptionHtml(html)
 
-export const sanitizeDescriptionHtml = (html) => {
-  if (!html) return ''
-  return html
-    .toString()
-    .replace(/<script[\s\S]*?<\/script>/gi, '')
-    .replace(/<style[\s\S]*?<\/style>/gi, '')
-    .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
-    .replace(/href\s*=\s*(["'])\s*javascript:[^"']*\1/gi, 'href="#"')
-}
+export const sanitizeDescriptionHtml = (html) => sanitizeProductDescriptionHtml(html)
 
 // Validation helper for Description
 export const validateDescription = (desc) => {
@@ -3733,9 +3706,7 @@ function ProductManagement() {
           editFd.append('brand', formData.brand.trim())
           editFd.append('brandName', formData.brand.trim())
         }
-        if (formData.color) {
-          editFd.append('color', formData.color.trim())
-        }
+        editFd.append('color', formData.color ? formData.color.trim() : '')
         if (formData.returnPolicy) {
           editFd.append('returnPolicy', formData.returnPolicy.trim())
         }
@@ -3772,11 +3743,9 @@ function ProductManagement() {
         if (formData.weightKg) {
           editFd.append('weightKg', String(Number(formData.weightKg) || 0.5))
         }
-        editFd.append('dimensions', JSON.stringify({
-          lengthCm: Number(formData.lengthCm) || 20,
-          breadthCm: Number(formData.breadthCm) || 15,
-          heightCm: Number(formData.heightCm) || 10,
-        }))
+        editFd.append('dimensions[lengthCm]', String(Number(formData.lengthCm) || 20))
+        editFd.append('dimensions[breadthCm]', String(Number(formData.breadthCm) || 15))
+        editFd.append('dimensions[heightCm]', String(Number(formData.heightCm) || 10))
         if (formData.category) {
           editFd.append('categoryName', formData.category)
         }
@@ -4258,7 +4227,7 @@ function ProductManagement() {
       categoryId: resolvedCatId,
       parentCategoryId: resolvedParentId,
       subCategoryId: resolvedSubId,
-      desc: product.description || product.desc || '',
+      desc: sanitizeProductDescriptionHtml(product.description || product.desc || ''),
       tag: product.tag || '',
       returnPolicy: product.returnPolicy || '',
       initialRating: resolvedInitialRating,
@@ -4337,6 +4306,7 @@ function ProductManagement() {
 
         const freshBasePrice = mergedData.basePrice ?? mergedData.price
         const freshStock = mergedData.stockQuantity ?? mergedData.stock
+        const freshDesc = sanitizeProductDescriptionHtml(mergedData.description || mergedData.desc || '')
         setFormData(prev => ({
           ...prev,
           category: detailCatName || prev.category,
@@ -4344,6 +4314,7 @@ function ProductManagement() {
           parentCategoryId: resolvedParentId || prev.parentCategoryId,
           subCategoryId: resolvedSubId || prev.subCategoryId,
           initialRating: detailInitialRating || prev.initialRating,
+          ...(freshDesc ? { desc: freshDesc } : {}),
           ...(freshBasePrice !== undefined && freshBasePrice !== null ? { price: String(freshBasePrice) } : {}),
           ...(freshStock !== undefined && freshStock !== null ? { stock: String(freshStock) } : {}),
         }))
@@ -5226,11 +5197,12 @@ function ProductManagement() {
                   if (!stripRichTextHtml(rawDesc)) {
                     return <p className="product-rich-description product-rich-description-empty">No description provided.</p>
                   }
-                  if (/<[a-z][\s\S]*>/i.test(rawDesc)) {
+                  const cleanHtml = sanitizeDescriptionHtml(rawDesc)
+                  if (/<[a-z][\s\S]*>/i.test(cleanHtml)) {
                     return (
                       <div
                         className="product-rich-description"
-                        dangerouslySetInnerHTML={{ __html: sanitizeDescriptionHtml(rawDesc) }}
+                        dangerouslySetInnerHTML={{ __html: cleanHtml }}
                       />
                     )
                   }
@@ -6718,6 +6690,7 @@ function ProductManagement() {
                 onChange={handleDescChange}
                 placeholder="Provide a detailed description of the product (features, specs, materials, care instructions)..."
                 minHeight="240px"
+                preserveRichStyles={false}
               />
             </div>
             {fieldErrors.desc && (

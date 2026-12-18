@@ -30,6 +30,11 @@ import {
   Sparkles
 } from 'lucide-react'
 import './RichTextEditor.css'
+import {
+  sanitizePastedHtml,
+  sanitizeEditorHtml,
+  stripHtmlToText,
+} from '../utils/htmlSanitizer'
 
 // Color swatches presets
 const TEXT_COLORS = [
@@ -86,12 +91,14 @@ export default function RichTextEditor({
   value = '',
   onChange,
   placeholder = 'Write your shopping advice, tips, recommendations, and reviews here...',
-  minHeight = '300px'
+  minHeight = '300px',
+  preserveRichStyles = true
 }) {
   const editorRef = useRef(null)
+  const lastEmittedRef = useRef(value || '')
   const [activeTab, setActiveTab] = useState('visual') // 'visual' | 'preview' | 'html'
   const [isFullscreen, setIsFullscreen] = useState(false)
-  const [htmlCode, setHtmlCode] = useState(value || '')
+  const [htmlCode, setHtmlCode] = useState(() => sanitizeEditorHtml(value || '', { preserveRichStyles }))
 
   // Color picker popover states
   const [showTextColorPicker, setShowTextColorPicker] = useState(false)
@@ -114,35 +121,74 @@ export default function RichTextEditor({
   const [wordCount, setWordCount] = useState(0)
   const [charCount, setCharCount] = useState(0)
 
-  // Sync internal HTML with incoming value prop if not currently focused
+  const updateStats = useCallback((html) => {
+    const text = stripHtmlToText(html || '')
+    setCharCount(text.length)
+    const words = text ? text.split(/\s+/).length : 0
+    setWordCount(words)
+  }, [])
+
+  // Sync internal HTML with incoming value prop when changed externally or switching tabs
   useEffect(() => {
-    if (editorRef.current) {
-      if (editorRef.current.innerHTML !== (value || '')) {
-        editorRef.current.innerHTML = value || ''
+    const incoming = value || ''
+    if (activeTab === 'html' && incoming === lastEmittedRef.current) {
+      return
+    }
+    const sanitized = sanitizeEditorHtml(incoming, { preserveRichStyles })
+    if (editorRef.current && (document.activeElement !== editorRef.current || incoming !== lastEmittedRef.current)) {
+      if (editorRef.current.innerHTML !== sanitized) {
+        editorRef.current.innerHTML = sanitized
       }
     }
-    setHtmlCode(value || '')
-    updateStats(value || '')
-  }, [value])
-
-  const updateStats = (html) => {
-    const tmp = document.createElement('div')
-    tmp.innerHTML = html || ''
-    const text = tmp.textContent || tmp.innerText || ''
-    setCharCount(text.length)
-    const words = text.trim() ? text.trim().split(/\s+/).length : 0
-    setWordCount(words)
-  }
+    lastEmittedRef.current = incoming
+    setHtmlCode(sanitized)
+    updateStats(sanitized)
+  }, [value, activeTab, preserveRichStyles, updateStats])
 
   const handleContentChange = useCallback(() => {
     if (!editorRef.current) return
-    const newHtml = editorRef.current.innerHTML
-    setHtmlCode(newHtml)
-    updateStats(newHtml)
-    if (onChange) {
-      onChange(newHtml)
+    const rawHtml = editorRef.current.innerHTML
+    const sanitized = sanitizeEditorHtml(rawHtml, { preserveRichStyles })
+    if (document.activeElement !== editorRef.current && editorRef.current.innerHTML !== sanitized) {
+      editorRef.current.innerHTML = sanitized
     }
-  }, [onChange])
+    lastEmittedRef.current = sanitized
+    setHtmlCode(sanitized)
+    updateStats(sanitized)
+    if (onChange) {
+      onChange(sanitized)
+    }
+  }, [onChange, preserveRichStyles, updateStats])
+
+  // Sanitize pasted HTML/text (strips id, dir, data-path-to-node, data-index-in-node, data-*, scripts)
+  const handlePaste = useCallback((e) => {
+    const clipboardHtml = e.clipboardData?.getData('text/html') || ''
+    const clipboardText = e.clipboardData?.getData('text/plain') || ''
+    const hasMarkupInPlain = /<\/?(?:p|br|b|strong|i|em|ul|ol|li|h[1-6]|div|span|blockquote|a)\b[^>]*>/i.test(clipboardText) ||
+      /&lt;\/?(?:p|br|b|strong|i|em|ul|ol|li|h[1-6]|div|span|blockquote|a)\b/i.test(clipboardText)
+
+    const source = clipboardHtml || (hasMarkupInPlain || clipboardText.includes('\n') ? clipboardText : '')
+    if (!source) return
+
+    e.preventDefault()
+    const cleanHtml = sanitizePastedHtml(source)
+    if (!cleanHtml) return
+
+    const inserted = typeof document.execCommand === 'function' && document.execCommand('insertHTML', false, cleanHtml)
+    if (!inserted && editorRef.current) {
+      const sel = window.getSelection()
+      if (sel && sel.rangeCount > 0) {
+        const range = sel.getRangeAt(0)
+        range.deleteContents()
+        const frag = range.createContextualFragment(cleanHtml)
+        range.insertNode(frag)
+        range.collapse(false)
+      } else {
+        editorRef.current.innerHTML += cleanHtml
+      }
+    }
+    handleContentChange()
+  }, [handleContentChange])
 
   // Save selection before opening modal dialogs
   const saveSelection = () => {
@@ -328,10 +374,11 @@ export default function RichTextEditor({
   // Switch to HTML mode handler
   const handleRawHtmlChange = (e) => {
     const val = e.target.value
+    lastEmittedRef.current = val
     setHtmlCode(val)
     updateStats(val)
     if (onChange) {
-      onChange(val)
+      onChange(sanitizeEditorHtml(val, { preserveRichStyles }))
     }
   }
 
@@ -757,6 +804,7 @@ export default function RichTextEditor({
           data-placeholder={placeholder}
           onInput={handleContentChange}
           onBlur={handleContentChange}
+          onPaste={handlePaste}
           onKeyDown={handleKeyDown}
           style={{ minHeight }}
           spellCheck
@@ -772,7 +820,11 @@ export default function RichTextEditor({
           </div>
           <div
             className="customer-blog-render"
-            dangerouslySetInnerHTML={{ __html: htmlCode || `<p style="color: #94a3b8; font-style: italic;">No content yet. Type in the Visual Editor tab to see the live customer preview.</p>` }}
+            dangerouslySetInnerHTML={{
+              __html:
+                sanitizeEditorHtml(htmlCode, { preserveRichStyles }) ||
+                `<p style="color: #94a3b8; font-style: italic;">No content yet. Type in the Visual Editor tab to see the live customer preview.</p>`
+            }}
           />
         </div>
       )}
