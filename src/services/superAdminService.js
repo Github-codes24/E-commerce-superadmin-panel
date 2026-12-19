@@ -1902,6 +1902,24 @@ export const deleteOfferCoupon = async (id, typeOrParams = 'OFFER') => {
 export const deleteOffer = (id) => deleteOfferCoupon(id, 'OFFER');
 export const deleteCoupon = (id) => deleteOfferCoupon(id, 'COUPON');
 
+// 55a. Generate Unique Coupon Code (POST /api/super-admin/offers-coupons/coupons/generate-code)
+export const generateCouponCode = async (data = {}) => {
+  const response = await api.post('/super-admin/offers-coupons/coupons/generate-code', data);
+  return response.data;
+};
+
+// 55c. Get Coupon Analytics (GET /api/super-admin/offers-coupons/coupons/analytics)
+export const getCouponAnalytics = async (params = {}) => {
+  const response = await api.get('/super-admin/offers-coupons/coupons/analytics', { params });
+  return response.data;
+};
+
+// 55d. Get Coupon Redemptions (GET /api/super-admin/offers-coupons/coupons/redemptions?page=1&limit=20)
+export const getCouponRedemptions = async (params = { page: 1, limit: 20 }) => {
+  const response = await api.get('/super-admin/offers-coupons/coupons/redemptions', { params });
+  return response.data;
+};
+
 // 55b. Get Limited Time Deals (GET /api/customer/products/limited-time-deals)
 export const getLimitedTimeDeals = async (params = {}) => {
   const response = await api.get('/customer/products/limited-time-deals', { params });

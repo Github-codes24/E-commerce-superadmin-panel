@@ -798,6 +798,11 @@
   cursor: pointer;
 }
 
+.cm-generate-btn:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
 .cm-upload-dropzone {
   height: 82px;
   border: 1.5px dashed var(--primary-light, #d8c2ff);

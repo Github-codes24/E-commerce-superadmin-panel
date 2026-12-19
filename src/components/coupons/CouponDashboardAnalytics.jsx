@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react'
+import React, { useMemo } from 'react'
 import {
   Ticket,
   CheckCircle2,
@@ -11,6 +11,8 @@ import {
   Activity,
   BarChart3,
   Calendar,
+  RotateCw,
+  AlertCircle,
 } from 'lucide-react'
 import {
   MONTHLY_USAGE_SAMPLE_SERIES,
@@ -27,12 +29,18 @@ function CouponDashboardAnalytics({
   coupons = [],
   redemptions = [],
   activities = [],
+  analyticsData = null,
+  analyticsLoading = false,
+  analyticsError = '',
+  datePreset = '30d',
+  customStart = '',
+  customEnd = '',
+  onDateFilterChange,
+  onRefreshAnalytics,
   onViewCoupon,
   onCreateCoupon,
 }) {
-  const [datePreset, setDatePreset] = useState('30d')
-  const [customStart, setCustomStart] = useState('')
-  const [customEnd, setCustomEnd] = useState('')
+  const apiSummary = analyticsData?.summary || null
 
   const lifecycleCounts = useMemo(() => {
     let active = 0
@@ -44,8 +52,13 @@ function CouponDashboardAnalytics({
       else if (st === 'Scheduled') scheduled++
       else if (st === 'Expired') expired++
     })
-    return { total: coupons.length, active, scheduled, expired }
-  }, [coupons])
+    return {
+      total: apiSummary?.totalCoupons ?? coupons.length,
+      active: apiSummary?.activeCoupons ?? active,
+      scheduled: apiSummary?.scheduledCoupons ?? scheduled,
+      expired: apiSummary?.expiredCoupons ?? expired,
+    }
+  }, [coupons, apiSummary])
 
   const filteredRedemptions = useMemo(() => {
     const now = new Date()
@@ -75,28 +88,31 @@ function CouponDashboardAnalytics({
   const metrics = useMemo(() => {
     const sampleRedeemCount = filteredRedemptions.length
     const liveUsedSum = coupons.reduce((acc, c) => acc + Number(c.usedCount || 0), 0)
-    const totalRedemptions = Math.max(liveUsedSum, sampleRedeemCount)
-    const totalDiscountGiven =
+    const fallbackRedemptions = Math.max(liveUsedSum, sampleRedeemCount)
+    const fallbackDiscountGiven =
       coupons.reduce((acc, c) => acc + Number(c.totalDiscountGiven || 0), 0) ||
       filteredRedemptions.reduce((acc, r) => acc + Number(r.discountAmount || 0), 0)
-    const couponOrderRevenue = filteredRedemptions.reduce((acc, r) => acc + Number(r.finalAmount || 0), 0)
-    const uniqueCustomers = new Set(filteredRedemptions.map((r) => r.customerEmail || r.customerName)).size
-    const avgOrderValue = sampleRedeemCount > 0 ? Math.round(couponOrderRevenue / sampleRedeemCount) : 0
-    const redemptionRate = lifecycleCounts.total > 0
-      ? Math.min(98, Math.round((totalRedemptions / Math.max(lifecycleCounts.total * 20, 1)) * 100))
+    const fallbackRevenue = filteredRedemptions.reduce((acc, r) => acc + Number(r.finalAmount || 0), 0)
+    const fallbackUniqueCustomers = new Set(filteredRedemptions.map((r) => r.customerEmail || r.customerName)).size
+    const fallbackAov = sampleRedeemCount > 0 ? Math.round(fallbackRevenue / sampleRedeemCount) : 0
+    const fallbackRate = lifecycleCounts.total > 0
+      ? Math.min(98, Math.round((fallbackRedemptions / Math.max(lifecycleCounts.total * 20, 1)) * 100))
       : 0
 
     return {
-      totalRedemptions,
-      totalDiscountGiven,
-      couponOrderRevenue,
-      uniqueCustomers,
-      avgOrderValue,
-      redemptionRate,
+      totalRedemptions: apiSummary?.totalRedemptions ?? fallbackRedemptions,
+      totalDiscountGiven: apiSummary?.totalDiscountGiven ?? fallbackDiscountGiven,
+      couponOrderRevenue: apiSummary?.couponOrderRevenue ?? fallbackRevenue,
+      uniqueCustomers: apiSummary?.uniqueCustomers ?? fallbackUniqueCustomers,
+      avgOrderValue: apiSummary?.averageOrderValue ?? fallbackAov,
+      redemptionRate: apiSummary?.redemptionRate ?? fallbackRate,
     }
-  }, [coupons, filteredRedemptions, lifecycleCounts.total])
+  }, [coupons, filteredRedemptions, lifecycleCounts.total, apiSummary])
 
   const rankedCoupons = useMemo(() => {
+    if (Array.isArray(analyticsData?.topCoupons) && analyticsData.topCoupons.length > 0) {
+      return analyticsData.topCoupons
+    }
     return coupons
       .map((c) => {
         const matches = filteredRedemptions.filter(
@@ -107,20 +123,63 @@ function CouponDashboardAnalytics({
         return { ...c, computedUses: uses, computedDiscount: discount }
       })
       .sort((a, b) => b.computedUses - a.computedUses)
-  }, [coupons, filteredRedemptions])
+  }, [coupons, filteredRedemptions, analyticsData])
 
-  const maxMonthlyRedemptions = Math.max(...MONTHLY_USAGE_SAMPLE_SERIES.map((m) => m.redemptions), 1)
-  const maxMonthlyDiscount = Math.max(...MONTHLY_USAGE_SAMPLE_SERIES.map((m) => m.discountGiven), 1)
+  const lowestPerformingCoupons = useMemo(() => {
+    if (Array.isArray(analyticsData?.lowestCoupons) && analyticsData.lowestCoupons.length > 0) {
+      return analyticsData.lowestCoupons
+    }
+    if (rankedCoupons.length <= 2) return []
+    return rankedCoupons.slice(-2).reverse()
+  }, [analyticsData, rankedCoupons])
+
+  const hasLiveChartSeries = Boolean(Array.isArray(analyticsData?.monthlySeries) && analyticsData.monthlySeries.length > 0)
+  const monthlySeries = hasLiveChartSeries ? analyticsData.monthlySeries : MONTHLY_USAGE_SAMPLE_SERIES
+  const maxMonthlyRedemptions = Math.max(...monthlySeries.map((m) => m.redemptions), 1)
+  const maxMonthlyDiscount = Math.max(...monthlySeries.map((m) => m.discountGiven), 1)
+
+  const timelineActivities = useMemo(() => {
+    if (Array.isArray(analyticsData?.recentActivities) && analyticsData.recentActivities.length > 0) {
+      return analyticsData.recentActivities
+    }
+    return activities
+  }, [analyticsData, activities])
 
   return (
     <div className="cm-dashboard-wrap">
-      {/* Data Source Transparency Banner */}
-      <div className="cm-sample-notice">
-        <BarChart3 size={16} />
-        <span>
-          <strong>Data Transparency:</strong> Coupon counts ({lifecycleCounts.total}) come from live backend APIs; monthly chart trends and order-level redemption metrics below use simulated sample analytics where dedicated reporting endpoints are not yet mounted.
-        </span>
+      {/* Live API Status / Data Transparency Banner */}
+      <div className="cm-sample-notice" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flex: 1 }}>
+          <BarChart3 size={16} />
+          <span>
+            <strong>{analyticsData ? 'Live Analytics Connected:' : 'Data Transparency:'}</strong>{' '}
+            {analyticsData
+              ? (hasLiveChartSeries
+                  ? 'KPIs, charts, and top/lowest coupon metrics are loaded from the live Coupon Analytics API.'
+                  : 'KPI summaries come from the live Coupon Analytics API; monthly chart bars fall back to sample series where trend points are omitted.')
+              : `Coupon counts (${lifecycleCounts.total}) come from live backend APIs; monthly chart trends and order-level redemption metrics fall back cleanly when analytics data is unavailable.`}
+          </span>
+        </div>
+        {onRefreshAnalytics && (
+          <button
+            type="button"
+            className="cm-btn-outline"
+            style={{ height: '30px', padding: '0 10px', fontSize: '12px' }}
+            onClick={onRefreshAnalytics}
+            disabled={analyticsLoading}
+          >
+            <RotateCw size={13} className={analyticsLoading ? 'btn-spinner' : ''} />
+            <span>{analyticsLoading ? 'Refreshing...' : 'Refresh Analytics'}</span>
+          </button>
+        )}
       </div>
+
+      {analyticsError && (
+        <div className="cm-error-banner" role="alert">
+          <AlertCircle size={16} />
+          <span>{analyticsError}</span>
+        </div>
+      )}
 
       {/* Analytics Date Filters */}
       {mode === 'analytics' && (
@@ -137,7 +196,7 @@ function CouponDashboardAnalytics({
                 key={p.id}
                 type="button"
                 className={`cm-filter-pill ${datePreset === p.id ? 'active' : ''}`}
-                onClick={() => setDatePreset(p.id)}
+                onClick={() => onDateFilterChange?.({ datePreset: p.id })}
               >
                 <Calendar size={13} /> {p.label}
               </button>
@@ -145,9 +204,19 @@ function CouponDashboardAnalytics({
           </div>
           {datePreset === 'custom' && (
             <div className="cm-custom-dates-row">
-              <input type="date" className="cm-input" value={customStart} onChange={(e) => setCustomStart(e.target.value)} />
+              <input
+                type="date"
+                className="cm-input"
+                value={customStart}
+                onChange={(e) => onDateFilterChange?.({ startDate: e.target.value })}
+              />
               <span>to</span>
-              <input type="date" className="cm-input" value={customEnd} onChange={(e) => setCustomEnd(e.target.value)} />
+              <input
+                type="date"
+                className="cm-input"
+                value={customEnd}
+                onChange={(e) => onDateFilterChange?.({ endDate: e.target.value })}
+              />
             </div>
           )}
         </div>
@@ -179,7 +248,7 @@ function CouponDashboardAnalytics({
           <div className="cm-kpi-card">
             <div className="cm-kpi-top"><Users size={17} /><span>Total Redemptions</span></div>
             <strong>{metrics.totalRedemptions.toLocaleString('en-IN')}</strong>
-            <small>Sample + live usage</small>
+            <small>{apiSummary?.totalRedemptions !== null && apiSummary?.totalRedemptions !== undefined ? 'Live usage total' : 'Sample + live usage'}</small>
           </div>
           <div className="cm-kpi-card">
             <div className="cm-kpi-top"><DollarSign size={17} /><span>Total Discount Given</span></div>
@@ -227,12 +296,12 @@ function CouponDashboardAnalytics({
         <div className="cm-info-card">
           <div className="cm-card-toolbar">
             <div>
-              <h3>Monthly Coupon Usage Trend (Sample Series)</h3>
-              <p>Redemptions across the past 6 months</p>
+              <h3>Monthly Coupon Usage Trend {hasLiveChartSeries ? '' : '(Sample Series)'}</h3>
+              <p>Redemptions across recent periods</p>
             </div>
           </div>
           <div className="cm-bar-chart">
-            {MONTHLY_USAGE_SAMPLE_SERIES.map((m) => (
+            {monthlySeries.map((m) => (
               <div key={m.month} className="cm-bar-col">
                 <div className="cm-bar-track">
                   <div
@@ -252,12 +321,12 @@ function CouponDashboardAnalytics({
         <div className="cm-info-card">
           <div className="cm-card-toolbar">
             <div>
-              <h3>Discount Expenditure Chart (Sample Series)</h3>
+              <h3>Discount Expenditure Chart {hasLiveChartSeries ? '' : '(Sample Series)'}</h3>
               <p>Monthly promotional expenditure (₹)</p>
             </div>
           </div>
           <div className="cm-bar-chart">
-            {MONTHLY_USAGE_SAMPLE_SERIES.map((m) => (
+            {monthlySeries.map((m) => (
               <div key={m.month} className="cm-bar-col">
                 <div className="cm-bar-track">
                   <div
@@ -265,7 +334,7 @@ function CouponDashboardAnalytics({
                     style={{ height: `${Math.round((m.discountGiven / maxMonthlyDiscount) * 100)}%` }}
                     title={`${m.month}: ₹${m.discountGiven.toLocaleString('en-IN')}`}
                   >
-                    <span>₹{Math.round(m.discountGiven / 1000)}k</span>
+                    <span>{m.discountGiven >= 1000 ? `₹${Math.round(m.discountGiven / 1000)}k` : `₹${m.discountGiven}`}</span>
                   </div>
                 </div>
                 <label>{m.month}</label>
@@ -314,13 +383,13 @@ function CouponDashboardAnalytics({
             </div>
           )}
 
-          {mode === 'analytics' && rankedCoupons.length > 2 && (
+          {mode === 'analytics' && lowestPerformingCoupons.length > 0 && (
             <div style={{ marginTop: '16px', paddingTop: '14px', borderTop: '1px solid var(--border-light)' }}>
               <h4 style={{ margin: '0 0 8px 0', fontSize: '13px', color: 'var(--text-muted)' }}>
                 Lowest Performing Coupons
               </h4>
               <div className="cm-top-list">
-                {rankedCoupons.slice(-2).reverse().map((c) => (
+                {lowestPerformingCoupons.map((c) => (
                   <div key={c.id} className="cm-top-row low">
                     <div>
                       <button type="button" className="cm-link-title" onClick={() => onViewCoupon && onViewCoupon(c)}>
@@ -348,7 +417,7 @@ function CouponDashboardAnalytics({
           </div>
 
           <div className="cm-activity-timeline">
-            {activities.slice(0, 6).map((act) => (
+            {timelineActivities.slice(0, 6).map((act) => (
               <div key={act.id} className="cm-activity-item">
                 <span className={`cm-activity-dot ${act.tone || 'purple'}`} />
                 <div className="cm-activity-content">

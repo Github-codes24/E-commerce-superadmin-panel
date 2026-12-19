@@ -1,20 +1,37 @@
 import React, { useState, useMemo } from 'react'
-import { Search, Download, History } from 'lucide-react'
+import { Search, Download, History, RotateCw, Loader2, AlertCircle } from 'lucide-react'
 import TablePagination from '../TablePagination'
 import { exportRowsToCsv } from '../../utils/couponRules'
 
 /**
  * Dedicated Redemption History table showing all 10 required columns,
- * search, coupon/status/date filters, pagination, and CSV export.
+ * search, coupon/status/date filters, server/client pagination, and CSV export.
  */
-function CouponRedemptionHistory({ redemptions = [], coupons = [] }) {
+function CouponRedemptionHistory({
+  redemptions = [],
+  coupons = [],
+  loading = false,
+  error = '',
+  hasLiveRedemptions = false,
+  pagination = null,
+  currentPage: controlledPage,
+  itemsPerPage: controlledLimit,
+  onPageChange,
+  onItemsPerPageChange,
+  onRefresh,
+}) {
   const [search, setSearch] = useState('')
   const [couponFilter, setCouponFilter] = useState('')
   const [statusFilter, setStatusFilter] = useState('')
   const [startDate, setStartDate] = useState('')
   const [endDate, setEndDate] = useState('')
-  const [currentPage, setCurrentPage] = useState(1)
-  const [itemsPerPage, setItemsPerPage] = useState(10)
+  const [localPage, setLocalPage] = useState(1)
+  const [localLimit, setLocalLimit] = useState(20)
+
+  const activePage = controlledPage ?? localPage
+  const activeLimit = controlledLimit ?? localLimit
+  const setPage = onPageChange || setLocalPage
+  const setLimit = onItemsPerPageChange || setLocalLimit
 
   const couponCodes = useMemo(() => {
     const set = new Set([
@@ -49,10 +66,14 @@ function CouponRedemptionHistory({ redemptions = [], coupons = [] }) {
     })
   }, [redemptions, search, couponFilter, statusFilter, startDate, endDate])
 
-  const totalItems = filtered.length
-  const totalPages = Math.max(1, Math.ceil(totalItems / itemsPerPage))
-  const safePage = Math.min(currentPage, totalPages)
-  const paginated = filtered.slice((safePage - 1) * itemsPerPage, safePage * itemsPerPage)
+  const hasLocalFilter = Boolean(search.trim() || couponFilter || statusFilter || startDate || endDate)
+  const useServerPaging = Boolean(pagination?.hasServerPagination && !hasLocalFilter)
+  const totalItems = useServerPaging ? pagination.total : filtered.length
+  const totalPages = useServerPaging ? pagination.totalPages : Math.max(1, Math.ceil(totalItems / activeLimit))
+  const safePage = Math.min(activePage, totalPages)
+  const paginated = useServerPaging && filtered.length <= activeLimit
+    ? filtered
+    : filtered.slice((safePage - 1) * activeLimit, safePage * activeLimit)
 
   const handleExport = () => {
     exportRowsToCsv(
@@ -86,12 +107,35 @@ function CouponRedemptionHistory({ redemptions = [], coupons = [] }) {
 
   return (
     <div className="cm-info-card">
-      <div className="cm-sample-notice" style={{ marginBottom: '16px' }}>
-        <History size={15} />
-        <span>
-          Redemption History displays order-level discount settlements (sample entries shown when dedicated backend redemption logs are unavailable).
-        </span>
+      <div className="cm-sample-notice" style={{ marginBottom: '16px', justifyContent: 'space-between', flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flex: 1 }}>
+          <History size={15} />
+          <span>
+            {hasLiveRedemptions
+              ? 'Live Redemption History loaded from backend order settlements.'
+              : 'Redemption History displays order-level discount settlements (sample fallback shown when backend redemption logs are unavailable).'}
+          </span>
+        </div>
+        {onRefresh && (
+          <button
+            type="button"
+            className="cm-btn-outline"
+            style={{ height: '30px', padding: '0 10px', fontSize: '12px' }}
+            onClick={onRefresh}
+            disabled={loading}
+          >
+            <RotateCw size={13} className={loading ? 'btn-spinner' : ''} />
+            <span>{loading ? 'Refreshing...' : 'Refresh'}</span>
+          </button>
+        )}
       </div>
+
+      {error && (
+        <div className="cm-error-banner" style={{ marginBottom: '14px' }} role="alert">
+          <AlertCircle size={16} />
+          <span>{error}</span>
+        </div>
+      )}
 
       <div className="cm-filters-toolbar">
         <div className="table-search-wrapper" style={{ width: '260px' }}>
@@ -100,7 +144,7 @@ function CouponRedemptionHistory({ redemptions = [], coupons = [] }) {
             type="text"
             placeholder="Search order, customer, code..."
             value={search}
-            onChange={(e) => { setSearch(e.target.value); setCurrentPage(1) }}
+            onChange={(e) => { setSearch(e.target.value); setPage(1) }}
           />
         </div>
 
@@ -108,7 +152,7 @@ function CouponRedemptionHistory({ redemptions = [], coupons = [] }) {
           <select
             className="status-select"
             value={couponFilter}
-            onChange={(e) => { setCouponFilter(e.target.value); setCurrentPage(1) }}
+            onChange={(e) => { setCouponFilter(e.target.value); setPage(1) }}
           >
             <option value="">All Coupons</option>
             {couponCodes.map((code) => (
@@ -119,12 +163,13 @@ function CouponRedemptionHistory({ redemptions = [], coupons = [] }) {
           <select
             className="status-select"
             value={statusFilter}
-            onChange={(e) => { setStatusFilter(e.target.value); setCurrentPage(1) }}
+            onChange={(e) => { setStatusFilter(e.target.value); setPage(1) }}
           >
             <option value="">All Order Status</option>
             <option value="Delivered">Delivered</option>
             <option value="Shipped">Shipped</option>
             <option value="Processing">Processing</option>
+            <option value="Confirmed">Confirmed</option>
             <option value="Cancelled">Cancelled</option>
           </select>
 
@@ -133,14 +178,14 @@ function CouponRedemptionHistory({ redemptions = [], coupons = [] }) {
             className="cm-date-mini"
             aria-label="From date"
             value={startDate}
-            onChange={(e) => { setStartDate(e.target.value); setCurrentPage(1) }}
+            onChange={(e) => { setStartDate(e.target.value); setPage(1) }}
           />
           <input
             type="date"
             className="cm-date-mini"
             aria-label="To date"
             value={endDate}
-            onChange={(e) => { setEndDate(e.target.value); setCurrentPage(1) }}
+            onChange={(e) => { setEndDate(e.target.value); setPage(1) }}
           />
 
           <button type="button" className="cm-btn-outline" onClick={handleExport}>
@@ -166,10 +211,17 @@ function CouponRedemptionHistory({ redemptions = [], coupons = [] }) {
             </tr>
           </thead>
           <tbody>
-            {paginated.length === 0 ? (
+            {loading ? (
               <tr>
                 <td colSpan="10" style={{ textAlign: 'center', padding: '36px', color: 'var(--text-muted)' }}>
-                  No coupon redemption records match your filters.
+                  <Loader2 className="btn-spinner" size={18} style={{ color: 'var(--primary-color)', marginRight: '8px', verticalAlign: 'middle' }} />
+                  Loading redemption history...
+                </td>
+              </tr>
+            ) : paginated.length === 0 ? (
+              <tr>
+                <td colSpan="10" style={{ textAlign: 'center', padding: '36px', color: 'var(--text-muted)' }}>
+                  No coupon redemption records found.
                 </td>
               </tr>
             ) : (
@@ -200,9 +252,10 @@ function CouponRedemptionHistory({ redemptions = [], coupons = [] }) {
         currentPage={safePage}
         totalPages={totalPages}
         totalItems={totalItems}
-        itemsPerPage={itemsPerPage}
-        onPageChange={setCurrentPage}
-        onItemsPerPageChange={(next) => { setItemsPerPage(next); setCurrentPage(1) }}
+        itemsPerPage={activeLimit}
+        loading={loading}
+        onPageChange={setPage}
+        onItemsPerPageChange={(next) => { setLimit(next); setPage(1) }}
         itemLabel="Redemptions"
       />
     </div>
