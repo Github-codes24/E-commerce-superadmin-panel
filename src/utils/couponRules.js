@@ -1,5 +1,6 @@
 // Pure business rules, validation, lifecycle status resolution, multi-vendor settlement math,
 // and clearly-labeled sample datasets for Coupon Management.
+import { isValidDiscountPercentage } from './discountValidation.js'
 
 export const DISCOUNT_TYPES = [
   { value: 'PERCENTAGE', label: 'Percentage Discount' },
@@ -96,7 +97,7 @@ export const DEFAULT_COUPON_FORM = {
 
   // Section B: Discount Configuration
   discountType: 'PERCENTAGE',
-  discountValue: '15',
+  discountValue: '',
   maxDiscountAmount: '500',
   currency: 'INR',
   freeShippingEligibility: 'ALL_ELIGIBLE',
@@ -128,7 +129,7 @@ export const DEFAULT_COUPON_FORM = {
   vendorSettlementMode: 'PROPORTIONAL_ELIGIBLE', // or 'PLATFORM_ABSORBED'
 
   // Section E: Customer Eligibility
-  customerEligibility: 'ALL', // ALL | NEW | EXISTING | SELECTED_CUSTOMERS | SELECTED_GROUPS
+  customerEligibility: 'ALL_CUSTOMERS',
   selectedCustomerIds: [],
   selectedCustomerGroups: [],
   firstOrderOnly: false,
@@ -163,6 +164,38 @@ export const DEFAULT_COUPON_FORM = {
   showInCustomerWallet: true,
   allowManualEntry: true,
   enableAutoApply: false,
+}
+
+export const normalizeCustomerEligibility = (value) => {
+  const eligibility = String(value || '').trim()
+  return !eligibility || eligibility === 'ALL' ? 'ALL_CUSTOMERS' : eligibility
+}
+
+export const resolveCouponUsageLimit = (coupon = {}, extendedConfig = {}) =>
+  coupon.usageLimit ??
+  coupon.totalUsageLimit ??
+  extendedConfig.usageLimit ??
+  extendedConfig.totalUsageLimit ??
+  ''
+
+export const isValidCouponUsageLimit = (value) => {
+  if (value === '' || value === null || value === undefined) return false
+  const usageLimit = Number(value)
+  return Number.isInteger(usageLimit) && usageLimit >= 1
+}
+
+export const buildCouponUsageLimitPayload = (form) => ({
+  usageLimit: Number(form.totalUsageLimit ?? form.usageLimit),
+})
+
+export const buildCouponCustomerPayload = (form) => {
+  const customerEligibility = normalizeCustomerEligibility(form.customerEligibility)
+  return {
+    customerEligibility,
+    customerIds: customerEligibility === 'SELECTED_CUSTOMERS' && Array.isArray(form.selectedCustomerIds)
+      ? form.selectedCustomerIds
+      : [],
+  }
 }
 
 export const generateUniqueCouponCode = (existingCodes = [], prefix = 'SN4U') => {
@@ -263,11 +296,14 @@ export const validateCouponForm = (form, existingCoupons = [], editingId = null)
     errors.title = 'Coupon title must be at least 3 characters.'
   }
 
-  const dType = form.discountType || 'PERCENTAGE'
+  if (!String(form.customerEligibility || '').trim()) {
+    errors.customerEligibility = 'Select an eligible customer segment.'
+  }
+
+  const dType = String(form.discountType || 'PERCENTAGE').trim().toUpperCase()
   if (dType === 'PERCENTAGE') {
-    const pct = Number(form.discountValue)
-    if (!Number.isFinite(pct) || pct <= 0 || pct > 100) {
-      errors.discountValue = 'Enter a discount percentage between 1 and 100.'
+    if (!isValidDiscountPercentage(form.discountValue)) {
+      errors.discountValue = 'Percentage must be greater than zero and at most 100.'
     }
     if (form.maxDiscountAmount !== '' && Number(form.maxDiscountAmount) < 0) {
       errors.maxDiscountAmount = 'Maximum discount amount cannot be negative.'
@@ -311,8 +347,8 @@ export const validateCouponForm = (form, existingCoupons = [], editingId = null)
     errors.selectedCustomerGroups = 'Select at least one customer group.'
   }
 
-  if (form.totalUsageLimit !== '' && Number(form.totalUsageLimit) < 1) {
-    errors.totalUsageLimit = 'Total usage limit must be at least 1.'
+  if (!isValidCouponUsageLimit(form.totalUsageLimit ?? form.usageLimit)) {
+    errors.totalUsageLimit = 'Usage limit must be a whole number of at least 1.'
   }
   if (form.usageLimitPerCustomer !== '' && Number(form.usageLimitPerCustomer) < 1) {
     errors.usageLimitPerCustomer = 'Per-customer usage limit must be at least 1.'

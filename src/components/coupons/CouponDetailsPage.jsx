@@ -277,7 +277,7 @@ function CouponDetailsPage({
                 </div>
                 <div>
                   <dt>Customer Segment</dt>
-                  <dd>{coupon.customerEligibility || 'ALL'} {coupon.firstOrderOnly ? '(First Order Only)' : ''}</dd>
+                  <dd>{coupon.customerEligibility || 'ALL_CUSTOMERS'} {coupon.firstOrderOnly ? '(First Order Only)' : ''}</dd>
                 </div>
                 <div>
                   <dt>Display Surfaces</dt>
@@ -375,7 +375,7 @@ function CouponDetailsPage({
               <div>
                 <h3>Eligible Customers & Segments</h3>
                 <p>
-                  Segment: <strong>{coupon.customerEligibility || 'ALL'}</strong>
+                  Segment: <strong>{coupon.customerEligibility || 'ALL_CUSTOMERS'}</strong>
                   {coupon.selectedCustomerGroups?.length > 0 && (
                     <> • Groups: {coupon.selectedCustomerGroups.map((gid) => CUSTOMER_GROUPS.find((g) => g.id === gid)?.name || gid).join(', ')}</>
                   )}

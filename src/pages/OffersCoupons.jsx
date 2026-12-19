@@ -26,6 +26,15 @@ import RichTextEditor from '../components/RichTextEditor'
 import TablePagination from '../components/TablePagination'
 import BulkDeleteBar from '../components/BulkDeleteBar'
 import CouponManagementWorkspace from '../components/coupons/CouponManagementWorkspace'
+import { DISCOUNT_PERCENTAGE_ERROR, isPercentageDiscountType, isValidDiscountPercentage } from '../utils/discountValidation'
+import {
+  buildCouponCustomerPayload,
+  buildCouponUsageLimitPayload,
+  DEFAULT_COUPON_FORM,
+  isValidCouponUsageLimit,
+  normalizeCustomerEligibility,
+  resolveCouponUsageLimit,
+} from '../utils/couponRules'
 import './OffersCoupons.css'
 
 const INITIAL_COUPONS = [
@@ -823,6 +832,8 @@ function OffersCoupons({ defaultTab = 'Offers' }) {
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [editLoading, setEditLoading] = useState(false)
   const [formError, setFormError] = useState(null)
+  const [discountPercentageError, setDiscountPercentageError] = useState('')
+  const [usageLimitError, setUsageLimitError] = useState('')
   const [isExclusiveError, setIsExclusiveError] = useState('')
   const [generatingModalCode, setGeneratingModalCode] = useState(false)
   const [descriptionError, setDescriptionError] = useState('')
@@ -908,7 +919,8 @@ function OffersCoupons({ defaultTab = 'Offers' }) {
       }
 
       const mappedOffers = rawOffers.map((item, index) => {
-        const parsedDisc = typeof item.discount === 'number' ? item.discount : parseFloat(item.discount)
+        const rawOfferDiscount = item.discountPercentage ?? item.discount
+        const parsedDisc = typeof rawOfferDiscount === 'number' ? rawOfferDiscount : parseFloat(rawOfferDiscount)
         const discountNum = Number.isNaN(parsedDisc) ? 0 : parsedDisc
         const offerTitle = item.offerName || item.title || item.name || 'Untitled Offer'
         return {
@@ -919,7 +931,7 @@ function OffersCoupons({ defaultTab = 'Offers' }) {
           offerName: item.offerName || offerTitle,
           subtitle: item.subtitle || 'Promo',
           isExclusive: isSpecialOfferItem(item),
-          value: item.value || (item.discount !== undefined ? (typeof item.discount === 'string' && !/^\d/.test(item.discount.trim()) ? item.discount : `${discountNum}% off`) : 'Special Offer'),
+          value: item.value || (rawOfferDiscount !== undefined ? (typeof rawOfferDiscount === 'string' && !/^\d/.test(rawOfferDiscount.trim()) ? rawOfferDiscount : `${discountNum}% off`) : 'Special Offer'),
           discount: discountNum,
           status: normalizeOfferStatus(item.status, 'Inactive'),
           location: item.location || 'Home',
@@ -937,7 +949,7 @@ function OffersCoupons({ defaultTab = 'Offers' }) {
       setOffersList(mappedOffers)
 
       const mappedCoupons = rawCoupons.map((item, index) => {
-        const rawDiscountVal = item.discountValue ?? item.discount
+        const rawDiscountVal = item.discountPercentage ?? item.discountValue ?? item.discount
         let formattedDiscount = '0%'
         if (rawDiscountVal !== undefined && rawDiscountVal !== null) {
           if (typeof rawDiscountVal === 'string' && !/^\d+(\.\d+)?$/.test(rawDiscountVal.trim())) {
@@ -1077,6 +1089,11 @@ function OffersCoupons({ defaultTab = 'Offers' }) {
     imageFile: null,
     code: '',
     discount: '',
+    discountPercentage: '',
+    discountType: 'Percentage',
+    customerEligibility: 'ALL_CUSTOMERS',
+    selectedCustomerIds: [],
+    usageLimit: String(DEFAULT_COUPON_FORM.totalUsageLimit),
     status: 'Active',
     isExclusive: activeTab === 'Exclusive Offers',
     applicableCategory: '',
@@ -1088,6 +1105,8 @@ function OffersCoupons({ defaultTab = 'Offers' }) {
     editFetchSeqRef.current += 1
     setEditLoading(false)
     setFormError(null)
+    setDiscountPercentageError('')
+    setUsageLimitError('')
     setIsExclusiveError('')
     setDescriptionError('')
     setApplicableCategoryError('')
@@ -1109,6 +1128,11 @@ function OffersCoupons({ defaultTab = 'Offers' }) {
       imageFile: null,
       code: '',
       discount: '',
+      discountPercentage: '',
+      discountType: 'Percentage',
+      customerEligibility: 'ALL_CUSTOMERS',
+      selectedCustomerIds: [],
+      usageLimit: String(DEFAULT_COUPON_FORM.totalUsageLimit),
       status: 'Active',
       isExclusive: false,
       applicableCategory: '',
@@ -1121,6 +1145,8 @@ function OffersCoupons({ defaultTab = 'Offers' }) {
   const handleOpenEdit = async (item, type) => {
     const seq = ++editFetchSeqRef.current
     setFormError(null)
+    setDiscountPercentageError('')
+    setUsageLimitError('')
     setIsExclusiveError('')
     setDescriptionError('')
     setApplicableCategoryError('')
@@ -1141,7 +1167,9 @@ function OffersCoupons({ defaultTab = 'Offers' }) {
         name: item.name || item.offerName || item.title || '',
         offerName: item.offerName || item.name || item.title || '',
         value: item.value || '',
-        discount: item.discount !== undefined ? item.discount : (item.value ? item.value.replace(/[^0-9.]/g, '') : ''),
+        discount: item.raw?.discountPercentage ?? item.discount ?? (item.value ? item.value.replace(/[^0-9.]/g, '') : ''),
+        discountPercentage: item.raw?.discountPercentage ?? item.discount ?? (item.value ? item.value.replace(/[^0-9.]/g, '') : ''),
+        discountType: item.raw?.discountType || item.discountType || 'Percentage',
         tags: Array.isArray(item.tags) ? item.tags.join(', ') : (item.tags || ''),
         startDate: formatDateInput(item.startDate, todayStr),
         endDate: formatDateInput(item.endDate, nextMonthStr),
@@ -1161,7 +1189,12 @@ function OffersCoupons({ defaultTab = 'Offers' }) {
         title: item.code || item.title || '',
         code: item.code || item.title || '',
         offerName: item.code || item.title || '',
-        discount: item.discount !== undefined ? (typeof item.discount === 'string' ? item.discount.replace(/[^0-9.]/g, '') : item.discount) : '',
+        discount: item.discountValue ?? item.discountPercentage ?? (typeof item.discount === 'string' ? item.discount.replace(/[^0-9.]/g, '') : item.discount ?? ''),
+        discountPercentage: item.discountPercentage ?? item.discountValue ?? (typeof item.discount === 'string' ? item.discount.replace(/[^0-9.]/g, '') : item.discount ?? ''),
+        discountType: item.discountType || item.raw?.discountType || 'Percentage',
+        customerEligibility: normalizeCustomerEligibility(item.raw?.customerEligibility ?? item.customerEligibility),
+        selectedCustomerIds: item.raw?.customerIds || item.customerIds || [],
+        usageLimit: String(resolveCouponUsageLimit(item.raw || item)),
         location: item.location || 'Home',
         startDate: formatDateInput(item.startDate, todayStr),
         endDate: formatDateInput(item.endDate, nextMonthStr),
@@ -1197,6 +1230,7 @@ function OffersCoupons({ defaultTab = 'Offers' }) {
               detail.categoryId !== undefined
             const detailCatVal = hasDetailCategoryInfo ? resolveOfferCategorySelection(detail) : ''
             const detailCatLabel = hasDetailCategoryInfo ? resolveOfferCategoryLabel(detail, offerCategoryNameMap) : ''
+            const detailDiscount = detail.discountPercentage ?? detail.discount
             setEditingOffer((prev) => (prev ? {
               ...prev,
               ...detail,
@@ -1214,7 +1248,9 @@ function OffersCoupons({ defaultTab = 'Offers' }) {
               name: detail.offerName || detail.title || detail.name || prev.name,
               offerName: detail.offerName || detail.title || detail.name || prev.offerName,
               value: detail.value !== undefined ? detail.value : prev.value,
-              discount: detail.discount !== undefined ? detail.discount : prev.discount,
+              discount: detailDiscount !== undefined ? detailDiscount : prev.discount,
+              discountPercentage: detailDiscount !== undefined ? detailDiscount : prev.discountPercentage,
+              discountType: detail.discountType || prev.discountType || 'Percentage',
               tags: Array.isArray(detail.tags) ? detail.tags.join(', ') : (detail.tags !== undefined ? detail.tags : prev.tags),
               startDate: formatDateInput(detail.startDate, prev.startDate),
               endDate: formatDateInput(detail.endDate, prev.endDate),
@@ -1228,7 +1264,7 @@ function OffersCoupons({ defaultTab = 'Offers' }) {
           } else {
             setFormData((prev) => {
               const cCode = detail.couponCode || detail.code || detail.title || prev.code
-              const cVal = detail.discountValue !== undefined ? detail.discountValue : detail.discount
+              const cVal = detail.discountPercentage ?? detail.discountValue ?? detail.discount
               return {
                 ...prev,
                 type: 'COUPON',
@@ -1236,6 +1272,11 @@ function OffersCoupons({ defaultTab = 'Offers' }) {
                 code: cCode,
                 offerName: cCode,
                 discount: cVal !== undefined ? (typeof cVal === 'string' ? cVal.replace(/[^0-9.]/g, '') : cVal) : prev.discount,
+                discountPercentage: cVal !== undefined ? (typeof cVal === 'string' ? cVal.replace(/[^0-9.]/g, '') : cVal) : prev.discountPercentage,
+                discountType: detail.discountType || prev.discountType || 'Percentage',
+                customerEligibility: normalizeCustomerEligibility(detail.customerEligibility ?? prev.customerEligibility),
+                selectedCustomerIds: Array.isArray(detail.customerIds) ? detail.customerIds : prev.selectedCustomerIds,
+                usageLimit: String(resolveCouponUsageLimit(detail, prev)),
                 location: detail.location || prev.location,
                 startDate: formatDateInput(detail.startDate, prev.startDate),
                 endDate: formatDateInput(detail.endDate, prev.endDate),
@@ -1262,6 +1303,8 @@ function OffersCoupons({ defaultTab = 'Offers' }) {
     if (isSubmitting || editLoading) return
     setIsSubmitting(true)
     setFormError(null)
+    setDiscountPercentageError('')
+    setUsageLimitError('')
     setIsExclusiveError('')
     setDescriptionError('')
     setApplicableCategoryError('')
@@ -1272,6 +1315,24 @@ function OffersCoupons({ defaultTab = 'Offers' }) {
 
     if (!itemTitle) {
       setFormError(`Please enter a ${isOffer ? 'Offer Title / Name' : 'Coupon Code / Title'}`)
+      setIsSubmitting(false)
+      return
+    }
+
+    const discountType = formData.discountType || 'Percentage'
+    const percentageDiscount = isPercentageDiscountType(discountType)
+    const discountPercentage = Number(formData.discountPercentage)
+    if (percentageDiscount && !isValidDiscountPercentage(formData.discountPercentage)) {
+      setDiscountPercentageError(DISCOUNT_PERCENTAGE_ERROR)
+      setFormError(DISCOUNT_PERCENTAGE_ERROR)
+      setIsSubmitting(false)
+      return
+    }
+
+    if (!isOffer && !isValidCouponUsageLimit(formData.usageLimit)) {
+      const message = 'Usage limit must be a whole number of at least 1.'
+      setUsageLimitError(message)
+      setFormError(message)
       setIsSubmitting(false)
       return
     }
@@ -1314,7 +1375,7 @@ function OffersCoupons({ defaultTab = 'Offers' }) {
     const rawDiscount = formData.discount !== '' && formData.discount !== undefined
       ? formData.discount
       : (formData.value ? formData.value.replace(/[^0-9.]/g, '') : '0')
-    const discountNum = parseFloat(rawDiscount) || 0
+    const discountNum = percentageDiscount ? discountPercentage : (parseFloat(rawDiscount) || 0)
 
     const todayStr = new Date().toISOString().split('T')[0]
     const nextMonthStr = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0]
@@ -1327,7 +1388,7 @@ function OffersCoupons({ defaultTab = 'Offers' }) {
     }
     const couponLocation = formData.location || 'Home'
     const statusVal = formData.status || 'Active'
-    const valueStr = formData.value ? formData.value : (discountNum > 0 ? `${discountNum}% off` : `${itemTitle} Offer`)
+    const valueStr = formData.value ? formData.value : (discountNum > 0 ? `${discountNum}${percentageDiscount ? '% off' : ''}` : `${itemTitle} Offer`)
     const descriptionStr = formData.description && formData.description.trim() ? formData.description.trim() : `${itemTitle} - ${valueStr}`
 
     const categoryPayloadAdd = isOffer ? buildOfferCategoryFields(formData.applicableCategory) : {}
@@ -1348,7 +1409,10 @@ function OffersCoupons({ defaultTab = 'Offers' }) {
         couponCode: itemTitle,
         discount: discountNum,
         discountValue: discountNum,
-        discountType: formData.discountType || 'Percentage',
+        ...(percentageDiscount ? { discountPercentage: Number(formData.discountPercentage) } : {}),
+        discountType,
+        ...(!isOffer ? buildCouponCustomerPayload(formData) : {}),
+        ...(!isOffer ? buildCouponUsageLimitPayload(formData) : {}),
         value: valueStr,
         ...(!isOffer ? { location: couponLocation } : {}),
         description: descriptionStr,
@@ -1418,14 +1482,18 @@ function OffersCoupons({ defaultTab = 'Offers' }) {
       console.error('Error creating offer/coupon:', err)
       const exclErr = extractFieldError(err, 'isExclusive')
       const descErr = extractFieldError(err, 'description')
+      const discountPercentageErr = extractFieldError(err, 'discountPercentage')
+      const usageLimitErr = extractFieldError(err, 'usageLimit')
       const catErr =
         extractFieldError(err, 'categories') ||
         extractFieldError(err, 'targetCategory') ||
         extractFieldError(err, 'applicableCategoriesType')
       if (exclErr) setIsExclusiveError(exclErr)
       if (descErr) setDescriptionError(descErr)
+      if (discountPercentageErr) setDiscountPercentageError(discountPercentageErr)
+      if (usageLimitErr) setUsageLimitError(usageLimitErr)
       if (catErr) setApplicableCategoryError(catErr)
-      const errorMsg = err.response?.data?.message || exclErr || catErr || descErr || err.message || 'Failed to create. Please try again.'
+      const errorMsg = err.response?.data?.message || discountPercentageErr || usageLimitErr || exclErr || catErr || descErr || err.message || 'Failed to create. Please try again.'
       setFormError(errorMsg)
       showToast(errorMsg, 'error')
     } finally {
@@ -1439,6 +1507,8 @@ function OffersCoupons({ defaultTab = 'Offers' }) {
     if (isSubmitting || editLoading) return
     setIsSubmitting(true)
     setFormError(null)
+    setDiscountPercentageError('')
+    setUsageLimitError('')
     setIsExclusiveError('')
     setDescriptionError('')
     setApplicableCategoryError('')
@@ -1456,6 +1526,24 @@ function OffersCoupons({ defaultTab = 'Offers' }) {
 
     if (!itemTitle) {
       setFormError(`Please enter a ${isOffer ? 'Offer Title / Name' : 'Coupon Code / Title'}`)
+      setIsSubmitting(false)
+      return
+    }
+
+    const discountType = formData.discountType || 'Percentage'
+    const percentageDiscount = isPercentageDiscountType(discountType)
+    const discountPercentage = Number(formData.discountPercentage)
+    if (percentageDiscount && !isValidDiscountPercentage(formData.discountPercentage)) {
+      setDiscountPercentageError(DISCOUNT_PERCENTAGE_ERROR)
+      setFormError(DISCOUNT_PERCENTAGE_ERROR)
+      setIsSubmitting(false)
+      return
+    }
+
+    if (!isOffer && !isValidCouponUsageLimit(formData.usageLimit)) {
+      const message = 'Usage limit must be a whole number of at least 1.'
+      setUsageLimitError(message)
+      setFormError(message)
       setIsSubmitting(false)
       return
     }
@@ -1493,7 +1581,7 @@ function OffersCoupons({ defaultTab = 'Offers' }) {
     const rawDiscount = formData.discount !== '' && formData.discount !== undefined
       ? formData.discount
       : (formData.value ? formData.value.replace(/[^0-9.]/g, '') : '0')
-    const discountNum = parseFloat(rawDiscount) || 0
+    const discountNum = percentageDiscount ? discountPercentage : (parseFloat(rawDiscount) || 0)
 
     const todayStr = new Date().toISOString().split('T')[0]
     const nextMonthStr = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0]
@@ -1506,7 +1594,7 @@ function OffersCoupons({ defaultTab = 'Offers' }) {
     }
     const couponLocation = formData.location || 'Home'
     const statusVal = formData.status || 'Active'
-    const valueStr = formData.value ? formData.value : (discountNum > 0 ? `${discountNum}% off` : `${itemTitle} Offer`)
+    const valueStr = formData.value ? formData.value : (discountNum > 0 ? `${discountNum}${percentageDiscount ? '% off' : ''}` : `${itemTitle} Offer`)
     const descriptionStr = formData.description && formData.description.trim() ? formData.description.trim() : `${itemTitle} - ${valueStr}`
 
     if (isOffer && !formData.applicableCategory) {
@@ -1543,7 +1631,10 @@ function OffersCoupons({ defaultTab = 'Offers' }) {
         couponCode: itemTitle,
         discount: discountNum,
         discountValue: discountNum,
-        discountType: formData.discountType || 'Percentage',
+        ...(percentageDiscount ? { discountPercentage: Number(formData.discountPercentage) } : {}),
+        discountType,
+        ...(!isOffer ? buildCouponCustomerPayload(formData) : {}),
+        ...(!isOffer ? buildCouponUsageLimitPayload(formData) : {}),
         value: valueStr,
         ...(!isOffer ? { location: couponLocation } : {}),
         description: descriptionStr,
@@ -1627,14 +1718,18 @@ function OffersCoupons({ defaultTab = 'Offers' }) {
       console.error('Error updating offer/coupon:', err)
       const exclErr = extractFieldError(err, 'isExclusive')
       const descErr = extractFieldError(err, 'description')
+      const discountPercentageErr = extractFieldError(err, 'discountPercentage')
+      const usageLimitErr = extractFieldError(err, 'usageLimit')
       const catErr =
         extractFieldError(err, 'categories') ||
         extractFieldError(err, 'targetCategory') ||
         extractFieldError(err, 'applicableCategoriesType')
       if (exclErr) setIsExclusiveError(exclErr)
       if (descErr) setDescriptionError(descErr)
+      if (discountPercentageErr) setDiscountPercentageError(discountPercentageErr)
+      if (usageLimitErr) setUsageLimitError(usageLimitErr)
       if (catErr) setApplicableCategoryError(catErr)
-      const errorMsg = err.response?.data?.message || exclErr || catErr || descErr || err.message || 'Failed to update. Please try again.'
+      const errorMsg = err.response?.data?.message || discountPercentageErr || usageLimitErr || exclErr || catErr || descErr || err.message || 'Failed to update. Please try again.'
       setFormError(errorMsg)
       showToast(errorMsg, 'error')
     } finally {
@@ -2513,20 +2608,38 @@ function OffersCoupons({ defaultTab = 'Offers' }) {
                   </div>
 
                   <div className="offer-modal-field">
-                    <label>Discount Value (%) <span style={{ color: '#ef4444' }}>*</span></label>
+                    <label>Discount Value {isPercentageDiscountType(formData.discountType) ? '(%)' : '(₹)'} <span style={{ color: '#ef4444' }}>*</span></label>
                     <input
                       type="number"
-                      step="any"
-                      min="0"
-                      max="100"
+                      step="0.01"
+                      min={isPercentageDiscountType(formData.discountType) ? '0.01' : undefined}
+                      max={isPercentageDiscountType(formData.discountType) ? '100' : undefined}
                       placeholder="e.g. 20"
-                      value={formData.discount !== undefined && formData.discount !== null ? formData.discount : ''}
+                      value={isPercentageDiscountType(formData.discountType)
+                        ? (formData.discountPercentage ?? '')
+                        : (formData.discount ?? '')}
                       onChange={(e) => {
                         const val = e.target.value
-                        setFormData((prev) => ({ ...prev, discount: val, value: val !== '' ? `${val}% off` : '' }))
+                        setDiscountPercentageError('')
+                        setFormData((prev) => ({
+                          ...prev,
+                          discount: val,
+                          discountPercentage: val,
+                          value: val !== '' ? `${val}${isPercentageDiscountType(prev.discountType) ? '% off' : ''}` : '',
+                        }))
                       }}
+                      onInvalid={() => {
+                        if (isPercentageDiscountType(formData.discountType)) setDiscountPercentageError(DISCOUNT_PERCENTAGE_ERROR)
+                      }}
+                      aria-invalid={Boolean(discountPercentageError)}
+                      aria-describedby={discountPercentageError ? 'offer-discount-percentage-error' : undefined}
                       required
                     />
+                    {discountPercentageError && (
+                      <span id="offer-discount-percentage-error" role="alert" style={{ color: '#b91c1c', fontSize: '12px' }}>
+                        {discountPercentageError}
+                      </span>
+                    )}
                   </div>
 
                   <div className="exclusive-offer-toggle-row">
@@ -2774,17 +2887,60 @@ function OffersCoupons({ defaultTab = 'Offers' }) {
                   </div>
 
                   <div className="offer-modal-field">
-                    <label>Discount Value (%) <span style={{ color: '#ef4444' }}>*</span></label>
+                    <label>Discount Value {isPercentageDiscountType(formData.discountType) ? '(%)' : '(₹)'} <span style={{ color: '#ef4444' }}>*</span></label>
                     <input
                       type="number"
-                      step="any"
-                      min="0"
-                      max="100"
+                      step="0.01"
+                      min={isPercentageDiscountType(formData.discountType) ? '0.01' : undefined}
+                      max={isPercentageDiscountType(formData.discountType) ? '100' : undefined}
                       placeholder="e.g. 20"
-                      value={formData.discount !== undefined && formData.discount !== '' ? formData.discount : ''}
-                      onChange={(e) => setFormData({ ...formData, discount: e.target.value })}
+                      value={isPercentageDiscountType(formData.discountType)
+                        ? (formData.discountPercentage ?? '')
+                        : (formData.discount ?? '')}
+                      onChange={(e) => {
+                        setDiscountPercentageError('')
+                        setFormData((prev) => ({
+                          ...prev,
+                          discount: e.target.value,
+                          discountPercentage: e.target.value,
+                        }))
+                      }}
+                      onInvalid={() => {
+                        if (isPercentageDiscountType(formData.discountType)) setDiscountPercentageError(DISCOUNT_PERCENTAGE_ERROR)
+                      }}
+                      aria-invalid={Boolean(discountPercentageError)}
+                      aria-describedby={discountPercentageError ? 'coupon-discount-percentage-error' : undefined}
                       required
                     />
+                    {discountPercentageError && (
+                      <span id="coupon-discount-percentage-error" role="alert" style={{ color: '#b91c1c', fontSize: '12px' }}>
+                        {discountPercentageError}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="offer-modal-field">
+                    <label>Usage Limit <span style={{ color: '#ef4444' }}>*</span></label>
+                    <input
+                      type="number"
+                      min="1"
+                      step="1"
+                      placeholder="At least 1"
+                      value={formData.usageLimit ?? ''}
+                      onChange={(e) => {
+                        setUsageLimitError('')
+                        setFormData((prev) => ({ ...prev, usageLimit: e.target.value }))
+                      }}
+                      onInvalid={() => setUsageLimitError('Usage limit must be a whole number of at least 1.')}
+                      aria-invalid={Boolean(usageLimitError)}
+                      aria-describedby={usageLimitError ? 'coupon-usage-limit-error' : undefined}
+                      required
+                    />
+                    {usageLimitError && (
+                      <span id="coupon-usage-limit-error" role="alert" style={{ color: '#b91c1c', fontSize: '12px' }}>
+                        {usageLimitError}
+                      </span>
+                    )}
                   </div>
 
                   <div className="offer-modal-field">
