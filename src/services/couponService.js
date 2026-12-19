@@ -14,7 +14,15 @@ import {
   getAllCustomers,
   getAllOrders,
 } from './superAdminService'
-import { DEFAULT_COUPON_FORM, resolveCouponLifecycleStatus } from '../utils/couponRules'
+import {
+  buildCouponUsageLimitPayload,
+  buildCouponCustomerPayload,
+  DEFAULT_COUPON_FORM,
+  isValidCouponUsageLimit,
+  normalizeCustomerEligibility,
+  resolveCouponUsageLimit,
+  resolveCouponLifecycleStatus,
+} from '../utils/couponRules'
 
 const EXTENDED_COUPON_CONFIG_KEY = 'zyvora_coupon_extended_config_v1'
 const COUPON_ACTIVITY_LOG_KEY = 'zyvora_coupon_activity_logs_v1'
@@ -118,9 +126,11 @@ export const mergeCouponWithExtendedConfig = (item = {}, index = 0) => {
     Object.entries(item || {}).filter(([, val]) => val !== undefined && val !== null)
   )
 
-  const parsedNum = typeof item.discount === 'number'
-    ? item.discount
-    : parseFloat(String(item.discount ?? ext.discountValue ?? '').replace(/[^0-9.]/g, ''))
+  const parsedNum = typeof item.discountPercentage === 'number'
+    ? item.discountPercentage
+    : (typeof item.discount === 'number'
+        ? item.discount
+        : parseFloat(String(item.discountPercentage ?? item.discount ?? ext.discountValue ?? '').replace(/[^0-9.]/g, '')))
   const numericDiscount = Number.isNaN(parsedNum) ? Number(ext.discountValue || 0) : parsedNum
 
   const resolvedCode = String(item.code || item.couponCode || ext.code || item.title || 'COUPON').trim().toUpperCase()
@@ -142,8 +152,12 @@ export const mergeCouponWithExtendedConfig = (item = {}, index = 0) => {
     title: resolvedTitle,
     description: item.description || ext.description || '',
     image: item.image || item.offerImage || ext.image || '',
-    discountType: item.discountType || ext.discountType || 'PERCENTAGE',
-    discountValue: String(item.discountValue ?? (numericDiscount || ext.discountValue || '0')),
+    discountType: String(item.discountType || ext.discountType || 'PERCENTAGE').trim().toUpperCase(),
+    discountValue: String(item.discountPercentage ?? item.discountValue ?? (numericDiscount || ext.discountValue || '0')),
+    customerEligibility: normalizeCustomerEligibility(item.customerEligibility ?? ext.customerEligibility),
+    selectedCustomerIds: Array.isArray(item.customerIds)
+      ? item.customerIds
+      : (Array.isArray(item.selectedCustomerIds) ? item.selectedCustomerIds : (ext.selectedCustomerIds || [])),
     discount: `${numericDiscount || ext.discountValue || 0}%`,
     startDate: item.startDate && item.startDate !== '-' ? String(item.startDate).slice(0, 10) : (ext.startDate || ''),
     endDate: item.endDate && item.endDate !== '-' ? String(item.endDate).slice(0, 10) : (ext.endDate || ''),
@@ -151,7 +165,7 @@ export const mergeCouponWithExtendedConfig = (item = {}, index = 0) => {
     endTime: item.endTime || ext.endTime || '23:59',
     status: normalizeBackendStatus(item.status ?? ext.status, 'Inactive'),
     usedCount: Number(item.usedCount ?? item.usageCount ?? ext.usedCount ?? 0),
-    totalUsageLimit: String(item.totalUsageLimit ?? item.usageLimit ?? ext.totalUsageLimit ?? '100'),
+    totalUsageLimit: String(resolveCouponUsageLimit(item, ext)),
     usageLimitPerCustomer: String(item.usageLimitPerCustomer ?? ext.usageLimitPerCustomer ?? '1'),
     totalDiscountGiven: Number(item.totalDiscountGiven ?? ext.totalDiscountGiven ?? 0),
     location: item.location || ext.location || 'Home',
@@ -289,21 +303,26 @@ export const requestGeneratedCouponCode = async ({ prefix, title, length } = {})
 }
 
 export const saveCouponRecord = async (form, editingCoupon = null) => {
+  const discountType = String(form.discountType || 'PERCENTAGE').trim().toUpperCase()
+  const usageLimitValue = form.totalUsageLimit ?? form.usageLimit
+  if (!isValidCouponUsageLimit(usageLimitValue)) {
+    throw new Error('Usage limit must be a whole number of at least 1.')
+  }
   const discountNum =
-    form.discountType === 'FREE_SHIPPING'
+    discountType === 'FREE_SHIPPING'
       ? 0
-      : (form.discountType === 'BUY_X_GET_Y' ? Number(form.bxgyRewardDiscountPercent || 100) : Number(form.discountValue || 0))
+      : (discountType === 'BUY_X_GET_Y' ? Number(form.bxgyRewardDiscountPercent || 100) : Number(form.discountValue || 0))
 
   const cleanCode = String(form.code || '').trim().toUpperCase()
   const cleanTitle = String(form.title || cleanCode).trim()
   const backendStatus = form.status === 'Draft' ? 'Inactive' : (form.status || 'Active')
   const currencySymbol = form.currency === 'USD' ? '$' : '₹'
   const valueSummary =
-    form.discountType === 'FREE_SHIPPING'
+    discountType === 'FREE_SHIPPING'
       ? 'Free Shipping'
-      : form.discountType === 'BUY_X_GET_Y'
+      : discountType === 'BUY_X_GET_Y'
         ? `Buy ${Number(form.bxgyQualifyingQty) || 1} Get ${Number(form.bxgyRewardQty) || 1}`
-        : form.discountType === 'FIXED_AMOUNT'
+        : discountType === 'FIXED_AMOUNT'
           ? `${currencySymbol}${Number(form.discountValue || 0)} off`
           : `${discountNum}% off`
 
@@ -317,17 +336,18 @@ export const saveCouponRecord = async (form, editingCoupon = null) => {
     discount: discountNum,
     value: valueSummary,
     discountMethod: form.discountMethod || 'MANUAL',
-    discountType: form.discountType || 'PERCENTAGE',
+    discountType,
     discountValue: Number(form.discountValue || 0),
+    ...(discountType === 'PERCENTAGE' ? { discountPercentage: Number(form.discountValue) } : {}),
     maxDiscountAmount: form.maxDiscountAmount ? Number(form.maxDiscountAmount) : undefined,
     currency: form.currency || 'INR',
-    ...(form.discountType === 'FREE_SHIPPING'
+    ...(discountType === 'FREE_SHIPPING'
       ? {
           freeShippingEligibility: form.freeShippingEligibility || 'ALL_ORDERS',
           applicableShippingMethods: Array.isArray(form.applicableShippingMethods) ? form.applicableShippingMethods : [],
         }
       : {}),
-    ...(form.discountType === 'BUY_X_GET_Y'
+    ...(discountType === 'BUY_X_GET_Y'
       ? {
           bxgyQualifyingProductId: form.bxgyQualifyingProductId || undefined,
           bxgyQualifyingQty: Number(form.bxgyQualifyingQty || 1),
@@ -346,11 +366,10 @@ export const saveCouponRecord = async (form, editingCoupon = null) => {
     categoryScope: form.categoryScope || 'ALL',
     selectedCategoryIds: Array.isArray(form.selectedCategoryIds) ? form.selectedCategoryIds : [],
     excludedCategoryIds: Array.isArray(form.excludedCategoryIds) ? form.excludedCategoryIds : [],
-    customerEligibility: form.customerEligibility || 'ALL',
-    selectedCustomerIds: Array.isArray(form.selectedCustomerIds) ? form.selectedCustomerIds : [],
+    ...buildCouponCustomerPayload(form),
     selectedCustomerGroups: Array.isArray(form.selectedCustomerGroups) ? form.selectedCustomerGroups : [],
     firstOrderOnly: Boolean(form.firstOrderOnly),
-    totalUsageLimit: form.totalUsageLimit ? Number(form.totalUsageLimit) : undefined,
+    ...buildCouponUsageLimitPayload(form),
     usageLimitPerCustomer: form.usageLimitPerCustomer ? Number(form.usageLimitPerCustomer) : undefined,
     allowWithAutomaticDiscounts: Boolean(form.allowWithAutomaticDiscounts),
     restoreOnCancelRefund: Boolean(form.restoreOnCancelRefund),

@@ -28,6 +28,8 @@ import {
   DISCOUNT_METHODS,
   SHIPPING_METHODS,
   CUSTOMER_GROUPS,
+  normalizeCustomerEligibility,
+  resolveCouponUsageLimit,
   validateCouponForm,
   resolveCouponLifecycleStatus,
 } from '../../utils/couponRules'
@@ -55,6 +57,8 @@ function CouponFormPage({
       return {
         ...DEFAULT_COUPON_FORM,
         ...editingCoupon,
+        customerEligibility: normalizeCustomerEligibility(editingCoupon.customerEligibility),
+        totalUsageLimit: String(resolveCouponUsageLimit(editingCoupon)),
         startDate: editingCoupon.startDate || todayStr,
         endDate: editingCoupon.endDate || nextMonthStr,
         imageFile: null,
@@ -82,12 +86,23 @@ function CouponFormPage({
   const [generatingCode, setGeneratingCode] = useState(false)
   const fileInputRef = useRef(null)
   const isDirtyRef = useRef(false)
+  const usageLimitTouchedRef = useRef(false)
 
   useEffect(() => {
-    if (!editingCoupon || isDirtyRef.current) return
+    if (!editingCoupon) return
+    if (isDirtyRef.current) {
+      if (usageLimitTouchedRef.current) return
+      const usageLimit = String(resolveCouponUsageLimit(editingCoupon))
+      if (usageLimit !== '') {
+        setForm((prev) => ({ ...prev, totalUsageLimit: usageLimit }))
+      }
+      return
+    }
     setForm((prev) => ({
       ...DEFAULT_COUPON_FORM,
       ...editingCoupon,
+      customerEligibility: normalizeCustomerEligibility(editingCoupon.customerEligibility),
+      totalUsageLimit: String(resolveCouponUsageLimit(editingCoupon)),
       startDate: editingCoupon.startDate || prev.startDate || todayStr,
       endDate: editingCoupon.endDate || prev.endDate || nextMonthStr,
       imageFile: prev.imageFile || null,
@@ -100,6 +115,7 @@ function CouponFormPage({
 
   const updateField = (field, value) => {
     isDirtyRef.current = true
+    if (field === 'totalUsageLimit') usageLimitTouchedRef.current = true
     setForm((prev) => ({ ...prev, [field]: value }))
     if (errors[field]) {
       setErrors((prev) => {
@@ -171,6 +187,7 @@ function CouponFormPage({
         ...(validationErrors.minCartValue ? { C: true } : {}),
         ...(validationErrors.selectedVendorIds || validationErrors.selectedProductIds || validationErrors.selectedCategoryIds ? { D: true } : {}),
         ...(validationErrors.selectedCustomerIds || validationErrors.selectedCustomerGroups ? { E: true } : {}),
+        ...(validationErrors.customerEligibility ? { E: true } : {}),
         ...(validationErrors.totalUsageLimit || validationErrors.usageLimitPerCustomer ? { F: true } : {}),
         ...(validationErrors.startDate || validationErrors.endDate ? { G: true } : {}),
       }))
@@ -180,6 +197,34 @@ function CouponFormPage({
     try {
       await onSave(candidateForm)
     } catch (err) {
+      const usageLimitError = err?.response?.data?.errors?.usageLimit || err?.response?.data?.errors?.totalUsageLimit
+      if (usageLimitError) {
+        const message = Array.isArray(usageLimitError)
+          ? usageLimitError.filter(Boolean).join(', ')
+          : (typeof usageLimitError === 'object'
+              ? usageLimitError.message || JSON.stringify(usageLimitError)
+              : String(usageLimitError))
+        setErrors((prev) => ({ ...prev, totalUsageLimit: message || 'Usage limit must be at least 1.' }))
+        setOpenSections((prev) => ({ ...prev, F: true }))
+      }
+      const eligibilityError = err?.response?.data?.errors?.customerEligibility
+      if (eligibilityError) {
+        const message = Array.isArray(eligibilityError)
+          ? eligibilityError.filter(Boolean).join(', ')
+          : (typeof eligibilityError === 'object'
+              ? eligibilityError.message || JSON.stringify(eligibilityError)
+              : String(eligibilityError))
+        setErrors((prev) => ({ ...prev, customerEligibility: message || 'Invalid customer eligibility.' }))
+        setOpenSections((prev) => ({ ...prev, E: true }))
+      }
+      const fieldError = err?.response?.data?.errors?.discountPercentage
+      if (fieldError) {
+        const message = Array.isArray(fieldError)
+          ? fieldError.filter(Boolean).join(', ')
+          : (typeof fieldError === 'object' ? fieldError.message || JSON.stringify(fieldError) : String(fieldError))
+        setErrors((prev) => ({ ...prev, discountValue: message || 'Invalid discount percentage.' }))
+        setOpenSections((prev) => ({ ...prev, B: true }))
+      }
       setFormBannerError(err?.response?.data?.message || err?.message || 'Could not save coupon.')
     }
   }
@@ -441,8 +486,9 @@ function CouponFormPage({
                       </label>
                       <input
                         type="number"
-                        min="1"
+                        min="0.01"
                         max="100"
+                        step="0.01"
                         className={`cm-input ${errors.discountValue ? 'has-error' : ''}`}
                         placeholder="e.g. 20"
                         value={form.discountValue}
@@ -836,22 +882,32 @@ function CouponFormPage({
             <div className="cm-section-body">
               <div className="cm-grid-2">
                 <div className="cm-field-group">
-                  <label className="cm-field-label">Eligible Customer Segment</label>
+                  <label className="cm-field-label">
+                    Eligible Customer Segment <span className="cm-req">*</span>
+                  </label>
                   <select
-                    className="cm-select"
+                    className={`cm-select ${errors.customerEligibility ? 'has-error' : ''}`}
                     value={form.customerEligibility}
+                    required
+                    aria-invalid={Boolean(errors.customerEligibility)}
+                    aria-describedby={errors.customerEligibility ? 'coupon-customer-eligibility-error' : undefined}
                     onChange={(e) => {
                       const val = e.target.value
                       updateField('customerEligibility', val)
                       updateField('firstOrderOnly', val === 'NEW')
                     }}
                   >
-                    <option value="ALL">All Customers</option>
+                    <option value="ALL_CUSTOMERS">All Customers</option>
                     <option value="NEW">New Customers</option>
                     <option value="EXISTING">Existing Customers</option>
                     <option value="SELECTED_CUSTOMERS">Selected Customers</option>
                     <option value="SELECTED_GROUPS">Selected Customer Groups</option>
                   </select>
+                  {errors.customerEligibility && (
+                    <span id="coupon-customer-eligibility-error" className="cm-field-error" role="alert">
+                      {errors.customerEligibility}
+                    </span>
+                  )}
                 </div>
               </div>
 
@@ -905,16 +961,26 @@ function CouponFormPage({
             <div className="cm-section-body">
               <div className="cm-grid-2">
                 <div className="cm-field-group">
-                  <label className="cm-field-label">Total Coupon Usage Limit</label>
+                  <label className="cm-field-label">
+                    Total Coupon Usage Limit <span className="cm-req">*</span>
+                  </label>
                   <input
                     type="number"
                     min="1"
+                    step="1"
+                    required
                     className={`cm-input ${errors.totalUsageLimit ? 'has-error' : ''}`}
-                    placeholder="Unlimited"
+                    placeholder="At least 1"
                     value={form.totalUsageLimit}
+                    aria-invalid={Boolean(errors.totalUsageLimit)}
+                    aria-describedby={errors.totalUsageLimit ? 'coupon-usage-limit-error' : undefined}
                     onChange={(e) => updateField('totalUsageLimit', e.target.value)}
                   />
-                  {errors.totalUsageLimit && <span className="cm-field-error">{errors.totalUsageLimit}</span>}
+                  {errors.totalUsageLimit && (
+                    <span id="coupon-usage-limit-error" className="cm-field-error" role="alert">
+                      {errors.totalUsageLimit}
+                    </span>
+                  )}
                 </div>
 
                 <div className="cm-field-group">
