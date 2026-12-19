@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react'
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import {
   LayoutDashboard,
   List,
@@ -32,6 +32,8 @@ import {
   saveCouponRecord,
   toggleCouponActiveStatus,
   deleteCouponById,
+  fetchCouponAnalytics,
+  fetchCouponRedemptions,
   fetchCouponEntityOptions,
   getStoredCouponActivityLogs,
   appendCouponActivityLog,
@@ -71,8 +73,10 @@ function CouponManagementWorkspace({ showToast, onSubViewChange }) {
 
   // Active coupon targets
   const [editingCoupon, setEditingCoupon] = useState(null)
+  const [editLoading, setEditLoading] = useState(false)
   const [viewedCoupon, setViewedCoupon] = useState(null)
   const [detailLoading, setDetailLoading] = useState(false)
+  const detailRequestSeqRef = useRef(0)
   const [previewCoupon, setPreviewCoupon] = useState(null)
   const [deletingCoupon, setDeletingCoupon] = useState(null)
   const [isDeleting, setIsDeleting] = useState(false)
@@ -87,12 +91,46 @@ function CouponManagementWorkspace({ showToast, onSubViewChange }) {
   const [sortBy, setSortBy] = useState('newest')
   const [sortDir, setSortDir] = useState('desc')
   const [currentPage, setCurrentPage] = useState(1)
-  const [itemsPerPage, setItemsPerPage] = useState(10)
+  const [itemsPerPage, setItemsPerPage] = useState(20)
+  const [paginationMeta, setPaginationMeta] = useState({
+    page: 1,
+    limit: 20,
+    total: 0,
+    totalPages: 1,
+    hasServerPagination: false,
+  })
 
   // Selection & bulk operations
   const [selectedIds, setSelectedIds] = useState(new Set())
   const [bulkBusy, setBulkBusy] = useState(false)
   const [activityLogs, setActivityLogs] = useState(() => getStoredCouponActivityLogs())
+
+  // Live Coupon Analytics state
+  const [analyticsData, setAnalyticsData] = useState(null)
+  const [analyticsLoading, setAnalyticsLoading] = useState(false)
+  const [analyticsError, setAnalyticsError] = useState('')
+  const [analyticsFilters, setAnalyticsFilters] = useState({
+    datePreset: '30d',
+    startDate: '',
+    endDate: '',
+  })
+  const analyticsSeqRef = useRef(0)
+
+  // Live Coupon Redemptions state
+  const [liveRedemptions, setLiveRedemptions] = useState([])
+  const [redemptionsLoaded, setRedemptionsLoaded] = useState(false)
+  const [redemptionsLoading, setRedemptionsLoading] = useState(false)
+  const [redemptionsError, setRedemptionsError] = useState('')
+  const [redemptionsPage, setRedemptionsPage] = useState(1)
+  const [redemptionsLimit, setRedemptionsLimit] = useState(20)
+  const [redemptionsPagination, setRedemptionsPagination] = useState({
+    page: 1,
+    limit: 20,
+    total: 0,
+    totalPages: 1,
+    hasServerPagination: false,
+  })
+  const redemptionsSeqRef = useRef(0)
 
   useEffect(() => {
     if (onSubViewChange) {
@@ -104,8 +142,12 @@ function CouponManagementWorkspace({ showToast, onSubViewChange }) {
     setLoading(true)
     setFetchError('')
     try {
-      const { coupons: list } = await fetchAllCoupons()
+      const { coupons: list, pagination } = await fetchAllCoupons({
+        page: currentPage,
+        limit: itemsPerPage,
+      })
       setCoupons(list)
+      if (pagination) setPaginationMeta(pagination)
       if (showNotice) showToast?.('Coupons refreshed from server.', 'success')
     } catch (err) {
       const msg = err?.response?.data?.message || err?.message || 'Failed to load coupons.'
@@ -114,14 +156,74 @@ function CouponManagementWorkspace({ showToast, onSubViewChange }) {
     } finally {
       setLoading(false)
     }
-  }, [showToast])
+  }, [currentPage, itemsPerPage, showToast])
+
+  const loadAnalytics = useCallback(async (filters = analyticsFilters) => {
+    const seq = ++analyticsSeqRef.current
+    setAnalyticsLoading(true)
+    setAnalyticsError('')
+    try {
+      const data = await fetchCouponAnalytics(filters)
+      if (seq !== analyticsSeqRef.current) return
+      setAnalyticsData(data)
+    } catch (err) {
+      if (seq !== analyticsSeqRef.current) return
+      const msg = err?.response?.data?.message || err?.message || 'Failed to load coupon analytics.'
+      setAnalyticsError(msg)
+    } finally {
+      if (seq === analyticsSeqRef.current) {
+        setAnalyticsLoading(false)
+      }
+    }
+  }, [analyticsFilters])
+
+  const loadRedemptions = useCallback(async (showNotice = false) => {
+    const seq = ++redemptionsSeqRef.current
+    setRedemptionsLoading(true)
+    setRedemptionsError('')
+    try {
+      const { redemptions: list, pagination } = await fetchCouponRedemptions({
+        page: redemptionsPage,
+        limit: redemptionsLimit,
+      })
+      if (seq !== redemptionsSeqRef.current) return
+      setLiveRedemptions(list)
+      if (pagination) setRedemptionsPagination(pagination)
+      setRedemptionsLoaded(true)
+      if (showNotice) showToast?.('Redemption history refreshed from server.', 'success')
+    } catch (err) {
+      if (seq !== redemptionsSeqRef.current) return
+      const msg = err?.response?.data?.message || err?.message || 'Failed to load coupon redemptions.'
+      setRedemptionsError(msg)
+      setRedemptionsLoaded(false)
+      if (showNotice) showToast?.(msg, 'error')
+    } finally {
+      if (seq === redemptionsSeqRef.current) {
+        setRedemptionsLoading(false)
+      }
+    }
+  }, [redemptionsPage, redemptionsLimit, showToast])
 
   useEffect(() => {
     loadCoupons(false)
-    fetchCouponEntityOptions().then(setEntityOptions).catch(() => {})
   }, [loadCoupons])
 
-  const redemptions = useMemo(() => buildSampleRedemptionsForCoupons(coupons), [coupons])
+  useEffect(() => {
+    loadRedemptions(false)
+  }, [loadRedemptions])
+
+  useEffect(() => {
+    fetchCouponEntityOptions().then(setEntityOptions).catch(() => {})
+  }, [])
+
+  useEffect(() => {
+    loadAnalytics(analyticsFilters)
+  }, [loadAnalytics, analyticsFilters])
+
+  const redemptions = useMemo(
+    () => (redemptionsLoaded ? liveRedemptions : buildSampleRedemptionsForCoupons(coupons)),
+    [redemptionsLoaded, liveRedemptions, coupons]
+  )
 
   const mergedActivities = useMemo(() => {
     const sampleActs = buildSampleActivitiesForCoupons(coupons)
@@ -174,10 +276,21 @@ function CouponManagementWorkspace({ showToast, onSubViewChange }) {
     return sorted
   }, [coupons, search, discountTypeFilter, statusFilter, categoryFilter, dateStart, dateEnd, sortBy, sortDir])
 
-  const totalItems = filteredCoupons.length
-  const totalPages = Math.max(1, Math.ceil(totalItems / itemsPerPage))
+  const hasLocalFilter = Boolean(
+    search.trim() ||
+    discountTypeFilter ||
+    statusFilter ||
+    categoryFilter ||
+    dateStart ||
+    dateEnd
+  )
+  const useServerPaging = paginationMeta.hasServerPagination && !hasLocalFilter
+  const totalItems = useServerPaging ? paginationMeta.total : filteredCoupons.length
+  const totalPages = useServerPaging ? paginationMeta.totalPages : Math.max(1, Math.ceil(totalItems / itemsPerPage))
   const safePage = Math.min(currentPage, totalPages)
-  const paginatedCoupons = filteredCoupons.slice((safePage - 1) * itemsPerPage, safePage * itemsPerPage)
+  const paginatedCoupons = useServerPaging && filteredCoupons.length <= itemsPerPage
+    ? filteredCoupons
+    : filteredCoupons.slice((safePage - 1) * itemsPerPage, safePage * itemsPerPage)
 
   const handleSortCol = (col) => {
     if (sortBy === col) {
@@ -206,43 +319,72 @@ function CouponManagementWorkspace({ showToast, onSubViewChange }) {
   const handleSaveCoupon = async (form) => {
     setSubmitting(true)
     try {
-      const { message } = await saveCouponRecord(form, editingCoupon)
+      const { coupon: savedCoupon, message } = await saveCouponRecord(form, editingCoupon)
+      if (savedCoupon) {
+        const savedId = String(savedCoupon._id || savedCoupon.id || savedCoupon.code)
+        setCoupons((prev) => {
+          const exists = prev.some((c) => String(c._id || c.id || c.code) === savedId)
+          if (exists) {
+            return prev.map((c) => (String(c._id || c.id || c.code) === savedId ? savedCoupon : c))
+          }
+          return [savedCoupon, ...prev]
+        })
+        if (viewedCoupon && String(viewedCoupon._id || viewedCoupon.id || viewedCoupon.code) === savedId) {
+          setViewedCoupon(savedCoupon)
+        }
+      }
       showToast?.(message, 'success')
       refreshLogs()
       setEditingCoupon(null)
       setSubView('list')
       await loadCoupons(false)
+      loadAnalytics(analyticsFilters)
     } finally {
       setSubmitting(false)
     }
   }
 
   const handleOpenView = async (coupon) => {
+    const reqSeq = ++detailRequestSeqRef.current
     setViewedCoupon(coupon)
     setSubView('details')
     const id = coupon._id || coupon.id
-    if (!id) return
+    if (!id || /^coupon-\d+$/i.test(String(id))) return
     setDetailLoading(true)
     try {
       const detail = await fetchCouponDetailById(id)
+      if (reqSeq !== detailRequestSeqRef.current) return
       if (detail) setViewedCoupon(detail)
-    } catch {
-      // Fallback to listing item cleanly
+    } catch (err) {
+      if (reqSeq === detailRequestSeqRef.current) {
+        console.warn('Could not fetch coupon details by ID:', err?.message || err)
+      }
     } finally {
-      setDetailLoading(false)
+      if (reqSeq === detailRequestSeqRef.current) {
+        setDetailLoading(false)
+      }
     }
   }
 
   const handleOpenEdit = async (coupon) => {
+    const reqSeq = ++detailRequestSeqRef.current
     setEditingCoupon(coupon)
     setSubView('edit')
     const id = coupon._id || coupon.id
-    if (!id) return
+    if (!id || /^coupon-\d+$/i.test(String(id))) return
+    setEditLoading(true)
     try {
       const detail = await fetchCouponDetailById(id)
+      if (reqSeq !== detailRequestSeqRef.current) return
       if (detail) setEditingCoupon(detail)
-    } catch {
-      // Keep local merged config
+    } catch (err) {
+      if (reqSeq === detailRequestSeqRef.current) {
+        console.warn('Could not fetch coupon details for edit:', err?.message || err)
+      }
+    } finally {
+      if (reqSeq === detailRequestSeqRef.current) {
+        setEditLoading(false)
+      }
     }
   }
 
@@ -277,11 +419,13 @@ function CouponManagementWorkspace({ showToast, onSubViewChange }) {
       refreshLogs()
       setCoupons((prev) =>
         prev.map((c) =>
-          (c._id === id || c.id === id) ? { ...c, status: res.status } : c
+          (c._id === id || c.id === id)
+            ? { ...c, status: res.status, lifecycleStatus: res.lifecycleStatus }
+            : c
         )
       )
       if (viewedCoupon && (viewedCoupon._id === id || viewedCoupon.id === id)) {
-        setViewedCoupon((prev) => ({ ...prev, status: res.status }))
+        setViewedCoupon((prev) => ({ ...prev, status: res.status, lifecycleStatus: res.lifecycleStatus }))
       }
       showToast?.(res.message, 'success')
     } catch (err) {
@@ -296,7 +440,7 @@ function CouponManagementWorkspace({ showToast, onSubViewChange }) {
     const id = deletingCoupon._id || deletingCoupon.id
     setIsDeleting(true)
     try {
-      await deleteCouponById(id, deletingCoupon.code)
+      const res = await deleteCouponById(id, deletingCoupon.code)
       refreshLogs()
       setCoupons((prev) => prev.filter((c) => String(c._id || c.id) !== String(id)))
       setSelectedIds((prev) => {
@@ -309,7 +453,9 @@ function CouponManagementWorkspace({ showToast, onSubViewChange }) {
         setSubView('list')
       }
       setDeletingCoupon(null)
-      showToast?.(`Coupon "${deletingCoupon.code}" deleted successfully.`, 'success')
+      showToast?.(res?.message || `Coupon "${deletingCoupon.code}" deleted successfully.`, 'success')
+      await loadCoupons(false)
+      loadAnalytics(analyticsFilters)
     } catch (err) {
       showToast?.(err?.response?.data?.message || err?.message || 'Failed to delete coupon.', 'error')
     } finally {
@@ -326,13 +472,15 @@ function CouponManagementWorkspace({ showToast, onSubViewChange }) {
       for (const key of keys) {
         const target = coupons.find((c) => String(c._id || c.id) === key)
         if (!target) continue
-        const currentlyActive = resolveCouponLifecycleStatus(target) === 'Active'
+        const currentlyActive =
+          resolveCouponLifecycleStatus(target) === 'Active' ||
+          String(target.status || '').trim().toLowerCase() === 'active'
         if (currentlyActive === active) {
           ok++
           continue
         }
         try {
-          await toggleCouponActiveStatus(target)
+          await toggleCouponActiveStatus(target, active)
           ok++
         } catch {
           // Continue remaining items
@@ -375,6 +523,7 @@ function CouponManagementWorkspace({ showToast, onSubViewChange }) {
         setSelectedIds(new Set())
         refreshLogs()
         showToast?.(`${ok} coupon${ok === 1 ? '' : 's'} deleted.`, 'success')
+        await loadCoupons(false)
       }
       if (failed > 0) {
         showToast?.(`${failed} coupon${failed === 1 ? '' : 's'} could not be deleted.`, 'error')
@@ -409,16 +558,19 @@ function CouponManagementWorkspace({ showToast, onSubViewChange }) {
     return (
       <>
         <CouponFormPage
+          key={subView === 'edit' ? String(editingCoupon?._id || editingCoupon?.id || 'edit') : 'create'}
           editingCoupon={subView === 'edit' ? editingCoupon : null}
           existingCoupons={coupons}
           entityOptions={entityOptions}
           submitting={submitting}
+          loadingDetail={subView === 'edit' && editLoading}
           onSave={handleSaveCoupon}
           onPreview={(previewDraft) => setPreviewCoupon(previewDraft)}
           onCancel={() => {
             setEditingCoupon(null)
             setSubView('list')
           }}
+          showToast={showToast}
         />
         {previewCoupon && (
           <CouponPreviewModal coupon={previewCoupon} onClose={() => setPreviewCoupon(null)} />
@@ -533,6 +685,14 @@ function CouponManagementWorkspace({ showToast, onSubViewChange }) {
           coupons={coupons}
           redemptions={redemptions}
           activities={mergedActivities}
+          analyticsData={analyticsData}
+          analyticsLoading={analyticsLoading}
+          analyticsError={analyticsError}
+          datePreset={analyticsFilters.datePreset}
+          customStart={analyticsFilters.startDate}
+          customEnd={analyticsFilters.endDate}
+          onDateFilterChange={(next) => setAnalyticsFilters((prev) => ({ ...prev, ...next }))}
+          onRefreshAnalytics={() => loadAnalytics(analyticsFilters)}
           onViewCoupon={(c) => handleOpenView(c)}
           onCreateCoupon={() => {
             setEditingCoupon(null)
@@ -543,7 +703,22 @@ function CouponManagementWorkspace({ showToast, onSubViewChange }) {
 
       {/* Sub-view: Redemption History */}
       {subView === 'redemptions' && (
-        <CouponRedemptionHistory redemptions={redemptions} coupons={coupons} />
+        <CouponRedemptionHistory
+          redemptions={redemptions}
+          coupons={coupons}
+          loading={redemptionsLoading}
+          error={redemptionsError}
+          hasLiveRedemptions={redemptionsLoaded}
+          pagination={redemptionsPagination}
+          currentPage={redemptionsPage}
+          itemsPerPage={redemptionsLimit}
+          onPageChange={setRedemptionsPage}
+          onItemsPerPageChange={(next) => {
+            setRedemptionsLimit(next)
+            setRedemptionsPage(1)
+          }}
+          onRefresh={() => loadRedemptions(true)}
+        />
       )}
 
       {/* Sub-view: Coupon Listing Table */}

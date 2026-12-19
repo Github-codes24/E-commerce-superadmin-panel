@@ -5,6 +5,9 @@ import {
   updateOfferCoupon,
   updateOfferCouponStatus,
   deleteOfferCoupon,
+  generateCouponCode,
+  getCouponAnalytics,
+  getCouponRedemptions,
   getAllVendors,
   getAllProducts,
   getAllCategories,
@@ -35,6 +38,31 @@ export const saveExtendedCouponConfig = (couponKey, config) => {
     localStorage.setItem(EXTENDED_COUPON_CONFIG_KEY, JSON.stringify(store))
   } catch (err) {
     console.warn('Could not persist extended coupon metadata locally:', err)
+  }
+}
+
+export const removeExtendedCouponConfig = (...keys) => {
+  const cleanKeys = keys.map((k) => String(k || '').trim()).filter(Boolean)
+  if (!cleanKeys.length) return
+  try {
+    const store = getExtendedCouponStore()
+    let changed = false
+    cleanKeys.forEach((k) => {
+      if (Object.prototype.hasOwnProperty.call(store, k)) {
+        delete store[k]
+        changed = true
+      }
+      const upper = k.toUpperCase()
+      if (Object.prototype.hasOwnProperty.call(store, upper)) {
+        delete store[upper]
+        changed = true
+      }
+    })
+    if (changed) {
+      localStorage.setItem(EXTENDED_COUPON_CONFIG_KEY, JSON.stringify(store))
+    }
+  } catch (err) {
+    console.warn('Could not remove local coupon metadata:', err)
   }
 }
 
@@ -83,22 +111,35 @@ const normalizeBackendStatus = (statusVal, fallback = 'Active') => {
 export const mergeCouponWithExtendedConfig = (item = {}, index = 0) => {
   const store = getExtendedCouponStore()
   const idKey = String(item._id || item.id || '')
-  const codeKey = String(item.code || item.title || '').trim().toUpperCase()
+  const codeKey = String(item.code || item.couponCode || item.title || '').trim().toUpperCase()
   const ext = store[idKey] || store[codeKey] || {}
+
+  const definedBackendFields = Object.fromEntries(
+    Object.entries(item || {}).filter(([, val]) => val !== undefined && val !== null)
+  )
 
   const parsedNum = typeof item.discount === 'number'
     ? item.discount
     : parseFloat(String(item.discount ?? ext.discountValue ?? '').replace(/[^0-9.]/g, ''))
   const numericDiscount = Number.isNaN(parsedNum) ? Number(ext.discountValue || 0) : parsedNum
 
+  const resolvedCode = String(item.code || item.couponCode || ext.code || item.title || 'COUPON').trim().toUpperCase()
+  const resolvedTitle =
+    (item.couponTitle && item.couponTitle.trim()) ||
+    (item.name && item.name.trim() && item.name.trim().toUpperCase() !== resolvedCode ? item.name.trim() : '') ||
+    (item.title && item.title.trim() && item.title.trim().toUpperCase() !== resolvedCode ? item.title.trim() : '') ||
+    ext.title ||
+    resolvedCode
+
   const merged = {
     ...DEFAULT_COUPON_FORM,
     ...ext,
+    ...definedBackendFields,
     id: item._id || item.id || `coupon-${index + 1}`,
     _id: item._id,
     srNo: index + 1,
-    code: String(item.code || ext.code || item.title || 'COUPON').trim().toUpperCase(),
-    title: item.title && item.title !== item.code ? item.title : (ext.title || item.name || item.code || 'Untitled Coupon'),
+    code: resolvedCode,
+    title: resolvedTitle,
     description: item.description || ext.description || '',
     image: item.image || item.offerImage || ext.image || '',
     discountType: item.discountType || ext.discountType || 'PERCENTAGE',
@@ -124,25 +165,127 @@ export const mergeCouponWithExtendedConfig = (item = {}, index = 0) => {
   return merged
 }
 
-export const fetchAllCoupons = async () => {
-  const response = await getAllOffersCoupons({ type: 'COUPON' })
+export const fetchAllCoupons = async ({
+  page = 1,
+  limit = 20,
+  search = '',
+  discountType = '',
+  status = '',
+} = {}) => {
+  const cleanPage = Math.max(1, Number(page) || 1)
+  const cleanLimit = Math.max(1, Number(limit) || 20)
+  const params = {
+    type: 'COUPON',
+    page: cleanPage,
+    limit: cleanLimit,
+    ...(String(search || '').trim() ? { search: String(search).trim() } : {}),
+    ...(discountType ? { discountType } : {}),
+    ...(status ? { status } : {}),
+  }
+
+  const response = await getAllOffersCoupons(params)
   const data = response?.data?.data || response?.data || response
   let rawCoupons = []
-  if (data && typeof data === 'object') {
+  if (Array.isArray(response?.data?.coupons)) {
+    rawCoupons = response.data.coupons
+  } else if (data && typeof data === 'object') {
     if (Array.isArray(data.coupons)) rawCoupons = data.coupons
-    else if (Array.isArray(data)) rawCoupons = data.filter((i) => String(i.type || '').toUpperCase() === 'COUPON')
+    else if (Array.isArray(data.items)) rawCoupons = data.items
+    else if (Array.isArray(data.docs)) rawCoupons = data.docs
+    else if (Array.isArray(data.records)) rawCoupons = data.records
+    else if (Array.isArray(data)) {
+      rawCoupons = data.filter((i) => !i?.type || String(i.type).toUpperCase() === 'COUPON' || Boolean(i.couponCode))
+    }
+  } else if (Array.isArray(response?.coupons)) {
+    rawCoupons = response.coupons
   }
+
+  const rawPagination =
+    response?.data?.pagination ||
+    response?.data?.data?.pagination ||
+    response?.pagination ||
+    response?.meta ||
+    (data && typeof data === 'object' && !Array.isArray(data) ? data.pagination : null) ||
+    null
+
+  const resolvedLimit = Number(rawPagination?.limit ?? rawPagination?.perPage ?? cleanLimit) || cleanLimit
+  const resolvedPage = Number(rawPagination?.page ?? rawPagination?.currentPage ?? cleanPage) || cleanPage
+  const totalItems = Number(
+    rawPagination?.total ??
+    rawPagination?.totalItems ??
+    rawPagination?.totalCoupons ??
+    rawPagination?.totalCount ??
+    rawPagination?.count ??
+    rawCoupons.length
+  )
+  const resolvedTotalPages = Math.max(
+    1,
+    Number(rawPagination?.totalPages ?? rawPagination?.pages ?? Math.ceil((totalItems || 0) / resolvedLimit)) || 1
+  )
+
+  const srOffset = (resolvedPage - 1) * resolvedLimit
   return {
-    coupons: rawCoupons.map((item, idx) => mergeCouponWithExtendedConfig(item, idx)),
+    coupons: rawCoupons.map((item, idx) => mergeCouponWithExtendedConfig(item, srOffset + idx)),
+    pagination: {
+      page: resolvedPage,
+      limit: resolvedLimit,
+      total: Number.isFinite(totalItems) ? totalItems : rawCoupons.length,
+      totalPages: resolvedTotalPages,
+      hasServerPagination: Boolean(rawPagination),
+    },
     summary: response?.summary || response?.data?.summary || response?.data?.data?.summary || null,
     message: response?.message || '',
   }
 }
 
 export const fetchCouponDetailById = async (id) => {
+  if (!id) return null
   const res = await getOfferCouponById(id, 'COUPON')
-  const detail = res?.data?.data || res?.data || res
-  return detail ? mergeCouponWithExtendedConfig(detail, 0) : null
+  const detail =
+    res?.data?.coupon ||
+    res?.data?.offer ||
+    res?.data?.data ||
+    res?.coupon ||
+    res?.offer ||
+    res?.data ||
+    res
+  return detail && typeof detail === 'object' ? mergeCouponWithExtendedConfig(detail, 0) : null
+}
+
+/**
+ * Generates a unique coupon code via POST /api/super-admin/offers-coupons/coupons/generate-code.
+ */
+export const requestGeneratedCouponCode = async ({ prefix, title, length } = {}) => {
+  const payload = {
+    ...(prefix ? { prefix: String(prefix).trim().toUpperCase() } : {}),
+    ...(title ? { title: String(title).trim() } : {}),
+    ...(length ? { length: Number(length) } : {}),
+  }
+  const res = await generateCouponCode(payload)
+  const rawCode =
+    res?.data?.code ??
+    res?.data?.couponCode ??
+    res?.data?.generatedCode ??
+    res?.data?.coupon?.code ??
+    res?.data?.data?.code ??
+    res?.data?.data?.couponCode ??
+    res?.data?.data?.generatedCode ??
+    res?.result?.code ??
+    res?.coupon?.code ??
+    res?.code ??
+    res?.couponCode ??
+    res?.generatedCode ??
+    (typeof res?.data === 'string' ? res.data : '')
+
+  const normalizedCode = String(rawCode || '').trim().toUpperCase()
+  if (!normalizedCode) {
+    throw new Error(res?.message || 'Generate coupon code API did not return a code.')
+  }
+
+  return {
+    code: normalizedCode,
+    message: res?.message || 'Coupon code generated successfully.',
+  }
 }
 
 export const saveCouponRecord = async (form, editingCoupon = null) => {
@@ -154,26 +297,71 @@ export const saveCouponRecord = async (form, editingCoupon = null) => {
   const cleanCode = String(form.code || '').trim().toUpperCase()
   const cleanTitle = String(form.title || cleanCode).trim()
   const backendStatus = form.status === 'Draft' ? 'Inactive' : (form.status || 'Active')
+  const currencySymbol = form.currency === 'USD' ? '$' : '₹'
+  const valueSummary =
+    form.discountType === 'FREE_SHIPPING'
+      ? 'Free Shipping'
+      : form.discountType === 'BUY_X_GET_Y'
+        ? `Buy ${Number(form.bxgyQualifyingQty) || 1} Get ${Number(form.bxgyRewardQty) || 1}`
+        : form.discountType === 'FIXED_AMOUNT'
+          ? `${currencySymbol}${Number(form.discountValue || 0)} off`
+          : `${discountNum}% off`
 
-  const payload = {
+  const rawPayload = {
     type: 'COUPON',
-    title: cleanCode,
+    title: cleanTitle,
+    couponTitle: cleanTitle,
     name: cleanTitle,
     code: cleanCode,
+    couponCode: cleanCode,
     discount: discountNum,
-    discountType: form.discountType,
+    value: valueSummary,
+    discountMethod: form.discountMethod || 'MANUAL',
+    discountType: form.discountType || 'PERCENTAGE',
     discountValue: Number(form.discountValue || 0),
     maxDiscountAmount: form.maxDiscountAmount ? Number(form.maxDiscountAmount) : undefined,
     currency: form.currency || 'INR',
-    minCartValue: form.minCartValue ? Number(form.minCartValue) : undefined,
-    maxCartValue: form.maxCartValue ? Number(form.maxCartValue) : undefined,
+    ...(form.discountType === 'FREE_SHIPPING'
+      ? {
+          freeShippingEligibility: form.freeShippingEligibility || 'ALL_ORDERS',
+          applicableShippingMethods: Array.isArray(form.applicableShippingMethods) ? form.applicableShippingMethods : [],
+        }
+      : {}),
+    ...(form.discountType === 'BUY_X_GET_Y'
+      ? {
+          bxgyQualifyingProductId: form.bxgyQualifyingProductId || undefined,
+          bxgyQualifyingQty: Number(form.bxgyQualifyingQty || 1),
+          bxgyRewardProductId: form.bxgyRewardProductId || undefined,
+          bxgyRewardQty: Number(form.bxgyRewardQty || 1),
+          bxgyRewardDiscountPercent: Number(form.bxgyRewardDiscountPercent || 100),
+        }
+      : {}),
+    minCartValue: form.minCartValue !== '' && form.minCartValue !== undefined ? Number(form.minCartValue) : undefined,
+    vendorScope: form.vendorScope || 'ALL',
+    selectedVendorIds: Array.isArray(form.selectedVendorIds) ? form.selectedVendorIds : [],
+    vendorSettlementMode: form.vendorSettlementMode || 'PROPORTIONAL_SPLIT',
+    productScope: form.productScope || 'ALL',
+    selectedProductIds: Array.isArray(form.selectedProductIds) ? form.selectedProductIds : [],
+    excludedProductIds: Array.isArray(form.excludedProductIds) ? form.excludedProductIds : [],
+    categoryScope: form.categoryScope || 'ALL',
+    selectedCategoryIds: Array.isArray(form.selectedCategoryIds) ? form.selectedCategoryIds : [],
+    excludedCategoryIds: Array.isArray(form.excludedCategoryIds) ? form.excludedCategoryIds : [],
+    customerEligibility: form.customerEligibility || 'ALL',
+    selectedCustomerIds: Array.isArray(form.selectedCustomerIds) ? form.selectedCustomerIds : [],
+    selectedCustomerGroups: Array.isArray(form.selectedCustomerGroups) ? form.selectedCustomerGroups : [],
+    firstOrderOnly: Boolean(form.firstOrderOnly),
     totalUsageLimit: form.totalUsageLimit ? Number(form.totalUsageLimit) : undefined,
     usageLimitPerCustomer: form.usageLimitPerCustomer ? Number(form.usageLimitPerCustomer) : undefined,
+    allowWithAutomaticDiscounts: Boolean(form.allowWithAutomaticDiscounts),
+    restoreOnCancelRefund: Boolean(form.restoreOnCancelRefund),
     startDate: form.startDate,
     endDate: form.endDate,
     startTime: form.startTime,
     endTime: form.endTime,
-    timeZone: form.timeZone,
+    showOnHomepage: Boolean(form.showOnHomepage),
+    showOnProductPage: Boolean(form.showOnProductPage),
+    showOnCartPage: Boolean(form.showOnCartPage),
+    showInCustomerWallet: Boolean(form.showInCustomerWallet),
     location: form.location || 'Home',
     description: form.description || `${cleanTitle} (${cleanCode})`,
     status: backendStatus,
@@ -181,15 +369,28 @@ export const saveCouponRecord = async (form, editingCoupon = null) => {
     ...(form.imageFile ? { imageFile: form.imageFile } : {}),
   }
 
+  const payload = Object.fromEntries(
+    Object.entries(rawPayload).filter(([, val]) => val !== undefined)
+  )
+
   let response
   if (editingCoupon) {
     const targetId = editingCoupon._id || editingCoupon.id
+    if (!targetId || /^coupon-\d+$/i.test(String(targetId))) {
+      throw new Error('Valid Coupon ID is required to update this coupon.')
+    }
     response = await updateOfferCoupon(targetId, payload)
   } else {
     response = await createOfferCoupon(payload)
   }
 
-  const dataObj = response?.data?.data || response?.data || response || {}
+  const dataObj =
+    response?.data?.coupon ||
+    response?.data?.data ||
+    response?.coupon ||
+    response?.data ||
+    response ||
+    {}
   const persistedId = dataObj._id || dataObj.id || editingCoupon?._id || editingCoupon?.id || cleanCode
   const extendedToStore = {
     ...form,
@@ -208,36 +409,286 @@ export const saveCouponRecord = async (form, editingCoupon = null) => {
   })
 
   return {
-    coupon: mergeCouponWithExtendedConfig({ ...dataObj, _id: dataObj._id || persistedId, code: cleanCode }, 0),
+    coupon: mergeCouponWithExtendedConfig({ ...dataObj, _id: dataObj._id || persistedId, code: cleanCode, title: cleanTitle }, 0),
     message: response?.message || (editingCoupon ? 'Coupon updated successfully.' : 'Coupon created successfully.'),
   }
 }
 
-export const toggleCouponActiveStatus = async (coupon) => {
-  const id = coupon._id || coupon.id
-  const nextActive = resolveCouponLifecycleStatus(coupon) !== 'Active' && String(coupon.status).toLowerCase() !== 'active'
+export const toggleCouponActiveStatus = async (coupon, explicitNextActive = null) => {
+  const id = coupon?._id || coupon?.id
+  if (!id || /^coupon-\d+$/i.test(String(id))) {
+    throw new Error('Valid Coupon ID is required to update status.')
+  }
+  const isCurrentlyActive =
+    resolveCouponLifecycleStatus(coupon) === 'Active' ||
+    String(coupon?.status || '').trim().toLowerCase() === 'active'
+  const nextActive = typeof explicitNextActive === 'boolean' ? explicitNextActive : !isCurrentlyActive
   const res = await updateOfferCouponStatus(id, { type: 'COUPON', status: nextActive })
-  const nextStatus = nextActive ? 'Active' : 'Inactive'
+  const dataObj = res?.data?.coupon || res?.data?.data || res?.data || res
+  const fallbackStatus = nextActive ? 'Active' : 'Inactive'
+  const nextStatus =
+    dataObj?.status !== undefined
+      ? normalizeBackendStatus(dataObj.status, fallbackStatus)
+      : fallbackStatus
+  const nextLifecycle = resolveCouponLifecycleStatus({ ...coupon, status: nextStatus })
   saveExtendedCouponConfig(id, { ...coupon, status: nextStatus })
   saveExtendedCouponConfig(coupon.code, { ...coupon, status: nextStatus })
   appendCouponActivityLog({
-    action: nextActive ? 'Coupon Activated' : 'Coupon Deactivated',
+    action: nextStatus === 'Active' ? 'Coupon Activated' : 'Coupon Deactivated',
     couponCode: coupon.code,
     detail: `Changed status to ${nextStatus}.`,
-    tone: nextActive ? 'success' : 'warning',
+    tone: nextStatus === 'Active' ? 'success' : 'warning',
   })
-  return { status: nextStatus, message: res?.message || `Coupon ${nextStatus.toLowerCase()} successfully.` }
+  return {
+    status: nextStatus,
+    lifecycleStatus: nextLifecycle,
+    message: res?.message || `Coupon ${nextStatus.toLowerCase()} successfully.`,
+  }
 }
 
 export const deleteCouponById = async (id, couponCode = '') => {
+  if (!id || /^coupon-\d+$/i.test(String(id))) {
+    throw new Error('Valid Coupon ID is required to delete this coupon.')
+  }
   const res = await deleteOfferCoupon(id, 'COUPON')
+  removeExtendedCouponConfig(id, couponCode)
   appendCouponActivityLog({
     action: 'Coupon Deleted',
     couponCode: couponCode || String(id),
     detail: 'Coupon permanently removed by Super Admin.',
     tone: 'danger',
   })
-  return res
+  return {
+    ...(res && typeof res === 'object' ? res : {}),
+    message: res?.message || `Coupon "${couponCode || id}" deleted successfully.`,
+  }
+}
+
+/**
+ * Fetches live coupon KPIs, trend series, and top/lowest performers from
+ * GET /api/super-admin/offers-coupons/coupons/analytics.
+ */
+export const fetchCouponAnalytics = async ({ datePreset = '', startDate = '', endDate = '' } = {}) => {
+  const params = {}
+  if (datePreset && datePreset !== 'custom') {
+    params.range = datePreset
+  }
+  if (startDate) params.startDate = startDate
+  if (endDate) params.endDate = endDate
+
+  const response = await getCouponAnalytics(params)
+  const root = response?.data?.data || response?.data || response || {}
+  const summarySource = root?.summary || root?.kpis || root?.overview || root?.metrics || root
+
+  const toNum = (val, fallback = null) => {
+    if (val === undefined || val === null || val === '') return fallback
+    const n = Number(val)
+    return Number.isFinite(n) ? n : fallback
+  }
+
+  const rawMonthly =
+    root?.monthlyUsage ||
+    root?.monthlySeries ||
+    root?.monthlyStats ||
+    root?.usageTrend ||
+    root?.charts?.monthlyUsage ||
+    root?.chartData ||
+    []
+
+  const monthlySeries = Array.isArray(rawMonthly)
+    ? rawMonthly.map((item, idx) => ({
+        month: String(item?.month || item?.label || item?.period || `M${idx + 1}`),
+        redemptions: Number(item?.redemptions ?? item?.usageCount ?? item?.count ?? item?.uses ?? 0) || 0,
+        discountGiven: Number(item?.discountGiven ?? item?.totalDiscount ?? item?.expenditure ?? item?.discountAmount ?? 0) || 0,
+      }))
+    : []
+
+  const normalizePerfList = (arr) =>
+    (Array.isArray(arr) ? arr : []).map((item, idx) => {
+      const merged = mergeCouponWithExtendedConfig(item, idx)
+      const uses = Number(
+        item?.redemptions ??
+        item?.usedCount ??
+        item?.usageCount ??
+        item?.uses ??
+        merged.usedCount ??
+        0
+      ) || 0
+      const disc = Number(
+        item?.totalDiscountGiven ??
+        item?.discountGiven ??
+        item?.totalDiscount ??
+        item?.discountAmount ??
+        merged.totalDiscountGiven ??
+        0
+      ) || 0
+      return {
+        ...merged,
+        computedUses: uses,
+        computedDiscount: disc,
+      }
+    })
+
+  const topCoupons = normalizePerfList(
+    root?.topCoupons || root?.topPerformingCoupons || root?.bestPerformingCoupons
+  )
+  const lowestCoupons = normalizePerfList(
+    root?.lowestCoupons || root?.lowestPerformingCoupons || root?.bottomPerformingCoupons
+  )
+
+  const rawActivities = root?.recentActivities || root?.activities || root?.activityLogs
+  const recentActivities = Array.isArray(rawActivities)
+    ? rawActivities.map((act, idx) => ({
+        id: act._id || act.id || `api-act-${idx}`,
+        action: act.action || act.title || 'Coupon Activity',
+        couponCode: act.couponCode || act.code || '',
+        detail: act.detail || act.message || act.description || '',
+        timestamp: act.timestamp || act.createdAt || new Date().toISOString(),
+        tone: act.tone || 'purple',
+      }))
+    : null
+
+  return {
+    summary: {
+      totalCoupons: toNum(summarySource?.totalCoupons ?? summarySource?.total),
+      activeCoupons: toNum(summarySource?.activeCoupons ?? summarySource?.active),
+      scheduledCoupons: toNum(summarySource?.scheduledCoupons ?? summarySource?.scheduled),
+      expiredCoupons: toNum(summarySource?.expiredCoupons ?? summarySource?.expired),
+      totalRedemptions: toNum(summarySource?.totalRedemptions ?? summarySource?.redemptions ?? summarySource?.totalUses),
+      totalDiscountGiven: toNum(summarySource?.totalDiscountGiven ?? summarySource?.totalDiscountExpenditure ?? summarySource?.discountExpenditure ?? summarySource?.totalDiscount),
+      couponOrderRevenue: toNum(summarySource?.couponOrderRevenue ?? summarySource?.couponGeneratedRevenue ?? summarySource?.orderRevenue ?? summarySource?.revenue),
+      uniqueCustomers: toNum(summarySource?.uniqueCustomers ?? summarySource?.distinctCustomers),
+      averageOrderValue: toNum(summarySource?.averageOrderValue ?? summarySource?.avgOrderValue ?? summarySource?.aov),
+      redemptionRate: toNum(summarySource?.redemptionRate),
+    },
+    monthlySeries,
+    topCoupons,
+    lowestCoupons,
+    recentActivities,
+    raw: root,
+    message: response?.message || '',
+  }
+}
+
+/**
+ * Fetches paginated coupon redemption history via
+ * GET /api/super-admin/offers-coupons/coupons/redemptions?page=1&limit=20.
+ */
+export const fetchCouponRedemptions = async ({
+  page = 1,
+  limit = 20,
+  search = '',
+  couponCode = '',
+  status = '',
+  startDate = '',
+  endDate = '',
+} = {}) => {
+  const cleanPage = Math.max(1, Number(page) || 1)
+  const cleanLimit = Math.max(1, Number(limit) || 20)
+  const params = {
+    page: cleanPage,
+    limit: cleanLimit,
+    ...(String(search || '').trim() ? { search: String(search).trim() } : {}),
+    ...(couponCode ? { couponCode } : {}),
+    ...(status ? { status } : {}),
+    ...(startDate ? { startDate } : {}),
+    ...(endDate ? { endDate } : {}),
+  }
+
+  const response = await getCouponRedemptions(params)
+  const root = response?.data?.data || response?.data || response || {}
+  let rawList = []
+  if (Array.isArray(response?.data?.redemptions)) rawList = response.data.redemptions
+  else if (Array.isArray(root?.redemptions)) rawList = root.redemptions
+  else if (Array.isArray(root?.items)) rawList = root.items
+  else if (Array.isArray(root?.docs)) rawList = root.docs
+  else if (Array.isArray(root?.records)) rawList = root.records
+  else if (Array.isArray(root)) rawList = root
+  else if (Array.isArray(response?.redemptions)) rawList = response.redemptions
+
+  const rawPagination =
+    response?.data?.pagination ||
+    response?.data?.data?.pagination ||
+    response?.pagination ||
+    response?.meta ||
+    (root && typeof root === 'object' && !Array.isArray(root) ? root.pagination : null) ||
+    null
+
+  const resolvedLimit = Number(rawPagination?.limit ?? rawPagination?.perPage ?? cleanLimit) || cleanLimit
+  const resolvedPage = Number(rawPagination?.page ?? rawPagination?.currentPage ?? cleanPage) || cleanPage
+  const totalItems = Number(
+    rawPagination?.total ??
+    rawPagination?.totalItems ??
+    rawPagination?.totalRedemptions ??
+    rawPagination?.totalCount ??
+    rawPagination?.count ??
+    rawList.length
+  )
+  const resolvedTotalPages = Math.max(
+    1,
+    Number(rawPagination?.totalPages ?? rawPagination?.pages ?? Math.ceil((totalItems || 0) / resolvedLimit)) || 1
+  )
+
+  const redemptions = rawList.map((r, idx) => {
+    const orderObj = r?.orderId && typeof r.orderId === 'object' ? r.orderId : (r?.order || {})
+    const customerObj =
+      (r?.customerId && typeof r.customerId === 'object' && r.customerId) ||
+      (r?.customer && typeof r.customer === 'object' && r.customer) ||
+      (r?.userId && typeof r.userId === 'object' && r.userId) ||
+      (r?.user && typeof r.user === 'object' && r.user) ||
+      {}
+    const vendorObj =
+      (r?.vendorId && typeof r.vendorId === 'object' && r.vendorId) ||
+      (r?.vendor && typeof r.vendor === 'object' && r.vendor) ||
+      {}
+    const couponObj =
+      (r?.couponId && typeof r.couponId === 'object' && r.couponId) ||
+      (r?.coupon && typeof r.coupon === 'object' && r.coupon) ||
+      {}
+
+    const orderAmount = Number(r?.orderAmount ?? r?.subtotal ?? r?.cartTotal ?? r?.totalBeforeDiscount ?? orderObj?.subtotal ?? 0) || 0
+    const discountAmount = Number(r?.discountAmount ?? r?.discountGiven ?? r?.discount ?? 0) || 0
+    const rawFinal = r?.finalAmount ?? r?.finalOrderAmount ?? r?.totalAmount ?? orderObj?.totalAmount
+    const finalAmount = rawFinal !== undefined && rawFinal !== null
+      ? (Number(rawFinal) || 0)
+      : Math.max(0, orderAmount - discountAmount)
+
+    return {
+      id: String(r?._id || r?.id || `red-${resolvedPage}-${idx + 1}`),
+      orderId: String(
+        r?.orderNumber ||
+        r?.orderNo ||
+        orderObj?.orderNumber ||
+        orderObj?.orderNo ||
+        (typeof r?.orderId === 'string' ? r.orderId : '') ||
+        orderObj?._id ||
+        r?._id ||
+        '—'
+      ),
+      customerName: String(r?.customerName || customerObj?.fullName || customerObj?.name || 'Customer'),
+      customerEmail: String(r?.customerEmail || customerObj?.email || '—'),
+      couponCode: String(r?.couponCode || r?.code || couponObj?.code || couponObj?.couponCode || '—').trim().toUpperCase(),
+      orderAmount,
+      discountAmount,
+      finalAmount,
+      vendorName: String(r?.vendorName || vendorObj?.storeName || vendorObj?.shopName || vendorObj?.name || 'Marketplace'),
+      redeemedAt: r?.redeemedAt || r?.usedAt || r?.createdAt || r?.date || null,
+      orderStatus: String(r?.orderStatus || orderObj?.orderStatus || orderObj?.status || r?.status || 'Confirmed'),
+      raw: r,
+    }
+  })
+
+  return {
+    redemptions,
+    pagination: {
+      page: resolvedPage,
+      limit: resolvedLimit,
+      total: Number.isFinite(totalItems) ? totalItems : redemptions.length,
+      totalPages: resolvedTotalPages,
+      hasServerPagination: Boolean(rawPagination),
+    },
+    message: response?.message || '',
+  }
 }
 
 /**

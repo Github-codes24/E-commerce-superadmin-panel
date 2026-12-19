@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react'
+import React, { useState, useRef, useEffect } from 'react'
 import {
   ArrowLeft,
   ChevronDown,
@@ -18,15 +18,16 @@ import {
   Calendar,
   Layout,
   Trash2,
+  Loader2,
 } from 'lucide-react'
 import SearchableMultiSelect from './SearchableMultiSelect'
+import { requestGeneratedCouponCode } from '../../services/couponService'
 import {
   DEFAULT_COUPON_FORM,
   DISCOUNT_TYPES,
   DISCOUNT_METHODS,
   SHIPPING_METHODS,
   CUSTOMER_GROUPS,
-  generateUniqueCouponCode,
   validateCouponForm,
   resolveCouponLifecycleStatus,
 } from '../../utils/couponRules'
@@ -40,9 +41,11 @@ function CouponFormPage({
   existingCoupons = [],
   entityOptions = { vendors: [], products: [], categories: [], customers: [] },
   submitting = false,
+  loadingDetail = false,
   onSave,
   onPreview,
   onCancel,
+  showToast,
 }) {
   const todayStr = new Date().toISOString().split('T')[0]
   const nextMonthStr = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0]
@@ -76,13 +79,27 @@ function CouponFormPage({
   })
   const [errors, setErrors] = useState({})
   const [formBannerError, setFormBannerError] = useState('')
+  const [generatingCode, setGeneratingCode] = useState(false)
   const fileInputRef = useRef(null)
+  const isDirtyRef = useRef(false)
+
+  useEffect(() => {
+    if (!editingCoupon || isDirtyRef.current) return
+    setForm((prev) => ({
+      ...DEFAULT_COUPON_FORM,
+      ...editingCoupon,
+      startDate: editingCoupon.startDate || prev.startDate || todayStr,
+      endDate: editingCoupon.endDate || prev.endDate || nextMonthStr,
+      imageFile: prev.imageFile || null,
+    }))
+  }, [editingCoupon, todayStr, nextMonthStr])
 
   const toggleSection = (key) => {
     setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }))
   }
 
   const updateField = (field, value) => {
+    isDirtyRef.current = true
     setForm((prev) => ({ ...prev, [field]: value }))
     if (errors[field]) {
       setErrors((prev) => {
@@ -93,10 +110,23 @@ function CouponFormPage({
     }
   }
 
-  const handleGenerateCode = () => {
-    const existingCodes = existingCoupons.map((c) => c.code)
-    const generated = generateUniqueCouponCode(existingCodes)
-    updateField('code', generated)
+  const handleGenerateCode = async () => {
+    if (generatingCode) return
+    setFormBannerError('')
+    try {
+      setGeneratingCode(true)
+      const { code, message } = await requestGeneratedCouponCode({
+        title: form.title,
+      })
+      updateField('code', code)
+      showToast?.(message || `Generated code: ${code}`, 'success')
+    } catch (err) {
+      const errorMsg = err?.response?.data?.message || err?.message || 'Failed to generate coupon code.'
+      setFormBannerError(errorMsg)
+      showToast?.(errorMsg, 'error')
+    } finally {
+      setGeneratingCode(false)
+    }
   }
 
   const handleImageSelect = (e) => {
@@ -181,6 +211,11 @@ function CouponFormPage({
           </div>
         </div>
         <div className="cm-header-right-badges">
+          {loadingDetail && (
+            <span className="cm-sample-pill">
+              <Loader2 size={12} className="btn-spinner" /> Syncing live details...
+            </span>
+          )}
           <span className={`cm-lifecycle-badge ${lifecyclePreview.toLowerCase()}`}>
             Live Status Preview: {lifecyclePreview}
           </span>
@@ -264,8 +299,10 @@ function CouponFormPage({
                       type="button"
                       className="cm-generate-btn"
                       onClick={handleGenerateCode}
+                      disabled={generatingCode || submitting}
                     >
-                      <Sparkles size={14} /> Generate Code
+                      {generatingCode ? <Loader2 size={14} className="btn-spinner" /> : <Sparkles size={14} />}
+                      <span>{generatingCode ? 'Generating...' : 'Generate Code'}</span>
                     </button>
                   </div>
                   {errors.code && <span className="cm-field-error">{errors.code}</span>}

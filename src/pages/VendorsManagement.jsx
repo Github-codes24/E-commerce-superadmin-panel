@@ -1205,9 +1205,8 @@ function VendorsManagement({ onNavigateToPlans }) {
         }
       })
 
-      setVendorsList(mappedVendors)
       setSummary(payload.summary)
-      setVendorsList(payload.vendors.map(mapVendorApiRecord))
+      setVendorsList(mappedVendors)
       setTopVendors(payload.topVendorsBySales)
       setRecentRegistrations(payload.recentVendors)
       setPaginationData(payload.pagination)
@@ -1238,13 +1237,8 @@ function VendorsManagement({ onNavigateToPlans }) {
 
   // Fetch Single Vendor By ID, Products, and Orders (GET /api/superadmin/vendors/:id)
   const handleViewVendor = async (vendor) => {
-    const initialProducts = Array.isArray(vendor.productsList)
-      ? vendor.productsList
-      : (isApiLoaded ? [] : DEFAULT_DEMO_PRODUCTS)
-
-    const initialOrders = Array.isArray(vendor.ordersList)
-      ? vendor.ordersList
-      : (isApiLoaded ? [] : DEFAULT_DEMO_ORDERS)
+    const initialProducts = Array.isArray(vendor.productsList) ? vendor.productsList : []
+    const initialOrders = Array.isArray(vendor.ordersList) ? vendor.ordersList : []
     const viewReqId = ++vendorViewRequestRef.current
 
     const initialProductCount = vendor.hasBackendProductCount
@@ -1318,9 +1312,7 @@ function VendorsManagement({ onNavigateToPlans }) {
       // Sanitize products so that category, name, price, stock, status are guaranteed strings/primitives
       const rawProductsList = (Array.isArray(combinedProducts) && combinedProducts.length > 0)
         ? combinedProducts
-        : (Array.isArray(initialProducts) && initialProducts.length > 0
-            ? initialProducts
-            : ((isApiLoaded || data) ? [] : DEFAULT_DEMO_PRODUCTS))
+        : initialProducts
 
       const sanitizedProducts = rawProductsList.map((p, idx) => {
         const catName = typeof p.category === 'object' && p.category !== null
@@ -1365,9 +1357,7 @@ function VendorsManagement({ onNavigateToPlans }) {
 
       const rawOrdersList = (Array.isArray(combinedOrders) && combinedOrders.length > 0)
         ? combinedOrders
-        : (Array.isArray(initialOrders) && initialOrders.length > 0
-            ? initialOrders
-            : ((isApiLoaded || data) ? [] : DEFAULT_DEMO_ORDERS))
+        : initialOrders
 
       const sanitizedOrders = rawOrdersList.map((o, idx) => {
         const oId = typeof o.orderNumber === 'string'

@@ -21,6 +21,7 @@ import {
   RotateCw,
 } from 'lucide-react'
 import { createOfferCoupon, getAllOffersCoupons, getOfferCouponById, updateOfferCoupon, updateOfferCouponStatus, deleteOfferCoupon, getAllCategories } from '../services/superAdminService'
+import { requestGeneratedCouponCode } from '../services/couponService'
 import RichTextEditor from '../components/RichTextEditor'
 import TablePagination from '../components/TablePagination'
 import BulkDeleteBar from '../components/BulkDeleteBar'
@@ -823,6 +824,7 @@ function OffersCoupons({ defaultTab = 'Offers' }) {
   const [editLoading, setEditLoading] = useState(false)
   const [formError, setFormError] = useState(null)
   const [isExclusiveError, setIsExclusiveError] = useState('')
+  const [generatingModalCode, setGeneratingModalCode] = useState(false)
   const [descriptionError, setDescriptionError] = useState('')
   const [applicableCategoryError, setApplicableCategoryError] = useState('')
   const [offerCategories, setOfferCategories] = useState([])
@@ -2722,13 +2724,53 @@ function OffersCoupons({ defaultTab = 'Offers' }) {
                 <>
                   <div className="offer-modal-field">
                     <label>Coupon Code / Title <span style={{ color: '#ef4444' }}>*</span></label>
-                    <input
-                      type="text"
-                      placeholder="e.g. FESTIVAL20"
-                      value={formData.title || formData.code}
-                      onChange={(e) => setFormData({ ...formData, title: e.target.value, code: e.target.value })}
-                      required
-                    />
+                    <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                      <input
+                        type="text"
+                        placeholder="e.g. FESTIVAL20"
+                        value={formData.title || formData.code}
+                        onChange={(e) => {
+                          const val = e.target.value.toUpperCase()
+                          setFormData({ ...formData, title: val, code: val })
+                        }}
+                        style={{ flex: 1 }}
+                        required
+                      />
+                      <button
+                        type="button"
+                        disabled={generatingModalCode || isSubmitting}
+                        onClick={async () => {
+                          if (generatingModalCode) return
+                          setFormError(null)
+                          try {
+                            setGeneratingModalCode(true)
+                            const { code, message } = await requestGeneratedCouponCode()
+                            setFormData((prev) => ({ ...prev, title: code, code }))
+                            showToast(message || `Generated code: ${code}`, 'success')
+                          } catch (err) {
+                            const msg = err?.response?.data?.message || err?.message || 'Failed to generate coupon code.'
+                            setFormError(msg)
+                          } finally {
+                            setGeneratingModalCode(false)
+                          }
+                        }}
+                        style={{
+                          height: '40px',
+                          padding: '0 12px',
+                          borderRadius: '8px',
+                          border: '1px solid #d8c2ff',
+                          backgroundColor: '#ede9fe',
+                          color: '#6d28d9',
+                          fontSize: '12.5px',
+                          fontWeight: 700,
+                          whiteSpace: 'nowrap',
+                          cursor: (generatingModalCode || isSubmitting) ? 'not-allowed' : 'pointer',
+                          opacity: (generatingModalCode || isSubmitting) ? 0.65 : 1,
+                        }}
+                      >
+                        {generatingModalCode ? 'Generating...' : 'Generate Code'}
+                      </button>
+                    </div>
                   </div>
 
                   <div className="offer-modal-field">

@@ -186,7 +186,10 @@ function CouponDetailsPage({
             disabled={toggling}
             onClick={() => onToggleStatus(coupon)}
           >
-            <Power size={15} /> {lifecycle === 'Active' ? 'Deactivate' : 'Activate'}
+            <Power size={15} />{' '}
+            {lifecycle === 'Active' || String(coupon.status || '').trim().toLowerCase() === 'active'
+              ? 'Deactivate'
+              : 'Activate'}
           </button>
           <button type="button" className="cm-btn-danger-outline" onClick={() => onDelete(coupon)}>
             <Trash2 size={15} /> Delete

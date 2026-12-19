@@ -190,6 +190,11 @@ export const updateAdminStatus = async (id, status) => {
  * Headers: Authorization: Bearer <Token>
  * @param {string} id - Admin ID
  */
+export const deleteAdmin = async (id) => {
+  const response = await api.delete(`/superadmin/admins/delete/${id}`);
+  return response.data;
+};
+
 /**
  * 11 - Get All Products (GET /api/superadmin/products)
  * Method: GET
@@ -204,6 +209,22 @@ export const getAllProducts = async (params = {}) => {
   } catch (err) {
     if (err?.response?.status === 404) {
       const fallback = await api.get('/products', { params });
+      return fallback.data;
+    }
+    throw err;
+  }
+};
+
+/**
+ * 12 - Get Product By ID (GET /api/superadmin/products/:id)
+ */
+export const getProductById = async (id) => {
+  try {
+    const response = await api.get(`/superadmin/products/${id}`);
+    return response.data;
+  } catch (err) {
+    if (err?.response?.status === 404) {
+      const fallback = await api.get(`/products/${id}`);
       return fallback.data;
     }
     throw err;

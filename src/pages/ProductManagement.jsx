@@ -1923,65 +1923,6 @@ function ProductManagement() {
     }
   }
 
-  // Fetch All Products from API (/api/superadmin/products)
-  const fetchProductsLegacy = async () => {
-    try {
-      setLoading(true)
-      setFetchError(null)
-      const res = await getAllProducts()
-
-      // Robust extraction of products data from any backend response format
-      const productsData = extractProductsList(res)
-
-      const custom = getStoredCustomProducts()
-      const apiFormatted = productsData.map((item, idx) => formatProductItem(item, idx)).filter(Boolean)
-
-      const mergedMap = new Map()
-      // Custom created products first so admin creations always stay at the top
-      custom.forEach(p => {
-        const key = String(p._id || p.id || p.sku || p.name)
-        mergedMap.set(key, p)
-      })
-      apiFormatted.forEach(p => {
-        const key = String(p._id || p.id || p.sku || p.name)
-        if (!mergedMap.has(key)) {
-          mergedMap.set(key, p)
-        }
-      })
-
-      let mergedList = Array.from(mergedMap.values())
-      if (mergedList.length === 0 && !isApiLoaded) {
-        mergedList = custom.length > 0 ? [...custom, ...DEFAULT_PRODUCTS] : DEFAULT_PRODUCTS
-      }
-
-      setProductsList(mergedList)
-      setIsApiLoaded(true)
-
-      const pagination = res?.data?.pagination || res?.pagination || res?.message?.pagination
-      if (pagination) {
-        setPaginationData({
-          currentPage: pagination.currentPage || pagination.page || 1,
-          totalPages: pagination.totalPages || Math.ceil((pagination.total || pagination.totalProducts || mergedList.length) / 10) || 1,
-          totalProducts: pagination.totalProducts !== undefined ? pagination.totalProducts : (pagination.total !== undefined ? pagination.total : mergedList.length),
-          limit: pagination.limit || 10
-        })
-      } else {
-        setPaginationData(prev => ({
-          ...prev,
-          totalProducts: mergedList.length,
-          totalPages: Math.ceil(mergedList.length / 10) || 1
-        }))
-      }
-    } catch (err) {
-      console.error('Failed to fetch products:', err)
-      const errorMsg = err?.response?.data?.message || err?.message || 'Failed to fetch products.'
-      setFetchError(errorMsg)
-      // Keep custom + default products so UI remains interactive
-    } finally {
-      setLoading(false)
-    }
-  }
-
   // Backend categories live state
   const [backendCategories, setBackendCategories] = useState([])
   const [parentCategories, setParentCategories] = useState([])
