@@ -34,6 +34,8 @@ import {
   validateVariantState,
   extractVariantStateFromProduct,
   buildVariantApiPayload,
+  validateColorImageFile,
+  collectColorImageList,
 } from '../utils/productVariants'
 import RichTextEditor from '../components/RichTextEditor'
 import { sanitizeProductDescriptionHtml, stripHtmlToText } from '../utils/htmlSanitizer'
@@ -2727,6 +2729,9 @@ function ProductManagement() {
   const [variantsSyncing, setVariantsSyncing] = useState(false)
   const [variantActionKey, setVariantActionKey] = useState('')
   const [colorActionId, setColorActionId] = useState('')
+  const [colorImageErrors, setColorImageErrors] = useState({})
+  const [colorPreviewModal, setColorPreviewModal] = useState(null)
+  const [colorDragInfo, setColorDragInfo] = useState(null)
   const [fieldErrors, setFieldErrors] = useState({
     image: '',
     name: '',
@@ -2819,6 +2824,12 @@ function ProductManagement() {
       ...prev,
       colors: prev.colors.filter(c => c.id !== colorId),
     }))
+    setColorImageErrors(prev => {
+      if (!prev[colorId]) return prev
+      const next = { ...prev }
+      delete next[colorId]
+      return next
+    })
   }
 
   const handleColorVariantFieldChange = (colorId, field, value) => {
@@ -2833,24 +2844,62 @@ function ProductManagement() {
     event.target.value = ''
     if (files.length === 0) return
 
+    const validFiles = []
+    const rejectedErrors = []
     files.forEach(file => {
-      const reader = new FileReader()
-      reader.onloadend = () => {
-        const dataUrl = reader.result
-        if (!dataUrl) return
-        updateVariantState(prev => ({
-          ...prev,
-          colors: prev.colors.map(c => {
-            if (c.id !== colorId) return c
-            return {
-              ...c,
-              images: [...(c.images || []), dataUrl],
-              fileByPreview: { ...(c.fileByPreview || {}), [dataUrl]: file },
-            }
-          }),
-        }))
+      const err = validateColorImageFile(file)
+      if (err) {
+        rejectedErrors.push(err)
+      } else {
+        validFiles.push(file)
       }
-      reader.readAsDataURL(file)
+    })
+
+    if (rejectedErrors.length > 0) {
+      const errorText = rejectedErrors[0]
+      setColorImageErrors(prev => ({ ...prev, [colorId]: errorText }))
+      showToast(errorText, 'error')
+    } else {
+      setColorImageErrors(prev => {
+        if (!prev[colorId]) return prev
+        const next = { ...prev }
+        delete next[colorId]
+        return next
+      })
+    }
+
+    if (validFiles.length === 0) return
+
+    Promise.all(
+      validFiles.map(
+        (file) =>
+          new Promise((resolve) => {
+            const reader = new FileReader()
+            reader.onloadend = () => resolve(reader.result ? { dataUrl: reader.result, file } : null)
+            reader.onerror = () => resolve(null)
+            reader.readAsDataURL(file)
+          })
+      )
+    ).then((loadedItems) => {
+      const ready = loadedItems.filter(Boolean)
+      if (ready.length === 0) return
+      updateVariantState(prev => ({
+        ...prev,
+        colors: prev.colors.map(c => {
+          if (c.id !== colorId) return c
+          const nextFileMap = { ...(c.fileByPreview || {}) }
+          const newUrls = []
+          ready.forEach(({ dataUrl, file }) => {
+            newUrls.push(dataUrl)
+            nextFileMap[dataUrl] = file
+          })
+          return {
+            ...c,
+            images: [...(c.images || []), ...newUrls],
+            fileByPreview: nextFileMap,
+          }
+        }),
+      }))
     })
   }
 
@@ -2871,6 +2920,39 @@ function ProductManagement() {
         }
       }),
     }))
+    setColorImageErrors(prev => {
+      if (!prev[colorId]) return prev
+      const next = { ...prev }
+      delete next[colorId]
+      return next
+    })
+  }
+
+  const handleMoveColorImage = (colorId, fromIndex, toIndex) => {
+    if (fromIndex === toIndex || toIndex < 0) return
+    updateVariantState(prev => ({
+      ...prev,
+      colors: prev.colors.map(c => {
+        if (c.id !== colorId) return c
+        const list = [...(c.images || [])]
+        if (fromIndex < 0 || fromIndex >= list.length || toIndex >= list.length) return c
+        const [moved] = list.splice(fromIndex, 1)
+        list.splice(toIndex, 0, moved)
+        return { ...c, images: list }
+      }),
+    }))
+  }
+
+  const handleOpenColorPreview = (colorName, colorCode, images, index = 0) => {
+    const cleanImages = (Array.isArray(images) ? images : []).map(img => getFullImageUrl(img) || img).filter(Boolean)
+    if (cleanImages.length === 0) return
+    setColorPreviewModal({
+      colorName: colorName || 'Color Gallery',
+      colorCode: normalizeHexColor(colorCode),
+      images: cleanImages,
+      index: Math.max(0, Math.min(index, cleanImages.length - 1)),
+      zoom: 1,
+    })
   }
 
   const handleVariantRowFieldChange = (rowKey, field, value) => {
@@ -2917,7 +2999,10 @@ function ProductManagement() {
     const resolved = []
     for (const col of colors) {
       const finalUrls = []
-      for (const img of (col.images || [])) {
+      const failedIndexes = []
+      const sourceImages = Array.isArray(col.images) ? col.images : []
+      for (let i = 0; i < sourceImages.length; i += 1) {
+        const img = sourceImages[i]
         const pendingFile = col.fileByPreview?.[img]
         if (pendingFile || (typeof img === 'string' && img.startsWith('data:'))) {
           try {
@@ -2929,8 +3014,16 @@ function ProductManagement() {
           } catch (s3Err) {
             console.warn('S3 color variant image upload warning:', s3Err?.message)
           }
+          failedIndexes.push(i + 1)
+          continue
         }
-        finalUrls.push(img)
+        if (typeof img === 'string' && img.trim()) {
+          finalUrls.push(img.trim())
+        }
+      }
+      if (failedIndexes.length > 0) {
+        const colorLabel = String(col.name || '').trim() || 'selected color'
+        throw new Error(`Failed to upload image #${failedIndexes.join(', #')} for color "${colorLabel}". Please check connection and retry.`)
       }
       resolved.push({
         ...col,
@@ -3005,24 +3098,48 @@ function ProductManagement() {
     try {
       requireSuperAdminSession()
       setColorActionId(col.id)
+
+      const orderedUrls = []
+      const pendingFallbackFiles = []
+      for (const img of (col.images || [])) {
+        const pendingFile = col.fileByPreview?.[img]
+        if (pendingFile || (typeof img === 'string' && img.startsWith('data:'))) {
+          try {
+            const s3Res = await uploadFileToS3(pendingFile || img, 'products')
+            if (s3Res?.url) {
+              orderedUrls.push(s3Res.url)
+              continue
+            }
+          } catch (s3Err) {
+            console.warn('S3 color image upload warning:', s3Err?.message)
+          }
+          if (pendingFile) {
+            pendingFallbackFiles.push(pendingFile)
+          }
+          continue
+        }
+        if (typeof img === 'string' && img.trim()) {
+          orderedUrls.push(img.trim())
+        }
+      }
+
       const fd = new FormData()
       fd.append('colorName', cleanName)
       fd.append('colorCode', hexCode)
       fd.append('additionalPrice', String(addPrice))
+      fd.append('images', JSON.stringify(orderedUrls))
+      fd.append('imageUrls', JSON.stringify(orderedUrls))
+      fd.append('image', orderedUrls[0] || '')
 
-      const firstImg = Array.isArray(col.images) && col.images.length > 0 ? col.images[0] : ''
-      const pendingFile = firstImg ? col.fileByPreview?.[firstImg] : null
-      if (pendingFile) {
-        fd.append('image', pendingFile)
-      } else if (firstImg && !firstImg.startsWith('data:')) {
-        fd.append('image', firstImg)
-      }
+      pendingFallbackFiles.forEach((file) => {
+        fd.append('images', file)
+      })
 
       const res = mongoColorId
         ? await updateProductColor(prodId, mongoColorId, fd)
         : await addProductColor(prodId, fd)
 
-      showToast(res?.message || (mongoColorId ? 'Color updated successfully.' : 'Color added successfully.'), 'success')
+      showToast(res?.message || (mongoColorId ? 'Color and gallery updated successfully.' : 'Color and gallery added successfully.'), 'success')
       await syncEditingVariantsFromApi(prodId)
       await fetchProducts(currentPage)
     } catch (err) {
@@ -3284,6 +3401,8 @@ function ProductManagement() {
     setCustomSizeInput('')
     setVariantError('')
     setVariantRowErrors({})
+    setColorImageErrors({})
+    setColorPreviewModal(null)
     setFieldErrors({
       image: '',
       name: '',
@@ -4187,6 +4306,8 @@ function ProductManagement() {
     setCustomSizeInput('')
     setVariantError('')
     setVariantRowErrors({})
+    setColorImageErrors({})
+    setColorPreviewModal(null)
     setFieldErrors({
       image: '',
       name: '',
@@ -5263,6 +5384,9 @@ function ProductManagement() {
                         const sizeLabel = populatedSize?.size || populatedSize?.name || v.size || v.sizeName || ''
                         const colorLabel = populatedColor?.colorName || populatedColor?.name || v.colorName || v.color || ''
                         const colorHex = populatedColor?.colorCode || populatedColor?.code || v.colorCode || ''
+                        const colorGallery = collectColorImageList(populatedColor, (u) => getFullImageUrl(u) || u).length > 0
+                          ? collectColorImageList(populatedColor, (u) => getFullImageUrl(u) || u)
+                          : collectColorImageList(v, (u) => getFullImageUrl(u) || u)
                         const stockVal = v.stockQuantity ?? v.stock ?? 0
                         const priceVal = v.finalPrice ?? v.price ?? 0
                         const isActiveVar = v.isActive !== false
@@ -5278,6 +5402,17 @@ function ProductManagement() {
                                     )}
                                     <span>{colorLabel}</span>
                                   </span>
+                                )}
+                                {colorGallery.length > 0 && (
+                                  <button
+                                    type="button"
+                                    className="variant-view-gallery-pill"
+                                    onClick={() => handleOpenColorPreview(colorLabel, colorHex, colorGallery, 0)}
+                                    title={`Preview ${colorGallery.length} image(s) for ${colorLabel || 'color'}`}
+                                  >
+                                    <img src={colorGallery[0]} alt={colorLabel || 'Color'} />
+                                    <span>{colorGallery.length} img{colorGallery.length === 1 ? '' : 's'}</span>
+                                  </button>
                                 )}
                               </div>
                             </td>
@@ -5295,6 +5430,42 @@ function ProductManagement() {
                     </tbody>
                   </table>
                 </div>
+
+                {Array.isArray(viewedProduct.colors) && viewedProduct.colors.some(c => collectColorImageList(c, (u) => getFullImageUrl(u) || u).length > 0) && (
+                  <div className="variant-view-colors-galleries">
+                    <div className="variant-view-colors-title">Color-Specific Image Galleries</div>
+                    <div className="variant-view-colors-grid">
+                      {viewedProduct.colors.map((c, cIdx) => {
+                        const cImgs = collectColorImageList(c, (u) => getFullImageUrl(u) || u)
+                        if (cImgs.length === 0) return null
+                        const cName = c.colorName || c.name || `Color ${cIdx + 1}`
+                        const cHex = c.colorCode || c.code || '#000000'
+                        return (
+                          <div key={c._id || c.id || cIdx} className="variant-view-color-group">
+                            <div className="variant-view-color-label">
+                              <span className="variant-color-dot" style={{ backgroundColor: normalizeHexColor(cHex) }} />
+                              <span>{cName}</span>
+                              <span className="variant-count-badge">{cImgs.length}</span>
+                            </div>
+                            <div className="variant-view-color-thumbs">
+                              {cImgs.map((imgUrl, iIdx) => (
+                                <button
+                                  key={`${cName}-${iIdx}`}
+                                  type="button"
+                                  className="variant-view-thumb-btn"
+                                  onClick={() => handleOpenColorPreview(cName, cHex, cImgs, iIdx)}
+                                  title={`Preview ${cName} image ${iIdx + 1}`}
+                                >
+                                  <img src={imgUrl} alt={`${cName} ${iIdx + 1}`} />
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
@@ -6414,37 +6585,114 @@ function ProductManagement() {
                       </div>
 
                       <div className="variant-color-images-row">
-                        <label className="variant-color-upload-btn">
-                          <Upload style={{ width: '14px', height: '14px' }} />
-                          <span>Upload Color Images</span>
-                          <input
-                            type="file"
-                            multiple
-                            accept="image/*"
-                            onChange={(e) => handleColorImagesUpload(col.id, e)}
-                          />
-                        </label>
+                        <div className="variant-color-upload-controls">
+                          <label className="variant-color-upload-btn">
+                            <Upload style={{ width: '14px', height: '14px' }} />
+                            <span>Upload Color Images</span>
+                            <input
+                              type="file"
+                              multiple
+                              accept="image/jpeg,image/jpg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
+                              onChange={(e) => handleColorImagesUpload(col.id, e)}
+                            />
+                          </label>
+                          <span className="variant-color-upload-hint">
+                            JPG, JPEG, PNG, WebP (up to 5MB each) • Drag or use arrows to reorder
+                          </span>
+                        </div>
+
+                        {colorImageErrors[col.id] && (
+                          <span className="field-validation-error" role="alert">
+                            <AlertCircle style={{ width: '13px', height: '13px', flexShrink: 0 }} />
+                            {colorImageErrors[col.id]}
+                          </span>
+                        )}
 
                         {Array.isArray(col.images) && col.images.length > 0 ? (
                           <div className="variant-color-thumbs">
-                            {col.images.map((imgUrl, imgIdx) => (
-                              <div key={`${col.id}-img-${imgIdx}`} className="variant-color-thumb">
-                                <img
-                                  src={getFullImageUrl(imgUrl) || imgUrl}
-                                  alt={`${col.name || 'Color'} preview ${imgIdx + 1}`}
-                                />
-                                <button
-                                  type="button"
-                                  onClick={() => handleRemoveColorImage(col.id, imgIdx)}
-                                  aria-label="Remove color image"
+                            {col.images.map((imgUrl, imgIdx) => {
+                              const displaySrc = getFullImageUrl(imgUrl) || imgUrl
+                              const totalImgs = col.images.length
+                              const isDraggingThis = colorDragInfo?.colorId === col.id && colorDragInfo?.fromIndex === imgIdx
+                              return (
+                              <div
+                                key={`${col.id}-img-${imgIdx}`}
+                                className={`variant-color-thumb-card ${imgIdx === 0 ? 'is-primary' : ''} ${isDraggingThis ? 'is-dragging' : ''}`}
+                                draggable={totalImgs > 1}
+                                onDragStart={() => setColorDragInfo({ colorId: col.id, fromIndex: imgIdx })}
+                                onDragOver={(e) => {
+                                  if (colorDragInfo?.colorId === col.id) {
+                                    e.preventDefault()
+                                  }
+                                }}
+                                onDrop={(e) => {
+                                  e.preventDefault()
+                                  if (colorDragInfo?.colorId === col.id && colorDragInfo.fromIndex !== imgIdx) {
+                                    handleMoveColorImage(col.id, colorDragInfo.fromIndex, imgIdx)
+                                  }
+                                  setColorDragInfo(null)
+                                }}
+                                onDragEnd={() => setColorDragInfo(null)}
+                              >
+                                <div
+                                  className="variant-color-thumb-img-wrap"
+                                  onClick={() => handleOpenColorPreview(col.name || `Color #${idx + 1}`, col.code, col.images, imgIdx)}
+                                  title="Click to preview full image"
                                 >
-                                  <X style={{ width: '11px', height: '11px' }} />
-                                </button>
+                                  <img
+                                    src={displaySrc}
+                                    alt={`${col.name || 'Color'} preview ${imgIdx + 1}`}
+                                  />
+                                  <span className="variant-color-img-badge">
+                                    {imgIdx === 0 ? 'Primary' : `#${imgIdx + 1}`}
+                                  </span>
+                                </div>
+                                <div className="variant-color-thumb-toolbar">
+                                  <button
+                                    type="button"
+                                    className="variant-thumb-tool-btn"
+                                    onClick={() => handleOpenColorPreview(col.name || `Color #${idx + 1}`, col.code, col.images, imgIdx)}
+                                    title="Preview image"
+                                    aria-label={`Preview ${col.name || 'color'} image ${imgIdx + 1}`}
+                                  >
+                                    <Eye style={{ width: '12px', height: '12px' }} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="variant-thumb-tool-btn"
+                                    disabled={imgIdx === 0}
+                                    onClick={() => handleMoveColorImage(col.id, imgIdx, imgIdx - 1)}
+                                    title="Move image left"
+                                    aria-label={`Move image ${imgIdx + 1} left`}
+                                  >
+                                    <ChevronLeft style={{ width: '12px', height: '12px' }} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="variant-thumb-tool-btn"
+                                    disabled={imgIdx === totalImgs - 1}
+                                    onClick={() => handleMoveColorImage(col.id, imgIdx, imgIdx + 1)}
+                                    title="Move image right"
+                                    aria-label={`Move image ${imgIdx + 1} right`}
+                                  >
+                                    <ChevronRight style={{ width: '12px', height: '12px' }} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="variant-thumb-tool-btn danger"
+                                    onClick={() => handleRemoveColorImage(col.id, imgIdx)}
+                                    title="Remove image"
+                                    aria-label={`Remove ${col.name || 'color'} image ${imgIdx + 1}`}
+                                  >
+                                    <Trash2 style={{ width: '12px', height: '12px' }} />
+                                  </button>
+                                </div>
                               </div>
-                            ))}
+                              )
+                            })}
                           </div>
                         ) : (
-                          <span className="variant-color-no-img">No separate images uploaded for this color</span>
+                          <span className="variant-color-no-img">No separate images uploaded for this color (default product images will be used as fallback)</span>
                         )}
                       </div>
                     </div>
@@ -7665,6 +7913,105 @@ function ProductManagement() {
           </div>
         )
       })()}
+
+      {/* Color Gallery Image Preview Modal */}
+      {colorPreviewModal && (
+        <div className="product-lightbox-overlay" onClick={() => setColorPreviewModal(null)} role="dialog" aria-modal="true" aria-label="Color image preview">
+          <div className="product-lightbox-content" onClick={(e) => e.stopPropagation()}>
+            <div className="product-lightbox-header">
+              <div className="product-lightbox-title-info" style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <span
+                  className="variant-color-dot"
+                  style={{ backgroundColor: colorPreviewModal.colorCode, width: '14px', height: '14px', borderColor: '#ffffff' }}
+                />
+                <span>{colorPreviewModal.colorName}</span>
+                <span style={{ opacity: 0.75, fontSize: '12px' }}>
+                  ({colorPreviewModal.index + 1} / {colorPreviewModal.images.length})
+                </span>
+              </div>
+              <div className="product-lightbox-actions">
+                <button
+                  type="button"
+                  className="lightbox-action-btn"
+                  onClick={() => setColorPreviewModal(prev => prev ? { ...prev, zoom: prev.zoom >= 2 ? 1 : prev.zoom + 0.5 } : null)}
+                  title={colorPreviewModal.zoom > 1 ? 'Reset Zoom' : 'Zoom In'}
+                >
+                  {colorPreviewModal.zoom > 1 ? <ZoomOut style={{ width: '18px', height: '18px' }} /> : <ZoomIn style={{ width: '18px', height: '18px' }} />}
+                  <span style={{ fontSize: '12px', marginLeft: '4px' }}>{Math.round(colorPreviewModal.zoom * 100)}%</span>
+                </button>
+                <button
+                  type="button"
+                  className="lightbox-action-btn close-btn"
+                  onClick={() => setColorPreviewModal(null)}
+                  aria-label="Close color image preview"
+                >
+                  <X style={{ width: '18px', height: '18px' }} />
+                </button>
+              </div>
+            </div>
+
+            <div className="product-lightbox-stage">
+              {colorPreviewModal.images.length > 1 && (
+                <button
+                  type="button"
+                  className="lightbox-nav-btn prev"
+                  onClick={() => setColorPreviewModal(prev => prev ? {
+                    ...prev,
+                    index: (prev.index - 1 + prev.images.length) % prev.images.length,
+                    zoom: 1,
+                  } : null)}
+                  aria-label="Previous color image"
+                >
+                  <ChevronLeft style={{ width: '24px', height: '24px' }} />
+                </button>
+              )}
+
+              <div className="product-lightbox-image-box">
+                <img
+                  src={colorPreviewModal.images[colorPreviewModal.index]}
+                  alt={`${colorPreviewModal.colorName} ${colorPreviewModal.index + 1}`}
+                  className="product-lightbox-image"
+                  style={{
+                    transform: `scale(${colorPreviewModal.zoom})`,
+                    cursor: colorPreviewModal.zoom > 1 ? 'zoom-out' : 'zoom-in',
+                  }}
+                  onClick={() => setColorPreviewModal(prev => prev ? { ...prev, zoom: prev.zoom === 1 ? 1.8 : 1 } : null)}
+                />
+              </div>
+
+              {colorPreviewModal.images.length > 1 && (
+                <button
+                  type="button"
+                  className="lightbox-nav-btn next"
+                  onClick={() => setColorPreviewModal(prev => prev ? {
+                    ...prev,
+                    index: (prev.index + 1) % prev.images.length,
+                    zoom: 1,
+                  } : null)}
+                  aria-label="Next color image"
+                >
+                  <ChevronRight style={{ width: '24px', height: '24px' }} />
+                </button>
+              )}
+            </div>
+
+            {colorPreviewModal.images.length > 1 && (
+              <div className="product-lightbox-bottom-thumbnails">
+                {colorPreviewModal.images.map((thumbUrl, tIdx) => (
+                  <button
+                    key={tIdx}
+                    type="button"
+                    className={`lightbox-thumbnail-box ${tIdx === colorPreviewModal.index ? 'active' : ''}`}
+                    onClick={() => setColorPreviewModal(prev => prev ? { ...prev, index: tIdx, zoom: 1 } : null)}
+                  >
+                    <img src={thumbUrl} alt={`Thumbnail ${tIdx + 1}`} />
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   )
 }

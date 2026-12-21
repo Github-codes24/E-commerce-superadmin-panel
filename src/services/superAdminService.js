@@ -407,12 +407,17 @@ export const getProductById = async (id) => {
   }
 };
 
-const cloneFormDataWithSingleImageField = (fd, targetField = 'image') => {
+const cloneFormDataWithSingleImageField = (fd, targetField = 'image', { singleFileOnly = false } = {}) => {
   if (typeof FormData === 'undefined' || !(fd instanceof FormData)) return fd;
   const cloned = new FormData();
+  let addedFile = false;
   for (const [key, val] of fd.entries()) {
-    if (key === 'images' || key === 'image') {
-      cloned.append(targetField, val);
+    const isBinary = (typeof File !== 'undefined' && val instanceof File) || (typeof Blob !== 'undefined' && val instanceof Blob);
+    if ((key === 'images' || key === 'image') && isBinary) {
+      if (!singleFileOnly || !addedFile) {
+        cloned.append(targetField, val);
+        addedFile = true;
+      }
     } else {
       cloned.append(key, val);
     }
@@ -552,17 +557,36 @@ export const deleteProductVariant = async (productId, variantId) => {
 
 // 18f. Add Product Color (POST /api/superadmin/products/:id/colors)
 export const addProductColor = async (productId, payload) => {
-  const response = await api.post(`/superadmin/products/${encodeURIComponent(String(productId))}/colors`, payload);
-  return response.data;
+  const endpoint = `/superadmin/products/${encodeURIComponent(String(productId))}/colors`;
+  const isFormData = typeof FormData !== 'undefined' && payload instanceof FormData;
+  try {
+    const response = await api.post(endpoint, payload);
+    return response.data;
+  } catch (err) {
+    if (isFormData && isUnexpectedFieldError(err)) {
+      const retryFd = cloneFormDataWithSingleImageField(payload, 'image', { singleFileOnly: true });
+      const retryRes = await api.post(endpoint, retryFd);
+      return retryRes.data;
+    }
+    throw err;
+  }
 };
 
 // 18g. Update Product Color (PUT /api/superadmin/products/:id/colors/:colorId)
 export const updateProductColor = async (productId, colorId, payload) => {
-  const response = await api.put(
-    `/superadmin/products/${encodeURIComponent(String(productId))}/colors/${encodeURIComponent(String(colorId))}`,
-    payload
-  );
-  return response.data;
+  const endpoint = `/superadmin/products/${encodeURIComponent(String(productId))}/colors/${encodeURIComponent(String(colorId))}`;
+  const isFormData = typeof FormData !== 'undefined' && payload instanceof FormData;
+  try {
+    const response = await api.put(endpoint, payload);
+    return response.data;
+  } catch (err) {
+    if (isFormData && isUnexpectedFieldError(err)) {
+      const retryFd = cloneFormDataWithSingleImageField(payload, 'image', { singleFileOnly: true });
+      const retryRes = await api.put(endpoint, retryFd);
+      return retryRes.data;
+    }
+    throw err;
+  }
 };
 
 // 18h. Delete / Deactivate Color (DELETE /api/superadmin/products/:id/colors/:colorId)

@@ -4,6 +4,57 @@ const SKU_REGEX = /^[a-zA-Z0-9_-]+$/
 const HEX_COLOR_REGEX = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/
 export const isMongoObjectId = (value) => typeof value === 'string' && /^[0-9a-fA-F]{24}$/.test(value)
 
+export const ALLOWED_COLOR_IMAGE_MIME_TYPES = new Set([
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/webp',
+])
+export const ALLOWED_COLOR_IMAGE_EXTENSIONS = /\.(jpe?g|png|webp)$/i
+export const MAX_COLOR_IMAGE_SIZE_BYTES = 5 * 1024 * 1024
+
+/**
+ * Validate a selected color image file (JPG, JPEG, PNG, WebP up to 5MB).
+ */
+export const validateColorImageFile = (file) => {
+  if (!file) return 'No file selected.'
+  const mime = String(file.type || '').toLowerCase()
+  const name = String(file.name || '')
+  const validType = (mime && ALLOWED_COLOR_IMAGE_MIME_TYPES.has(mime)) || (!mime && ALLOWED_COLOR_IMAGE_EXTENSIONS.test(name))
+  if (!validType || (name && !ALLOWED_COLOR_IMAGE_EXTENSIONS.test(name) && !ALLOWED_COLOR_IMAGE_MIME_TYPES.has(mime))) {
+    return `"${name || 'File'}" is not supported. Use JPG, JPEG, PNG, or WebP.`
+  }
+  if (typeof file.size === 'number' && file.size > MAX_COLOR_IMAGE_SIZE_BYTES) {
+    return `"${name || 'File'}" exceeds the 5MB size limit.`
+  }
+  return ''
+}
+
+/**
+ * Collect and deduplicate an ordered list of image URLs from both `images` and `image` fields.
+ */
+export const collectColorImageList = (source, resolveImgUrl = (u) => u) => {
+  if (!source || typeof source !== 'object') return []
+  const rawList = []
+  if (Array.isArray(source.images)) {
+    rawList.push(...source.images)
+  }
+  if (source.image) {
+    rawList.push(source.image)
+  }
+  const seen = new Set()
+  const result = []
+  rawList.forEach((item) => {
+    const rawUrl = typeof item === 'string' ? item : (item?.url || item?.imageUrl || '')
+    const resolved = resolveImgUrl(rawUrl)
+    if (resolved && !seen.has(resolved)) {
+      seen.add(resolved)
+      result.push(resolved)
+    }
+  })
+  return result
+}
+
 /**
  * Normalize a color string into a valid 6-digit hex code for HTML color inputs.
  */
@@ -400,9 +451,7 @@ export const extractVariantStateFromProduct = (product = {}, customMatch = null,
       const rawId = entry._id || entry.id
       const mongoId = isMongoObjectId(String(rawId || '')) ? String(rawId) : ''
       if (name && !colorsByName.has(name.toLowerCase())) {
-        const imgs = Array.isArray(entry.images)
-          ? entry.images.map((img) => resolveImgUrl(typeof img === 'string' ? img : img?.url)).filter(Boolean)
-          : (entry.image ? [resolveImgUrl(typeof entry.image === 'string' ? entry.image : entry.image?.url)].filter(Boolean) : [])
+        const imgs = collectColorImageList(entry, resolveImgUrl)
         const item = createEmptyColorItem({
           id: mongoId || entry.id || `color-saved-${idx}`,
           _id: mongoId,
@@ -432,10 +481,9 @@ export const extractVariantStateFromProduct = (product = {}, customMatch = null,
     ).trim()
     if (!name) return
     const key = name.toLowerCase()
-    const rawImgs = Array.isArray(populatedColor?.images) && populatedColor.images.length > 0
-      ? populatedColor.images
-      : (populatedColor?.image ? [populatedColor.image] : (Array.isArray(v.images) ? v.images : (v.image ? [v.image] : [])))
-    const imgs = rawImgs.map((img) => resolveImgUrl(typeof img === 'string' ? img : img?.url)).filter(Boolean)
+    const populatedImgs = collectColorImageList(populatedColor, resolveImgUrl)
+    const variantImgs = collectColorImageList(v, resolveImgUrl)
+    const imgs = populatedImgs.length > 0 ? populatedImgs : variantImgs
     if (!colorsByName.has(key)) {
       const item = createEmptyColorItem({
         id: colorIdStr || `color-saved-${idx}`,
@@ -597,10 +645,17 @@ export const buildVariantApiPayload = (variantState, variantRows, resolvedColors
         const cleanName = String(col.name || '').trim()
         const hexCode = normalizeHexColor(col.code)
         const mongoId = isMongoObjectId(String(col._id || col.id || '')) ? String(col._id || col.id) : ''
-        // Exclude inline data:/blob: URIs from JSON FormData fields to avoid exceeding Multer field size limits
-        const imgs = (Array.isArray(col.images) ? col.images : []).filter(
-          (u) => typeof u === 'string' && u.trim() && !u.startsWith('data:') && !u.startsWith('blob:')
-        )
+        // Exclude inline data:/blob: URIs from JSON FormData fields and deduplicate preserving order
+        const seenUrls = new Set()
+        const imgs = (Array.isArray(col.images) ? col.images : []).filter((u) => {
+          if (typeof u !== 'string') return false
+          const trimmed = u.trim()
+          if (!trimmed || trimmed.startsWith('data:') || trimmed.startsWith('blob:') || seenUrls.has(trimmed)) {
+            return false
+          }
+          seenUrls.add(trimmed)
+          return true
+        })
         const entry = {
           ...(mongoId ? { _id: mongoId, id: mongoId } : {}),
           name: cleanName,
