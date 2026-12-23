@@ -1,4 +1,5 @@
 import React from 'react'
+import { ChevronLeft, ChevronRight } from 'lucide-react'
 
 const DEFAULT_PAGE_SIZE_OPTIONS = [5, 10, 20, 30, 40, 50]
 
@@ -50,6 +51,7 @@ function TablePagination({
   pageSizeOptions = DEFAULT_PAGE_SIZE_OPTIONS,
   style,
   compact = false,
+  arrowsOnly = false,
 }) {
   const safeTotalItems = Math.max(0, Number(totalItems) || 0)
   const safeLimit = Math.max(1, Number(itemsPerPage) || 10)
@@ -63,8 +65,8 @@ function TablePagination({
   const isNextDisabled = safeCurrentPage >= safeTotalPages || loading
 
   const navBtnStyle = (disabled) => ({
-    width: 'auto',
-    padding: compact ? '0 8px' : '0 10px',
+    width: arrowsOnly ? (compact ? '28px' : undefined) : 'auto',
+    padding: arrowsOnly ? 0 : (compact ? '0 8px' : '0 10px'),
     fontSize: compact ? '11px' : undefined,
     height: compact ? '28px' : undefined,
     opacity: disabled ? 0.5 : 1,
@@ -112,11 +114,12 @@ function TablePagination({
           disabled={isPrevDisabled}
           style={navBtnStyle(isPrevDisabled)}
           aria-label="Previous page"
+          title="Previous page"
         >
-          Previous
+          {arrowsOnly ? <ChevronLeft size={compact ? 14 : 16} /> : 'Previous'}
         </button>
 
-        {visiblePages.map((pageNum, index) =>
+        {!arrowsOnly && visiblePages.map((pageNum, index) =>
           pageNum === '...' ? (
             <span
               key={`ellipsis-${index}`}
@@ -146,8 +149,9 @@ function TablePagination({
           disabled={isNextDisabled}
           style={navBtnStyle(isNextDisabled)}
           aria-label="Next page"
+          title="Next page"
         >
-          Next
+          {arrowsOnly ? <ChevronRight size={compact ? 14 : 16} /> : 'Next'}
         </button>
       </div>
     </div>

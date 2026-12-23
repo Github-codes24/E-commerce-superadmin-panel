@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Image, Layers, Plus, Search, Pencil, Trash2, X, Upload, ExternalLink, CalendarDays } from 'lucide-react'
+import { Image, Layers, Plus, Search, Pencil, Trash2, X, Upload, ExternalLink, CalendarDays, CheckCircle2, Ban } from 'lucide-react'
 import { createSuperAdminBanner, deleteSuperAdminBanner, getAllCategories, getSuperAdminBanners, updateSuperAdminBanner, updateSuperAdminBannerStatus } from '../services/superAdminService'
-import { CheckboxColumnHeader, CheckboxColumnCell, RecordListControls } from '../components/RecordListControls'
+import { CheckboxColumnHeader, CheckboxColumnCell } from '../components/RecordListControls'
+import TablePagination from '../components/TablePagination'
+import BulkDeleteBar from '../components/BulkDeleteBar'
 import './BannerManagement.css'
 
 const blankBanner = { title: '', type: 'HOME', categoryId: '', category: '', order: 1, status: 'INACTIVE', startDate: '', endDate: '', url: '', image: '', imageFile: null }
@@ -9,7 +11,18 @@ const unwrap = value => value?.data?.data ?? value?.data ?? value
 const bannerListFrom = response => {
   const data = unwrap(response)
   if (Array.isArray(data)) return data
-  return data?.banners || data?.items || data?.results || response?.banners || []
+  return data?.banners || data?.items || data?.results || data?.docs || data?.data || response?.banners || response?.data?.banners || []
+}
+const paginationFrom = response => {
+  const data = unwrap(response)
+  return (
+    response?.pagination ||
+    response?.data?.pagination ||
+    response?.meta ||
+    response?.data?.meta ||
+    (!Array.isArray(data) ? data?.pagination || data?.meta : null) ||
+    {}
+  )
 }
 const dateInput = value => value ? String(value).slice(0, 10) : ''
 const resolveBannerImageUrl = rawUrl => {
@@ -27,12 +40,14 @@ const mapBanner = (banner, categoryMap = new Map()) => {
   const category = banner.categoryId && typeof banner.categoryId === 'object' ? banner.categoryId : null
   const catId = String(category?._id || category?.id || (typeof banner.categoryId === 'string' ? banner.categoryId : '') || '')
   const catFromMap = catId ? categoryMap.get(catId) : ''
+  const rawType = String(banner.bannerType || banner.type || (catId ? 'CATEGORY' : 'HOME')).trim().toUpperCase()
+  const type = rawType.includes('CATEGORY') ? 'CATEGORY' : rawType.includes('HOME') ? 'HOME' : rawType
   const status = String(banner.status || (banner.isActive === false ? 'INACTIVE' : banner.isActive === true ? 'ACTIVE' : 'INACTIVE')).toUpperCase()
   const rawImg = banner.imageUrl || (typeof banner.image === 'string' ? banner.image : banner.image?.url) || banner.bannerImage || ''
   return {
     ...banner,
     id: banner._id || banner.id,
-    type: String(banner.bannerType || banner.type || 'HOME').toUpperCase(),
+    type,
     categoryId: catId,
     category: category?.name || category?.categoryName || banner.categoryName || banner.category?.name || (typeof banner.category === 'string' ? banner.category : '') || catFromMap || '',
     order: Number(banner.displayOrder ?? banner.order ?? 1),
@@ -85,19 +100,94 @@ export default function BannerManagement() {
     setLoading(true)
     setError('')
     try {
-      const response = await getSuperAdminBanners({
+      const baseParams = {
         type: section,
         bannerType: section,
         ...(query.trim() ? { search: query.trim() } : {})
-      })
+      }
+      const firstResponse = await getSuperAdminBanners({ ...baseParams, page: 1, limit: 100 })
       if (seq !== loadSeqRef.current) return
-      const data = unwrap(response)
-      setBanners(bannerListFrom(response).map(b => mapBanner(b, new Map())))
+
+      const data = unwrap(firstResponse)
+      const firstItems = bannerListFrom(firstResponse)
+      const pagination = paginationFrom(firstResponse)
+      const pageLimit = Number(pagination?.limit ?? pagination?.perPage) || firstItems.length || 100
+      const totalFromPagination = Number(
+        pagination?.totalItems ??
+        pagination?.total ??
+        pagination?.totalCount ??
+        pagination?.totalBanners ??
+        pagination?.count ??
+        (!Array.isArray(data) ? data?.totalItems ?? data?.total ?? data?.totalCount : undefined)
+      )
+      const totalPages =
+        Number(pagination?.totalPages ?? pagination?.pages) ||
+        (Number.isFinite(totalFromPagination) && pageLimit > 0 ? Math.ceil(totalFromPagination / pageLimit) : 1)
+
       const resolvedSummary =
-        response?.data?.summary ??
-        response?.summary ??
+        firstResponse?.data?.summary ??
+        firstResponse?.summary ??
         (!Array.isArray(data) ? data?.summary : null) ??
         null
+
+      let allRawBanners = [...firstItems]
+      const hasExplicitPagination = Boolean(
+        pagination?.totalPages ||
+        pagination?.pages ||
+        Number.isFinite(totalFromPagination) ||
+        pagination?.hasMore ||
+        pagination?.hasNextPage ||
+        pagination?.nextPage
+      )
+      const summaryTotal = Number(resolvedSummary?.total ?? resolvedSummary?.totalBanners)
+
+      if (totalPages > 1) {
+        const remainingResponses = await Promise.all(
+          Array.from({ length: totalPages - 1 }, (_, index) =>
+            getSuperAdminBanners({ ...baseParams, page: index + 2, limit: pageLimit })
+          )
+        )
+        if (seq !== loadSeqRef.current) return
+        allRawBanners = [...allRawBanners, ...remainingResponses.flatMap(bannerListFrom)]
+      } else if (
+        pagination?.hasMore ||
+        pagination?.hasNextPage ||
+        pagination?.nextPage ||
+        (!hasExplicitPagination && firstItems.length > 0 && Number.isFinite(summaryTotal) && summaryTotal > firstItems.length)
+      ) {
+        let nextPage = 2
+        const seenIds = new Set(allRawBanners.map(b => String(b?._id || b?.id || '')).filter(Boolean))
+        while (nextPage <= 20) {
+          const nextResponse = await getSuperAdminBanners({ ...baseParams, page: nextPage, limit: pageLimit })
+          if (seq !== loadSeqRef.current) return
+          const nextItems = bannerListFrom(nextResponse)
+          const freshItems = nextItems.filter(item => {
+            const itemId = String(item?._id || item?.id || '')
+            if (!itemId) return true
+            if (seenIds.has(itemId)) return false
+            seenIds.add(itemId)
+            return true
+          })
+          if (!freshItems.length) break
+          allRawBanners = [...allRawBanners, ...freshItems]
+          const nextPagination = paginationFrom(nextResponse)
+          if (hasExplicitPagination && !nextPagination?.hasMore && !nextPagination?.hasNextPage && !nextPagination?.nextPage) break
+          nextPage += 1
+        }
+      }
+
+      const deduped = []
+      const uniqueIds = new Set()
+      for (const rawBanner of allRawBanners) {
+        const rawId = String(rawBanner?._id || rawBanner?.id || '')
+        if (rawId) {
+          if (uniqueIds.has(rawId)) continue
+          uniqueIds.add(rawId)
+        }
+        deduped.push(mapBanner(rawBanner, new Map()))
+      }
+
+      setBanners(deduped)
       setSummary(resolvedSummary)
     } catch (err) {
       if (seq !== loadSeqRef.current) return
@@ -184,7 +274,9 @@ export default function BannerManagement() {
   const handleSelectAll = (next) => setSelectedIds(next)
   const handleRowSelect = (next) => setSelectedIds(next)
 
-  const handleBulkDelete = async (ids) => {
+  const handleBulkDelete = async () => {
+    const ids = paginatedListings.filter(b => selectedIds.has(String(b.id))).map(b => b.id)
+    if (!ids.length) return
     setError('')
     let failed = 0
     for (const id of ids) {
@@ -233,6 +325,15 @@ export default function BannerManagement() {
     return listed.slice(start, start + limit)
   }, [listed, currentPage, itemsPerPage])
 
+  const totalListedItems = listed.length
+  const totalListedPages = Math.max(1, Math.ceil(totalListedItems / (Number(itemsPerPage) || 10)))
+
+  useEffect(() => {
+    if (currentPage > totalListedPages) {
+      setCurrentPage(totalListedPages)
+    }
+  }, [currentPage, totalListedPages])
+
   const active = summary?.active ?? summary?.activeBanners ?? resolvedBanners.filter(b => b.status === 'ACTIVE').length
   const total = summary?.total ?? summary?.totalBanners ?? resolvedBanners.length
   const inactive = summary?.inactive ?? summary?.inactiveBanners ?? Math.max(0, total - active)
@@ -249,6 +350,36 @@ export default function BannerManagement() {
       <div className="banner-tabs" role="tablist"><button role="tab" aria-selected={section === 'HOME'} className={section === 'HOME' ? 'selected' : ''} onClick={() => setSection('HOME')}><Image size={17}/> Home Banners <span>{section === 'HOME' ? listed.length : ' '}</span></button><button role="tab" aria-selected={section === 'CATEGORY'} className={section === 'CATEGORY' ? 'selected' : ''} onClick={() => setSection('CATEGORY')}><Layers size={17}/> Category Banners <span>{section === 'CATEGORY' ? listed.length : ' '}</span></button></div>
       <div className="banner-toolbar"><div><h2>{section === 'HOME' ? 'Home Banner List' : 'Category Banner List'}</h2><p>{section === 'HOME' ? 'These banners appear in the homepage carousel.' : 'Banners are shown on their assigned category pages.'}</p></div><label className="banner-search"><Search size={16}/><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search banners"/></label></div>
       <div className="banner-table-section">
+        <BulkDeleteBar
+          selectedCount={paginatedListings.filter(b => selectedIds.has(String(b.id))).length}
+          itemLabel="banner"
+          pluralLabel="banners"
+          loading={loading}
+          onDeleteConfirm={handleBulkDelete}
+          onClear={() => setSelectedIds(new Set())}
+          extraActions={
+            <>
+              <button
+                type="button"
+                className="table-bulk-btn"
+                disabled={loading}
+                onClick={() => handleBulkStatusChange('ACTIVE')}
+              >
+                <CheckCircle2 size={14} />
+                <span>Activate</span>
+              </button>
+              <button
+                type="button"
+                className="table-bulk-btn"
+                disabled={loading}
+                onClick={() => handleBulkStatusChange('INACTIVE')}
+              >
+                <Ban size={14} />
+                <span>Deactivate</span>
+              </button>
+            </>
+          }
+        />
         <div className="admins-table-wrapper">
           <table className="admins-table banner-table">
             <thead>
@@ -350,28 +481,23 @@ export default function BannerManagement() {
               )}
             </tbody>
           </table>
-          <RecordListControls
-            items={paginatedListings}
-            getId={(b) => b.id}
-            selectedIds={selectedIds}
-            page={currentPage}
-            totalPages={Math.ceil(total / itemsPerPage) || 1}
-            totalItems={total}
-            limit={itemsPerPage}
-            onPageChange={setCurrentPage}
-            onLimitChange={setItemsPerPage}
-            onDeleteSelected={handleBulkDelete}
-            onActivate={(ids) => handleBulkStatusChange('ACTIVE')}
-            onDeactivate={(ids) => handleBulkStatusChange('INACTIVE')}
-            showActivate={true}
-            showDeactivate={true}
-            showDelete={true}
-            loading={loading}
-            labelPlural="banners"
-            deleteConfirmTitle="Delete Selected Banners"
-            deleteConfirmSubtitle={(count) => `Permanently delete ${count} selected banner${count === 1 ? '' : 's'}? This cannot be undone.`}
-          />
         </div>
+        <TablePagination
+          currentPage={currentPage}
+          totalPages={totalListedPages}
+          totalItems={totalListedItems}
+          itemsPerPage={itemsPerPage}
+          onPageChange={setCurrentPage}
+          onItemsPerPageChange={(nextLimit) => {
+            setItemsPerPage(nextLimit)
+            setCurrentPage(1)
+          }}
+          loading={loading}
+          itemLabel="Banners"
+          extraText={selectedIds.size > 0 ? `${selectedIds.size} selected` : ''}
+          arrowsOnly={true}
+          style={{ borderTop: 'none', paddingLeft: 0, paddingRight: 0, paddingBottom: 0 }}
+        />
       </div>
     </section>
     {modal && <div className="banner-overlay" onMouseDown={e => e.target === e.currentTarget && !saving && setModal(false)}><section className="banner-modal" role="dialog" aria-modal="true" aria-labelledby="banner-form-title"><header><div><h2 id="banner-form-title">{editing ? 'Edit Banner' : 'Add Banner'}</h2><p>Set up the image and where it should appear.</p></div><button className="banner-close" onClick={() => setModal(false)} aria-label="Close"><X size={19}/></button></header><form onSubmit={save}><label className="banner-upload"><input type="file" accept="image/jpeg,image/png,image/webp" onChange={upload}/>{draft.image ? <img src={draft.image} alt="Banner preview"/> : <><Upload size={22}/><b>Upload banner image</b><span>Choose a JPG, PNG, or WebP image</span></>}</label><div className="banner-form-grid"><label>Display order<input type="number" min="0" value={draft.order} onChange={e => setDraft({...draft,order:Number(e.target.value)})}/></label><label>Banner section<select value={draft.type} onChange={e => setDraft({...draft,type:e.target.value,categoryId:''})}><option value="HOME">Home</option><option value="CATEGORY">Category</option></select></label>{draft.type === 'CATEGORY' && <label>Category<select value={draft.categoryId} onChange={e => setDraft({...draft,categoryId:e.target.value})} required><option value="">Select category</option>{categories.map(c => <option key={c._id || c.id} value={c._id || c.id}>{c.name || c.categoryName || c.title}</option>)}</select></label>}<label>Start date<input type="date" value={draft.startDate} onChange={e => setDraft({...draft,startDate:e.target.value})}/></label><label>End date<input type="date" value={draft.endDate} onChange={e => setDraft({...draft,endDate:e.target.value})}/></label><label>Status<select value={draft.status} onChange={e => setDraft({...draft,status:e.target.value})}><option value="ACTIVE">Active</option><option value="INACTIVE">Inactive</option></select></label></div>{error && <div className="banner-error" role="alert">{error}</div>}<footer><button type="button" className="banner-secondary" onClick={() => setModal(false)} disabled={saving}>Cancel</button><button className="banner-primary" type="submit" disabled={saving}>{saving ? 'Saving…' : editing ? 'Save Changes' : 'Add Banner'}</button></footer></form></section></div>}
