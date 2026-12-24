@@ -48,14 +48,88 @@ export const SYSTEM_DEFAULT_CATEGORIES = [
   { _id: 'cat_mobiles', id: 'cat_mobiles', name: 'Mobiles' },
 ]
 
+// Safe string/error extractors so non-primitive API fields never trigger React Error #31 or string method TypeErrors
+const toSafeString = (val, fallback = '') => {
+  if (val === null || val === undefined) return fallback
+  if (typeof val === 'string') return val
+  if (typeof val === 'number' || typeof val === 'boolean') return String(val)
+  if (typeof val === 'object') {
+    const candidateKeys = ['name', 'categoryName', 'title', 'label', 'message', 'msg', 'error', 'slug', 'text', 'value', 'en']
+    for (const key of candidateKeys) {
+      if (val[key] !== undefined && val[key] !== null) {
+        const nested = toSafeString(val[key], '')
+        if (nested) return nested
+      }
+    }
+    return fallback
+  }
+  return String(val)
+}
+
+const toSafeErrorMessage = (err, fallback = 'Something went wrong.') => {
+  if (!err) return fallback
+  if (typeof err === 'string') return err
+  const respData = err?.response?.data
+  const errList = Array.isArray(respData?.errors)
+    ? respData.errors
+    : (Array.isArray(respData?.data) ? respData.data : null)
+  if (errList && errList.length > 0) {
+    const details = errList.map((entry) => toSafeString(entry, '')).filter(Boolean)
+    if (details.length > 0) return details.join(', ')
+  }
+  return toSafeString(respData?.message ?? respData?.error ?? err?.message, fallback)
+}
+
+const extractCommissionsList = (res) => {
+  if (!res) return []
+  if (Array.isArray(res)) return res.filter((item) => item && typeof item === 'object')
+  const candidates = [
+    res?.data?.commissions,
+    res?.data?.data?.commissions,
+    res?.commissions,
+    res?.message?.commissions,
+    res?.data?.items,
+    res?.items,
+    res?.data?.results,
+    res?.results,
+    res?.data?.data,
+    res?.data,
+    res?.message?.data,
+    res?.message,
+  ]
+  const found = candidates.find(Array.isArray)
+  return found ? found.filter((item) => item && typeof item === 'object') : []
+}
+
+const normalizeCategoryOptions = (list) => {
+  if (!Array.isArray(list)) return []
+  const out = []
+  list.forEach((c, idx) => {
+    if (!c) return
+    if (typeof c === 'string') {
+      const clean = c.trim()
+      if (clean) out.push({ _id: `cat-${idx}`, id: `cat-${idx}`, name: clean })
+      return
+    }
+    if (typeof c === 'object') {
+      const name = toSafeString(c.name ?? c.categoryName ?? c.title, '').trim()
+      if (name) {
+        const idVal = toSafeString(c._id ?? c.id, `cat-${name.toLowerCase().replace(/\s+/g, '-')}`)
+        out.push({ _id: idVal, id: idVal, name })
+      }
+    }
+  })
+  return out
+}
+
 function CommissionManagement() {
   const [commissionsList, setCommissionsList] = useState([])
   const [categoriesList, setCategoriesList] = useState(() => {
     try {
       const allSaved = localStorage.getItem('zyvora_all_categories')
       if (allSaved) {
-        const parsed = JSON.parse(allSaved)
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed
+        const parsed = normalizeCategoryOptions(JSON.parse(allSaved))
+        if (parsed.length > 0) return parsed
       }
     } catch {}
     return SYSTEM_DEFAULT_CATEGORIES
@@ -64,6 +138,7 @@ function CommissionManagement() {
   const [error, setError] = useState(null)
   const [isApiLoaded, setIsApiLoaded] = useState(false)
   const commFetchSeqRef = useRef(0)
+  const viewFetchSeqRef = useRef(0)
 
   const [searchQuery, setSearchQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState('')
@@ -125,43 +200,60 @@ function CommissionManagement() {
 
   // Helper to format raw commission record from API
   const formatCommissionItem = (item, index, pageOffset = 0) => {
-    const rawId = item._id || item.id || `comm-${index}`
-    const rawCategoryObj = typeof item.category === 'object' && item.category !== null
-      ? item.category
-      : (typeof item.categoryId === 'object' && item.categoryId !== null ? item.categoryId : null)
-    const rawCategory =
-      (rawCategoryObj && (rawCategoryObj.name || rawCategoryObj.categoryName || rawCategoryObj.title)) ||
-      (typeof item.category === 'string' && item.category.trim() ? item.category : '') ||
-      item.categoryName ||
+    const safeItem = item && typeof item === 'object' ? item : {}
+    const rawId = toSafeString(safeItem._id ?? safeItem.id, `comm-${index}`)
+    const rawCategoryObj = typeof safeItem.category === 'object' && safeItem.category !== null
+      ? safeItem.category
+      : (typeof safeItem.categoryId === 'object' && safeItem.categoryId !== null ? safeItem.categoryId : null)
+    const rawCategory = (
+      toSafeString(rawCategoryObj?.name ?? rawCategoryObj?.categoryName ?? rawCategoryObj?.title, '').trim() ||
+      toSafeString(safeItem.category, '').trim() ||
+      toSafeString(safeItem.categoryName, '').trim() ||
       'General'
+    )
 
     let rawRate = '0%'
     let numRate = 0
-    if (item.rate !== undefined && item.rate !== null) {
-      numRate = typeof item.rate === 'number' ? item.rate : parseFloat(String(item.rate).replace('%', ''))
-      if (isNaN(numRate)) numRate = 0
+    if (safeItem.rate !== undefined && safeItem.rate !== null) {
+      const rawRateVal = typeof safeItem.rate === 'object'
+        ? (safeItem.rate.percentage ?? safeItem.rate.value ?? safeItem.rate.rate)
+        : safeItem.rate
+      numRate = typeof rawRateVal === 'number'
+        ? rawRateVal
+        : parseFloat(toSafeString(rawRateVal, '0').replace('%', ''))
+      if (!Number.isFinite(numRate)) numRate = 0
       rawRate = `${numRate}%`
     }
 
-    const rawVendors = Array.isArray(item.vendors)
-      ? item.vendors.length
-      : Number(item.vendors ?? item.vendorCount ?? 0) || 0
-    const rawStatus = item.status
-      ? (String(item.status).toUpperCase() === 'INACTIVE' ? 'INACTIVE' : 'ACTIVE')
-      : (item.isActive === false ? 'INACTIVE' : 'ACTIVE')
+    const rawVendors = Array.isArray(safeItem.vendors)
+      ? safeItem.vendors.length
+      : (Number.isFinite(Number(safeItem.vendors ?? safeItem.vendorCount))
+          ? Number(safeItem.vendors ?? safeItem.vendorCount)
+          : 0)
 
-    const parsedProductPrice = Number(item.productPrice ?? item.price ?? 0)
-    const productPrice = Number.isNaN(parsedProductPrice) ? 0 : parsedProductPrice
-    const parsedCommissionPrice = item.commissionPrice !== undefined && item.commissionPrice !== null
-      ? Number(item.commissionPrice)
+    const statusStr = toSafeString(safeItem.status, '').trim().toUpperCase()
+    const rawStatus = statusStr
+      ? (statusStr === 'INACTIVE' || statusStr === 'FALSE' ? 'INACTIVE' : 'ACTIVE')
+      : (safeItem.isActive === false ? 'INACTIVE' : 'ACTIVE')
+
+    const parsedProductPrice = Number(safeItem.productPrice ?? safeItem.price ?? 0)
+    const productPrice = Number.isFinite(parsedProductPrice) ? parsedProductPrice : 0
+    const parsedCommissionPrice = safeItem.commissionPrice !== undefined && safeItem.commissionPrice !== null
+      ? Number(safeItem.commissionPrice)
       : ((productPrice * numRate) / 100)
-    const commissionPrice = Number.isNaN(parsedCommissionPrice) ? 0 : parsedCommissionPrice
+    const commissionPrice = Number.isFinite(parsedCommissionPrice) ? parsedCommissionPrice : 0
+
+    const resolvedCategoryId = typeof safeItem.categoryId === 'object' && safeItem.categoryId !== null
+      ? toSafeString(safeItem.categoryId._id ?? safeItem.categoryId.id, '')
+      : toSafeString(safeItem.categoryId, '')
+
+    const resolvedSrNo = Number(safeItem.serialNumber)
 
     return {
-      _id: item._id || item.id,
+      _id: safeItem._id ? toSafeString(safeItem._id, '') : (safeItem.id ? toSafeString(safeItem.id, '') : ''),
       id: rawId,
-      srNo: item.serialNumber ?? (pageOffset + index + 1),
-      categoryId: typeof item.categoryId === 'object' ? (item.categoryId?._id || item.categoryId?.id) : item.categoryId,
+      srNo: Number.isFinite(resolvedSrNo) && resolvedSrNo > 0 ? resolvedSrNo : (pageOffset + index + 1),
+      categoryId: resolvedCategoryId,
       category: rawCategory,
       rate: rawRate,
       rawRateNumber: numRate,
@@ -169,8 +261,8 @@ function CommissionManagement() {
       commissionPrice,
       vendors: rawVendors,
       status: rawStatus,
-      createdAt: item.createdAt,
-      updatedAt: item.updatedAt,
+      createdAt: safeItem.createdAt,
+      updatedAt: safeItem.updatedAt,
     }
   }
 
@@ -203,11 +295,13 @@ function CommissionManagement() {
 
       if (apiCats.length > 0) {
         apiCats.forEach(c => {
-          const name = (c.name || c.categoryName || c.title || '').trim()
+          if (!c || typeof c !== 'object') return
+          const name = toSafeString(c.name ?? c.categoryName ?? c.title, '').trim()
           if (name) {
+            const catIdVal = toSafeString(c._id ?? c.id, `cat-${name.toLowerCase().replace(/\s+/g, '-')}`)
             mergedMap.set(name.toLowerCase(), {
-              _id: c._id || c.id || `cat-${name.toLowerCase().replace(/\s+/g, '-')}`,
-              id: c.id || c._id || `cat-${name.toLowerCase().replace(/\s+/g, '-')}`,
+              _id: catIdVal,
+              id: catIdVal,
               name
             })
           }
@@ -251,32 +345,31 @@ function CommissionManagement() {
       const res = await getAllCommissions(params)
       if (seq !== commFetchSeqRef.current) return
 
-      let rawList = []
-      if (res && res.success && Array.isArray(res.data)) {
-        rawList = res.data
-      } else if (res?.data && Array.isArray(res.data.commissions)) {
-        rawList = res.data.commissions
-      } else if (Array.isArray(res?.commissions)) {
-        rawList = res.commissions
-      } else if (Array.isArray(res?.data)) {
-        rawList = res.data
-      } else if (Array.isArray(res)) {
-        rawList = res
-      } else if (res && res.success === false) {
-        throw new Error(res.message || 'Failed to fetch commissions.')
+      if (res && res.success === false) {
+        throw new Error(toSafeString(res.message, 'Failed to fetch commissions.'))
       }
 
+      const rawList = extractCommissionsList(res)
       const pageOffset = (currentPage - 1) * itemsPerPage
       const formatted = rawList.map((item, idx) => formatCommissionItem(item, idx, pageOffset))
       setCommissionsList(formatted)
-      setIsApiLoaded(true)
 
-      const paginationObj = res?.pagination || res?.data?.pagination
-      const totalCalculated = paginationObj?.total !== undefined
-        ? Number(paginationObj.total)
-        : (paginationObj?.totalCommissions !== undefined ? Number(paginationObj.totalCommissions) : formatted.length)
-      const limitVal = Number(paginationObj?.limit) || itemsPerPage
-      const totalPagesVal = Number(paginationObj?.totalPages) || Math.max(1, Math.ceil(totalCalculated / limitVal))
+      const paginationObj =
+        res?.pagination ||
+        res?.data?.pagination ||
+        res?.data?.data?.pagination ||
+        res?.meta ||
+        res?.data?.meta ||
+        null
+      const limitVal = Number(paginationObj?.limit ?? paginationObj?.perPage) || itemsPerPage
+      const serverPaginated = Boolean(paginationObj && typeof paginationObj === 'object' && formatted.length <= limitVal)
+      setIsApiLoaded(serverPaginated)
+
+      const rawTotal = paginationObj?.total ?? paginationObj?.totalCommissions ?? paginationObj?.totalItems ?? paginationObj?.totalCount
+      const totalCalculated = rawTotal !== undefined && rawTotal !== null && Number.isFinite(Number(rawTotal))
+        ? Number(rawTotal)
+        : formatted.length
+      const totalPagesVal = Number(paginationObj?.totalPages ?? paginationObj?.pages) || Math.max(1, Math.ceil(totalCalculated / limitVal))
 
       setPaginationInfo({
         total: totalCalculated,
@@ -289,7 +382,7 @@ function CommissionManagement() {
     } catch (err) {
       if (seq !== commFetchSeqRef.current) return
       console.error('Failed to fetch commissions:', err)
-      const errorMsg = err?.response?.data?.message || err?.message || 'Failed to fetch commissions.'
+      const errorMsg = toSafeErrorMessage(err, 'Failed to fetch commissions.')
       setError(errorMsg)
       setCommissionsList([])
       setIsApiLoaded(false)
@@ -327,28 +420,36 @@ function CommissionManagement() {
 
   // Open modal triggers
   const handleOpenView = async (item) => {
+    if (!item || typeof item !== 'object') return
+    const seq = ++viewFetchSeqRef.current
     setViewedItem(item)
     setViewError(null)
 
-    const id = item._id || item.id
-    if (id && !String(id).startsWith('temp-')) {
+    const id = toSafeString(item._id || item.id, '').trim()
+    if (id && !id.startsWith('temp-')) {
       try {
         setViewLoading(true)
         const res = await getCommissionById(id)
-        console.log('Commission by ID fetched successfully:', res)
-        if (res && res.success && res.data) {
-          const formatted = formatCommissionItem(res.data, (item.srNo ? item.srNo - 1 : 0), 0)
-          setViewedItem(formatted)
-        } else if (res?.data) {
-          const formatted = formatCommissionItem(res.data, (item.srNo ? item.srNo - 1 : 0), 0)
+        if (seq !== viewFetchSeqRef.current) return
+        const detail =
+          res?.data?.commission ||
+          res?.commission ||
+          res?.data?.data ||
+          (res?.data && typeof res.data === 'object' && !Array.isArray(res.data) ? res.data : null) ||
+          (res && typeof res === 'object' && (res._id || res.id) ? res : null)
+        if (detail && typeof detail === 'object') {
+          const formatted = formatCommissionItem(detail, item.srNo ? item.srNo - 1 : 0, 0)
           setViewedItem(formatted)
         }
       } catch (err) {
+        if (seq !== viewFetchSeqRef.current) return
         console.error('Failed to fetch commission by ID:', err)
-        const errorMsg = err?.response?.data?.message || err?.message || 'Failed to fetch full commission details.'
+        const errorMsg = toSafeErrorMessage(err, 'Failed to fetch full commission details.')
         setViewError(errorMsg)
       } finally {
-        setViewLoading(false)
+        if (seq === viewFetchSeqRef.current) {
+          setViewLoading(false)
+        }
       }
     }
   }
@@ -368,22 +469,24 @@ function CommissionManagement() {
   }
 
   const handleOpenEdit = (item) => {
+    if (!item || typeof item !== 'object') return
     setFormError(null)
     setEditingItem(item)
 
-    let foundCatId = item.categoryId
-    if (!foundCatId && item.category) {
-      const match = categoriesList.find(c => (c.name || '').toLowerCase() === item.category.toLowerCase())
-      if (match) foundCatId = match._id || match.id
+    const safeCatName = toSafeString(item.category, '')
+    let foundCatId = toSafeString(item.categoryId, '')
+    if (!foundCatId && safeCatName) {
+      const match = categoriesList.find(c => toSafeString(c?.name, '').toLowerCase() === safeCatName.toLowerCase())
+      if (match) foundCatId = toSafeString(match._id || match.id, '')
     }
 
     setFormData({
-      categoryId: foundCatId || item.category || '',
-      category: item.category || '',
-      rate: String(item.rate).replace('%', ''),
-      productPrice: String(item.productPrice || 1000),
+      categoryId: foundCatId || safeCatName || '',
+      category: safeCatName,
+      rate: toSafeString(item.rate, '0').replace('%', ''),
+      productPrice: String(item.productPrice ?? 1000),
       vendors: item.vendors !== undefined ? String(item.vendors) : '0',
-      status: item.status ? item.status.toUpperCase() : 'ACTIVE',
+      status: toSafeString(item.status, 'ACTIVE').toUpperCase() === 'INACTIVE' ? 'INACTIVE' : 'ACTIVE',
     })
   }
 
@@ -428,12 +531,12 @@ function CommissionManagement() {
         ...(cleanProductPrice > 0 ? { productPrice: cleanProductPrice } : {}),
         status: formData.status || 'ACTIVE',
       })
-      showToast(res?.message || `Commission for "${catName}" added successfully.`, 'success')
+      showToast(toSafeString(res?.message, `Commission for "${catName}" added successfully.`), 'success')
       setIsAdding(false)
       await fetchCommissions()
     } catch (err) {
       console.error('Failed to create commission:', err)
-      const errorMsg = err?.response?.data?.message || err?.message || 'Failed to create commission.'
+      const errorMsg = toSafeErrorMessage(err, 'Failed to create commission.')
       setFormError(errorMsg)
       showToast(errorMsg, 'error')
     } finally {
@@ -483,12 +586,12 @@ function CommissionManagement() {
         ...(cleanProductPrice > 0 ? { productPrice: cleanProductPrice } : {}),
         status: formData.status || 'ACTIVE',
       })
-      showToast(res?.message || 'Commission updated successfully.', 'success')
+      showToast(toSafeString(res?.message, 'Commission updated successfully.'), 'success')
       setEditingItem(null)
       await fetchCommissions()
     } catch (err) {
       console.error('Failed to update commission:', err)
-      const errorMsg = err?.response?.data?.message || err?.message || 'Failed to update commission.'
+      const errorMsg = toSafeErrorMessage(err, 'Failed to update commission.')
       setFormError(errorMsg)
       showToast(errorMsg, 'error')
     } finally {
@@ -518,12 +621,12 @@ function CommissionManagement() {
           localStorage.setItem('custom_commissions_list', JSON.stringify(updatedCustom))
         } catch {}
 
-        showToast(res?.message || 'Commission deleted successfully.', 'success')
+        showToast(toSafeString(res?.message, 'Commission deleted successfully.'), 'success')
         setDeletingItem(null)
         fetchCommissions()
       } catch (err) {
         console.error('Failed to delete commission:', err)
-        const errorMsg = err?.response?.data?.message || err?.message || 'Failed to delete commission.'
+        const errorMsg = toSafeErrorMessage(err, 'Failed to delete commission.')
         setDeleteError(errorMsg)
       } finally {
         setDeletingLoading(false)
@@ -595,37 +698,41 @@ function CommissionManagement() {
     const q = searchQuery.toLowerCase().trim()
     const matchesSearch =
       !q ||
-      item.category.toLowerCase().includes(q) ||
-      String(item.rate).toLowerCase().includes(q)
+      toSafeString(item?.category, '').toLowerCase().includes(q) ||
+      toSafeString(item?.rate, '').toLowerCase().includes(q)
 
     const matchesStatus =
       !statusFilter ||
-      item.status.toUpperCase() === statusFilter.toUpperCase()
+      toSafeString(item?.status, '').toUpperCase() === statusFilter.toUpperCase()
 
     return matchesSearch && matchesStatus
   })
 
   // Pagination calculation
-  const totalItems = paginationInfo.total || filteredList.length
-  const totalPages = paginationInfo.totalPages || Math.ceil(filteredList.length / itemsPerPage) || 1
+  const totalItems = isApiLoaded ? (paginationInfo.total || filteredList.length) : filteredList.length
+  const totalPages = isApiLoaded
+    ? (paginationInfo.totalPages || Math.ceil(totalItems / itemsPerPage) || 1)
+    : (Math.ceil(filteredList.length / itemsPerPage) || 1)
   const startIndex = (currentPage - 1) * itemsPerPage
-  
-  // Backend already handles pagination & search when API is loaded
+
+  // Backend already handles pagination & search when API paginated cleanly
   const displayList = isApiLoaded
     ? filteredList
     : filteredList.slice(startIndex, startIndex + itemsPerPage)
 
   const formatDate = (dateStr) => {
-    if (!dateStr) return 'N/A'
+    const safeDate = toSafeString(dateStr, '').trim()
+    if (!safeDate) return 'N/A'
     try {
-      const d = new Date(dateStr)
+      const d = new Date(safeDate)
+      if (Number.isNaN(d.getTime())) return safeDate
       return d.toLocaleDateString('en-US', {
         year: 'numeric',
         month: 'short',
         day: 'numeric',
       })
     } catch {
-      return dateStr
+      return safeDate || 'N/A'
     }
   }
 
@@ -633,7 +740,7 @@ function CommissionManagement() {
     <div className="commission-management-view">
       {/* Title Header */}
       <div className="commission-title-header">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
           <div>
             <h1>Commission Management</h1>
             <p>Manage category commission rates and vendor percentages</p>
@@ -714,11 +821,11 @@ function CommissionManagement() {
         />
 
         {/* Table wrapper */}
-        <div className="admins-table-wrapper">
+        <div className="admins-table-wrapper commission-table-wrapper">
           <table className="admins-table commission-table">
             <thead>
               <tr>
-                <th style={{ width: '48px', textAlign: 'center' }}>
+                <th className="col-check">
                   <input
                     type="checkbox"
                     className="table-bulk-checkbox"
@@ -739,14 +846,14 @@ function CommissionManagement() {
                     }}
                   />
                 </th>
-                <th style={{ width: '70px' }}>Sr.No.</th>
-                <th>Category</th>
-                <th style={{ width: '90px' }}>Rate</th>
-                <th style={{ width: '130px' }}>Product Price</th>
-                <th style={{ width: '170px' }}>Commission Price</th>
-                <th style={{ width: '90px' }}>Vendors</th>
-                <th style={{ width: '110px' }}>Status</th>
-                <th style={{ width: '120px', textAlign: 'center' }}>Actions</th>
+                <th className="col-sr">Sr.No.</th>
+                <th className="col-category">Category</th>
+                <th className="col-rate">Rate</th>
+                <th className="col-price">Product Price</th>
+                <th className="col-commission">Commission Price</th>
+                <th className="col-vendors">Vendors</th>
+                <th className="col-status">Status</th>
+                <th className="col-actions">Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -761,16 +868,21 @@ function CommissionManagement() {
                 </tr>
               ) : displayList.length > 0 ? (
                 displayList.map((item, idx) => {
-                  const isActive = (item.status || '').toUpperCase() === 'ACTIVE'
-                  const itemProdPrice = Number(item.productPrice || 1000)
-                  const itemRateNum = item.rawRateNumber !== undefined ? item.rawRateNumber : (parseFloat(String(item.rate).replace('%', '')) || 0)
-                  const calculatedCommPrice = item.commissionPrice !== undefined ? item.commissionPrice : (itemProdPrice * itemRateNum) / 100
+                  const isActive = toSafeString(item.status, '').toUpperCase() === 'ACTIVE'
+                  const rawProdPrice = Number(item.productPrice)
+                  const itemProdPrice = Number.isFinite(rawProdPrice) && rawProdPrice > 0 ? rawProdPrice : 1000
+                  const rawRateNum = item.rawRateNumber !== undefined
+                    ? Number(item.rawRateNumber)
+                    : parseFloat(toSafeString(item.rate, '0').replace('%', ''))
+                  const itemRateNum = Number.isFinite(rawRateNum) ? rawRateNum : 0
+                  const rawCommPrice = item.commissionPrice !== undefined ? Number(item.commissionPrice) : NaN
+                  const calculatedCommPrice = Number.isFinite(rawCommPrice) ? rawCommPrice : (itemProdPrice * itemRateNum) / 100
 
-                  const commRowKey = String(item._id || item.id || '')
+                  const commRowKey = toSafeString(item._id || item.id, '')
 
                   return (
                     <tr key={item._id || item.id || idx}>
-                      <td style={{ textAlign: 'center' }}>
+                      <td className="col-check">
                         <input
                           type="checkbox"
                           className="table-bulk-checkbox"
@@ -787,14 +899,14 @@ function CommissionManagement() {
                           }}
                         />
                       </td>
-                      <td style={{ fontWeight: '500' }}>{item.srNo || idx + 1}</td>
-                      <td style={{ fontWeight: '600', color: 'var(--text-dark)' }}>{item.category}</td>
-                      <td style={{ fontWeight: '600', color: 'var(--primary-dark, #6d28d9)' }}>{item.rate}</td>
-                      <td style={{ fontWeight: '600', color: '#334155' }}>
+                      <td className="col-sr" style={{ fontWeight: '500' }}>{toSafeString(item.srNo, String(idx + 1))}</td>
+                      <td className="col-category" style={{ fontWeight: '600', color: 'var(--text-dark)' }}>{toSafeString(item.category, 'General')}</td>
+                      <td className="col-rate" style={{ fontWeight: '600', color: 'var(--primary-dark, #6d28d9)' }}>{toSafeString(item.rate, '0%')}</td>
+                      <td className="col-price" style={{ fontWeight: '600', color: '#334155' }}>
                         ₹{itemProdPrice.toLocaleString('en-IN')}
                       </td>
-                      <td>
-                        <div style={{ display: 'inline-flex', flexDirection: 'column' }}>
+                      <td className="col-commission">
+                        <div style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'flex-start' }}>
                           <span style={{
                             display: 'inline-flex',
                             alignItems: 'center',
@@ -814,13 +926,13 @@ function CommissionManagement() {
                           </span>
                         </div>
                       </td>
-                      <td style={{ fontWeight: '500' }}>{item.vendors}</td>
-                      <td>
+                      <td className="col-vendors" style={{ fontWeight: '500' }}>{item.vendors}</td>
+                      <td className="col-status">
                         <span className={`commission-status-badge ${isActive ? 'active' : 'inactive'}`}>
                           {isActive ? 'Active' : 'Inactive'}
                         </span>
                       </td>
-                      <td>
+                      <td className="col-actions">
                         <div className="commission-actions-row">
                           <button
                             className="commission-action-btn view"
@@ -923,10 +1035,10 @@ function CommissionManagement() {
                   className="commission-modal-select"
                   onFocus={fetchCategories}
                   value={
-                    categoriesList.some(c => (c._id && String(c._id) === String(formData.categoryId)) || (c.id && String(c.id) === String(formData.categoryId)))
+                    categoriesList.some(c => (c?._id && String(c._id) === String(formData.categoryId)) || (c?.id && String(c.id) === String(formData.categoryId)))
                       ? formData.categoryId
-                      : (categoriesList.some(c => (c.name || '').toLowerCase() === (formData.category || '').toLowerCase())
-                          ? (categoriesList.find(c => (c.name || '').toLowerCase() === (formData.category || '').toLowerCase())?._id || formData.category)
+                      : (categoriesList.some(c => toSafeString(c?.name, '').toLowerCase() === toSafeString(formData.category, '').toLowerCase())
+                          ? toSafeString(categoriesList.find(c => toSafeString(c?.name, '').toLowerCase() === toSafeString(formData.category, '').toLowerCase())?._id, formData.category)
                           : (formData.category ? '__custom__' : ''))
                   }
                   onChange={(e) => {
@@ -939,23 +1051,23 @@ function CommissionManagement() {
                       })
                       return
                     }
-                    const selectedCat = categoriesList.find(c => 
-                      (c._id && String(c._id) === String(selectedVal)) || 
-                      (c.id && String(c.id) === String(selectedVal)) ||
-                      ((c.name || c.title || '').toLowerCase() === selectedVal.toLowerCase())
+                    const selectedCat = categoriesList.find(c =>
+                      (c?._id && String(c._id) === String(selectedVal)) ||
+                      (c?.id && String(c.id) === String(selectedVal)) ||
+                      (toSafeString(c?.name ?? c?.title, '').toLowerCase() === selectedVal.toLowerCase())
                     )
                     setFormData({
                       ...formData,
-                      categoryId: selectedCat ? (selectedCat._id || selectedCat.id || selectedVal) : selectedVal,
-                      category: selectedCat ? (selectedCat.name || selectedCat.title || selectedVal) : selectedVal
+                      categoryId: selectedCat ? toSafeString(selectedCat._id ?? selectedCat.id, selectedVal) : selectedVal,
+                      category: selectedCat ? toSafeString(selectedCat.name ?? selectedCat.title, selectedVal) : selectedVal
                     })
                   }}
                   required
                 >
                   <option value="">-- Select Category --</option>
-                  {categoriesList.map((cat) => {
-                    const catVal = cat._id || cat.id || cat.name
-                    const catName = cat.name || cat.title || 'Category'
+                  {categoriesList.map((cat, cIdx) => {
+                    const catName = toSafeString(cat?.name ?? cat?.title, 'Category')
+                    const catVal = toSafeString(cat?._id ?? cat?.id, catName || `cat-${cIdx}`)
                     return (
                       <option key={catVal} value={catVal}>
                         {catName}
@@ -966,7 +1078,7 @@ function CommissionManagement() {
                 </select>
 
                 {/* Show custom category input if user selects "+ Enter Other / Custom Category..." */}
-                {(!categoriesList.some(c => (c._id && String(c._id) === String(formData.categoryId)) || ((c.name || '').toLowerCase() === (formData.category || '').toLowerCase())) && formData.category !== undefined && formData.categoryId === '') && (
+                {(!categoriesList.some(c => (c?._id && String(c._id) === String(formData.categoryId)) || (toSafeString(c?.name, '').toLowerCase() === toSafeString(formData.category, '').toLowerCase())) && formData.category !== undefined && formData.categoryId === '') && (
                   <input
                     type="text"
                     style={{ marginTop: '8px' }}
@@ -1125,50 +1237,53 @@ function CommissionManagement() {
 
             <div className="commission-view-content">
               <div className="commission-view-details">
-                {viewedItem._id && (
+                {Boolean(toSafeString(viewedItem._id)) && (
                   <div className="commission-view-row">
                     <span className="view-label">ID</span>
                     <span className="view-value" style={{ fontFamily: 'monospace', fontSize: '12px', color: '#546e7a' }}>
-                      {viewedItem._id}
+                      {toSafeString(viewedItem._id)}
                     </span>
                   </div>
                 )}
                 <div className="commission-view-row">
                   <span className="view-label">Category</span>
-                  <span className="view-value" style={{ fontWeight: '700' }}>{viewedItem.category}</span>
+                  <span className="view-value" style={{ fontWeight: '700' }}>{toSafeString(viewedItem.category, 'General')}</span>
                 </div>
-                {viewedItem.categoryId && (
+                {Boolean(toSafeString(viewedItem.categoryId)) && (
                   <div className="commission-view-row">
                     <span className="view-label">Category ID</span>
                     <span className="view-value" style={{ fontFamily: 'monospace', fontSize: '12px', color: '#546e7a' }}>
-                      {viewedItem.categoryId}
+                      {toSafeString(viewedItem.categoryId)}
                     </span>
                   </div>
                 )}
                 <div className="commission-view-row">
                   <span className="view-label">Rate</span>
                   <span className="view-value" style={{ fontWeight: '700', color: 'var(--primary-dark, #6d28d9)' }}>
-                    {viewedItem.rate}
+                    {toSafeString(viewedItem.rate, '0%')}
                   </span>
                 </div>
                 <div className="commission-view-row">
                   <span className="view-label">Product Price</span>
                   <span className="view-value" style={{ fontWeight: '700' }}>
-                    ₹{Number(viewedItem.productPrice || 1000).toLocaleString('en-IN')}
+                    ₹{(Number.isFinite(Number(viewedItem.productPrice)) && Number(viewedItem.productPrice) > 0 ? Number(viewedItem.productPrice) : 1000).toLocaleString('en-IN')}
                   </span>
                 </div>
                 <div className="commission-view-row">
                   <span className="view-label">Commission Price</span>
                   <span className="view-value" style={{ fontWeight: '800', color: 'var(--primary-dark, #6d28d9)', fontSize: '15px' }}>
-                    ₹{Number(viewedItem.commissionPrice !== undefined ? viewedItem.commissionPrice : ((Number(viewedItem.productPrice || 1000) * (viewedItem.rawRateNumber || 0)) / 100)).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    ₹{(Number.isFinite(Number(viewedItem.commissionPrice))
+                      ? Number(viewedItem.commissionPrice)
+                      : (((Number(viewedItem.productPrice) || 1000) * (Number(viewedItem.rawRateNumber) || 0)) / 100)
+                    ).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                     <span style={{ fontSize: '11px', fontWeight: '500', color: '#64748b', marginLeft: '6px' }}>
-                      ({viewedItem.rate} of Product Price)
+                      ({toSafeString(viewedItem.rate, '0%')} of Product Price)
                     </span>
                   </span>
                 </div>
                 <div className="commission-view-row">
                   <span className="view-label">Vendors</span>
-                  <span className="view-value">{viewedItem.vendors} Vendors</span>
+                  <span className="view-value">{Number.isFinite(Number(viewedItem.vendors)) ? Number(viewedItem.vendors) : 0} Vendors</span>
                 </div>
                 {viewedItem.createdAt && (
                   <div className="commission-view-row">

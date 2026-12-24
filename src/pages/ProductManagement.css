@@ -302,6 +302,15 @@
   line-height: 1.35;
 }
 
+.products-table .col-subcat {
+  min-width: 105px;
+  max-width: 150px;
+  text-align: left;
+  white-space: normal;
+  word-break: break-word;
+  line-height: 1.35;
+}
+
 .products-table .col-price,
 .products-table .col-disc-price {
   text-align: right;

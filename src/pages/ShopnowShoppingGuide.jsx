@@ -10,22 +10,15 @@ import {
   X,
   Check,
   CheckCircle2,
-  AlertCircle,
   Calendar,
   Clock,
-  User,
   Tag,
-  Filter,
-  ArrowUpDown,
-  ExternalLink,
   RotateCw,
   LayoutGrid,
   List,
   Sparkles,
   TrendingUp,
-  FileText,
-  Share2,
-  CheckSquare
+  FileText
 } from 'lucide-react'
 import './ShopnowShoppingGuide.css'
 import { createBlog, getAllBlogs, getBlogById, updateBlog, updateBlogStatus, deleteBlog, extractBlogCoverImage } from '../services/superAdminService'
@@ -33,9 +26,22 @@ import RichTextEditor from '../components/RichTextEditor'
 import TablePagination from '../components/TablePagination'
 import BulkDeleteBar from '../components/BulkDeleteBar'
 
+const stripEmbeddedCoverComment = (text) => {
+  if (!text || typeof text !== 'string') return ''
+  return text.replace(/<!--\s*coverImage:[^>]*-->/gi, '').trim()
+}
+
+const stripEmbeddedCoverFromContent = (html) => {
+  if (!html || typeof html !== 'string') return ''
+  return html
+    .replace(/<!--\s*coverImage:[^>]*-->\s*/gi, '')
+    .replace(/<div[^>]*class=["'][^"']*blog-lead-cover-wrap[^"']*["'][^>]*>[\s\S]*?<\/div>\s*/gi, '')
+    .trim()
+}
+
 // Helper to strip HTML tags for clean text previews & card excerpts
 const stripHtml = (html) => {
-  if (!html) return ''
+  if (!html || typeof html === 'object') return ''
   return String(html)
     .replace(/<style[^>]*>[\s\S]*?<\/style>/gi, '')
     .replace(/<script[^>]*>[\s\S]*?<\/script>/gi, '')
@@ -48,7 +54,13 @@ const stripHtml = (html) => {
 // Helper to format blog content for display in reader preview
 const formatBlogContentForDisplay = (content) => {
   if (!content) return ''
-  const trimmed = String(content).trim()
+  const raw = typeof content === 'string'
+    ? content
+    : (typeof content === 'object' ? (content.html || content.body || content.text || '') : String(content))
+  const trimmed = String(raw || '')
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
+    .trim()
+  if (!trimmed) return ''
   if (/<[a-z][\s\S]*>/i.test(trimmed)) {
     return trimmed
   }
@@ -64,14 +76,6 @@ import blog2Img from '../assets/Blog 2.jpeg'
 import blog3Img from '../assets/Blog 3.jpeg'
 import blog4Img from '../assets/Blog 4.jpeg'
 import blog5Img from '../assets/Blog 5.jpeg'
-
-const ASSET_IMAGES = [
-  { name: 'Blog 1', img: blog1Img },
-  { name: 'Blog 2', img: blog2Img },
-  { name: 'Blog 3', img: blog3Img },
-  { name: 'Blog 4', img: blog4Img },
-  { name: 'Blog 5', img: blog5Img },
-]
 
 // Blog 1: 10 Smart Tips for a Better Online Shopping Experience
 export const BLOG_1 = {
@@ -481,44 +485,163 @@ const CATEGORIES_LIST = [
 
 // Helper to calculate exact chronological timestamp so latest blogs are always on top
 export const getGuideTimestamp = (item) => {
-  if (item?.createdAt) return Number(item.createdAt)
+  const createdVal = item?.createdAt
+  if (typeof createdVal === 'number' && Number.isFinite(createdVal)) return createdVal
+  if (createdVal) {
+    const parsedCreated = new Date(createdVal).getTime()
+    if (Number.isFinite(parsedCreated)) return parsedCreated
+  }
   const parsed = new Date(item?.publishedDate || 0).getTime()
   const numId = parseInt(String(item?.id || '').replace(/\D/g, '') || '0', 10)
-  return (isNaN(parsed) ? 0 : parsed) + numId
+  return (Number.isFinite(parsed) ? parsed : 0) + (Number.isFinite(numId) ? numId : 0)
 }
 
-const safeParseTags = (rawTags, fallback = []) => {
-  if (Array.isArray(rawTags)) return rawTags
-  if (typeof rawTags === 'string') {
-    const trimmed = rawTags.trim()
-    if (!trimmed) return fallback
-    if (trimmed.startsWith('[')) {
-      try {
-        const parsed = JSON.parse(trimmed)
-        if (Array.isArray(parsed)) return parsed
-      } catch {}
+const resolveTextField = (val, fallback = '') => {
+  if (val === null || val === undefined) return fallback
+  if (typeof val === 'string') return val.trim() || fallback
+  if (typeof val === 'number' || typeof val === 'boolean') return String(val)
+  if (typeof val === 'object') {
+    const picked = val.name ?? val.fullName ?? val.title ?? val.label ?? val.text ?? val.value ?? val.email ?? val.slug ?? val.url
+    if (picked !== null && picked !== undefined && typeof picked !== 'object') {
+      return String(picked).trim() || fallback
     }
-    return trimmed.split(',').map(t => t.trim()).filter(Boolean)
   }
   return fallback
 }
 
-const resolveAuthorName = (author) => {
-  if (author && typeof author === 'object') {
-    return author.fullName || author.name || author.email || 'Admin'
+const resolveDateOnly = (val, fallback = '') => {
+  if (!val) return fallback
+  if (val instanceof Date) {
+    return Number.isNaN(val.getTime()) ? fallback : val.toISOString().split('T')[0]
   }
-  return author || 'Admin'
+  if (typeof val === 'number') {
+    const d = new Date(val)
+    return Number.isNaN(d.getTime()) ? fallback : d.toISOString().split('T')[0]
+  }
+  const str = String(val).trim()
+  if (!str) return fallback
+  if (/^\d{4}-\d{2}-\d{2}/.test(str)) return str.slice(0, 10)
+  const parsed = new Date(str)
+  return Number.isNaN(parsed.getTime()) ? str : parsed.toISOString().split('T')[0]
+}
+
+const safeParseTags = (rawTags, fallback = []) => {
+  const normalizeList = (list) => {
+    const seen = new Set()
+    const out = []
+    list.forEach((entry) => {
+      const clean = resolveTextField(entry, '').replace(/^#/, '').trim()
+      if (clean && !seen.has(clean.toLowerCase())) {
+        seen.add(clean.toLowerCase())
+        out.push(clean)
+      }
+    })
+    return out
+  }
+
+  if (Array.isArray(rawTags)) return normalizeList(rawTags)
+  if (typeof rawTags === 'string') {
+    const trimmed = rawTags.trim()
+    if (!trimmed) return Array.isArray(fallback) ? normalizeList(fallback) : []
+    if (trimmed.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(trimmed)
+        if (Array.isArray(parsed)) return normalizeList(parsed)
+      } catch {
+        // Fallback to comma-separated tags below
+      }
+    }
+    return normalizeList(trimmed.split(','))
+  }
+  return Array.isArray(fallback) ? normalizeList(fallback) : []
+}
+
+const resolveAuthorName = (author) => resolveTextField(author, 'Admin')
+
+const resolveCategoryName = (category, categoryId) =>
+  resolveTextField(category, '') || resolveTextField(categoryId, '') || 'Health'
+
+const resolveStatusDisplay = (statusVal, fallback = 'Draft') =>
+  String(statusVal ?? fallback).trim().toUpperCase() === 'PUBLISHED' ? 'Published' : 'Draft'
+
+const resolveCoverImageValue = (blog = {}, fallback = '') => {
+  const extracted = extractBlogCoverImage(blog)
+  if (extracted) return extracted
+  const direct = blog?.coverImage || blog?.image || blog?.thumbnail
+  if (typeof direct === 'string' && direct.trim()) return direct.trim()
+  if (direct && typeof direct === 'object') {
+    const objUrl = String(direct.url || direct.secure_url || direct.imageUrl || '').trim()
+    if (objUrl) return objUrl
+  }
+  return typeof fallback === 'string' ? fallback : ''
+}
+
+const extractBlogsList = (res) => {
+  const candidates = [
+    res?.data?.data?.blogs,
+    res?.data?.blogs,
+    res?.message?.blogs,
+    res?.blogs,
+    res?.data?.data?.items,
+    res?.data?.items,
+    res?.items,
+    res?.data?.data,
+    res?.data,
+    res,
+  ]
+  const found = candidates.find(Array.isArray)
+  return found ? found.filter((item) => item && typeof item === 'object') : []
+}
+
+const normalizeBlogRecord = (b = {}, index = 0, prev = null) => {
+  const id = String(b._id || b.id || prev?.id || `blog-${index}`)
+  const rawContentStr = typeof b.content === 'string'
+    ? b.content
+    : (typeof b.content === 'object' && b.content !== null ? (b.content.html || b.content.body || b.content.text || '') : (prev?.content || ''))
+  const contentStr = stripEmbeddedCoverFromContent(rawContentStr)
+  const rawShortDesc = stripEmbeddedCoverComment(resolveTextField(b.shortDescription ?? b.excerpt, prev?.excerpt || ''))
+  const computedExcerpt = rawShortDesc || (contentStr ? `${stripHtml(contentStr).slice(0, 160)}...` : '')
+  const rawViews = Number(b.views ?? b.viewCount ?? prev?.views ?? 0)
+  const createdMs = b.createdAt ? new Date(b.createdAt).getTime() : (prev?.createdAt || Date.now())
+
+  return {
+    id,
+    _id: b._id ? String(b._id) : (prev?._id || id),
+    title: resolveTextField(b.title, prev?.title || 'Untitled Blog'),
+    slug: resolveTextField(b.slug, prev?.slug || ''),
+    category: resolveCategoryName(b.category ?? prev?.category, b.categoryId),
+    author: resolveAuthorName(b.author ?? prev?.author),
+    authorAvatar: resolveTextField(b.authorAvatar ?? prev?.authorAvatar, ''),
+    readTime: resolveTextField(b.readTime, prev?.readTime || '4 min read'),
+    coverImage: resolveCoverImageValue(b, prev?.coverImage || ''),
+    coverImageKey: b.coverImageKey ?? prev?.coverImageKey,
+    excerpt: computedExcerpt,
+    shortDescription: stripEmbeddedCoverComment(resolveTextField(b.shortDescription, prev?.shortDescription || '')),
+    content: contentStr,
+    status: resolveStatusDisplay(b.status, prev?.status || 'Draft'),
+    tags: safeParseTags(b.tags, prev?.tags || []),
+    seoTitle: resolveTextField(b.seoTitle ?? b.title, prev?.seoTitle || ''),
+    seoDescription: stripEmbeddedCoverComment(resolveTextField(b.seoDescription ?? b.shortDescription, prev?.seoDescription || '')),
+    createdAt: Number.isFinite(createdMs) ? createdMs : Date.now(),
+    publishedDate: resolveDateOnly(b.publishedAt || b.createdAt, prev?.publishedDate || new Date().toISOString().split('T')[0]),
+    backendData: b,
+    views: Number.isFinite(rawViews) ? rawViews : 0,
+    featured: Boolean(b.featured ?? prev?.featured),
+  }
 }
 
 export default function ShopnowShoppingGuide() {
   const [guides, setGuides] = useState([])
   const blogFetchSeqRef = useRef(0)
+  const editFetchSeqRef = useRef(0)
 
   // Helper to trigger global toast
   const triggerToast = (text, type = 'success') => {
+    const safeText = resolveTextField(text, '')
+    if (!safeText) return
     window.dispatchEvent(
       new CustomEvent('app:toast', {
-        detail: { text, type }
+        detail: { text: safeText, type }
       })
     )
   }
@@ -536,6 +659,7 @@ export default function ShopnowShoppingGuide() {
   const [editingGuideId, setEditingGuideId] = useState(null)
   const [previewGuide, setPreviewGuide] = useState(null)
   const [isLoadingBlogDetail, setIsLoadingBlogDetail] = useState(false)
+  const [isLoadingEditBlog, setIsLoadingEditBlog] = useState(false)
   const [deleteConfirmGuide, setDeleteConfirmGuide] = useState(null)
   const [isDeletingBlog, setIsDeletingBlog] = useState(false)
 
@@ -556,81 +680,59 @@ export default function ShopnowShoppingGuide() {
   const [formTags, setFormTags] = useState([])
   const [isSubmittingBlog, setIsSubmittingBlog] = useState(false)
   const [isLoadingBlogs, setIsLoadingBlogs] = useState(false)
+  const [fetchError, setFetchError] = useState('')
 
   // 5. Pagination State for Blogs (/api/super-admin/blogs?page=1&limit=10)
   const [currentPage, setCurrentPage] = useState(1)
   const [pageSize, setPageSize] = useState(10)
   const [totalPages, setTotalPages] = useState(1)
   const [totalBlogs, setTotalBlogs] = useState(0)
-  const [paginationInfo, setPaginationInfo] = useState({
-    total: 0,
-    page: 1,
-    limit: 10,
-    totalPages: 1
-  })
 
   const fileInputRef = useRef(null)
 
   // Fetch blogs from backend with pagination
-  const fetchRemoteBlogs = async (page = 1, limit = 10, isSilent = false) => {
+  const fetchRemoteBlogs = async (page = 1, limit = 10, isSilent = false, editedOverride = null) => {
     const seq = ++blogFetchSeqRef.current
     try {
       if (!isSilent) setIsLoadingBlogs(true)
+      setFetchError('')
       const res = await getAllBlogs({ page, limit })
       if (seq !== blogFetchSeqRef.current) return
-      const rawBlogs =
-        res?.data?.data?.blogs ||
-        res?.data?.blogs ||
-        res?.message?.blogs ||
-        res?.blogs ||
-        (Array.isArray(res?.data) ? res.data : (Array.isArray(res) ? res : []))
+      const rawBlogs = extractBlogsList(res)
       const pagination = res?.data?.data?.pagination || res?.data?.pagination || res?.pagination
 
-      if (pagination) {
-        setPaginationInfo(pagination)
+      if (pagination && typeof pagination === 'object') {
         const total = Number(pagination.total ?? rawBlogs.length)
-        setTotalBlogs(total)
+        const safeTotal = Number.isFinite(total) ? total : rawBlogs.length
+        setTotalBlogs(safeTotal)
         setCurrentPage(Number(pagination.page) || page)
-        const pages = Number(pagination.totalPages) || Math.ceil(total / limit) || 1
-        setTotalPages(pages)
+        const pages = Number(pagination.totalPages) || Math.ceil(safeTotal / limit) || 1
+        setTotalPages(Math.max(1, pages))
       } else {
-        setTotalBlogs(Array.isArray(rawBlogs) ? rawBlogs.length : 0)
-        setTotalPages(Math.max(1, Math.ceil((Array.isArray(rawBlogs) ? rawBlogs.length : 0) / limit)))
+        setTotalBlogs(rawBlogs.length)
+        setTotalPages(Math.max(1, Math.ceil(rawBlogs.length / limit)))
       }
 
-      if (Array.isArray(rawBlogs)) {
-        const mappedRemote = rawBlogs.map(b => ({
-          id: b._id || b.id,
-          _id: b._id || b.id,
-          title: b.title || 'Untitled Blog',
-          slug: b.slug || '',
-          category: b.category || 'Health',
-          author: resolveAuthorName(b.author),
-          readTime: b.readTime || '4 min read',
-          coverImage: extractBlogCoverImage(b) || b.coverImage || '',
-          coverImageKey: b.coverImageKey,
-          excerpt: b.shortDescription || b.excerpt || (b.content ? stripHtml(b.content).slice(0, 160) + '...' : ''),
-          shortDescription: b.shortDescription || '',
-          content: b.content || '',
-          status: String(b.status || 'DRAFT').toUpperCase() === 'PUBLISHED' ? 'Published' : 'Draft',
-          tags: safeParseTags(b.tags),
-          seoTitle: b.seoTitle || b.title,
-          seoDescription: b.seoDescription || b.shortDescription,
-          createdAt: b.createdAt ? new Date(b.createdAt).getTime() : Date.now(),
-          publishedDate: b.publishedAt ? String(b.publishedAt).split('T')[0] : (b.createdAt ? String(b.createdAt).split('T')[0] : new Date().toISOString().split('T')[0]),
-          backendData: b,
-          views: Number(b.views ?? 0),
-          featured: Boolean(b.featured)
-        }))
-        mappedRemote.sort((a, b) => getGuideTimestamp(b) - getGuideTimestamp(a))
-        setGuides(mappedRemote)
-      }
+      const mappedRemote = rawBlogs.map((b, idx) => {
+        const isEditedMatch = editedOverride && (
+          String(b?._id || '') === String(editedOverride._id || '') ||
+          String(b?.id || '') === String(editedOverride.id || '')
+        )
+        return normalizeBlogRecord(b, idx, isEditedMatch ? editedOverride : null)
+      })
+      mappedRemote.sort((a, b) => getGuideTimestamp(b) - getGuideTimestamp(a))
+      setGuides(mappedRemote)
     } catch (err) {
       if (seq !== blogFetchSeqRef.current) return
-      console.warn('Could not load remote blogs:', err.message)
-      triggerToast(err?.response?.data?.message || err?.message || 'Failed to load blogs from server.', 'error')
-      setGuides([])
-      setTotalBlogs(0)
+      const errMsg = err?.response?.data?.message || err?.message || 'Failed to load blogs from server.'
+      console.warn('Could not load remote blogs:', errMsg)
+      if (!isSilent) {
+        setFetchError(errMsg)
+        triggerToast(errMsg, 'error')
+        setGuides([])
+        setTotalBlogs(0)
+        setTotalPages(1)
+      }
     } finally {
       if (seq === blogFetchSeqRef.current && !isSilent) {
         setIsLoadingBlogs(false)
@@ -650,6 +752,8 @@ export default function ShopnowShoppingGuide() {
 
   // Reset form
   const resetForm = () => {
+    editFetchSeqRef.current += 1
+    setIsLoadingEditBlog(false)
     setFormTitle('')
     setFormCategory('Health')
     setFormAuthor('Admin')
@@ -668,6 +772,12 @@ export default function ShopnowShoppingGuide() {
     setEditingGuideId(null)
   }
 
+  const handleCloseUploadModal = () => {
+    editFetchSeqRef.current += 1
+    setIsLoadingEditBlog(false)
+    setIsUploadModalOpen(false)
+  }
+
   // Open Upload Modal
   const handleOpenUploadModal = () => {
     resetForm()
@@ -682,33 +792,12 @@ export default function ShopnowShoppingGuide() {
       try {
         setIsLoadingBlogDetail(true)
         const res = await getBlogById(blogId)
-        const blogDetail = res?.data || res?.blog || (res?._id ? res : null)
-        if (blogDetail) {
-          setPreviewGuide(prev => ({
-            ...prev,
-            ...blogDetail,
-            id: blogDetail._id || prev?.id,
-            _id: blogDetail._id,
-            title: blogDetail.title || prev?.title,
-            slug: blogDetail.slug || prev?.slug,
-            category: blogDetail.category || prev?.category,
-            author: blogDetail.author || prev?.author,
-            readTime: blogDetail.readTime || prev?.readTime || '4 min read',
-            coverImage: blogDetail.coverImage || prev?.coverImage,
-            coverImageKey: blogDetail.coverImageKey || prev?.coverImageKey,
-            excerpt: blogDetail.shortDescription || blogDetail.excerpt || prev?.excerpt,
-            shortDescription: blogDetail.shortDescription || prev?.shortDescription,
-            content: blogDetail.content || prev?.content,
-            status: (blogDetail.status || prev?.status || 'DRAFT').toUpperCase() === 'PUBLISHED' ? 'Published' : 'Draft',
-            tags: safeParseTags(blogDetail.tags, prev?.tags || []),
-            seoTitle: blogDetail.seoTitle || prev?.seoTitle,
-            seoDescription: blogDetail.seoDescription || prev?.seoDescription,
-            publishedDate: blogDetail.publishedAt ? blogDetail.publishedAt.split('T')[0] : (blogDetail.createdAt ? blogDetail.createdAt.split('T')[0] : prev?.publishedDate),
-            backendData: blogDetail
-          }))
+        const blogDetail = res?.data?.blog || res?.data || res?.blog || (res?._id ? res : null)
+        if (blogDetail && typeof blogDetail === 'object') {
+          setPreviewGuide((prev) => normalizeBlogRecord(blogDetail, 0, prev))
         }
       } catch (err) {
-        console.warn('Could not fetch blog detail by id for preview:', err.message)
+        console.warn('Could not fetch blog detail by id for preview:', err?.message)
       } finally {
         setIsLoadingBlogDetail(false)
       }
@@ -717,49 +806,65 @@ export default function ShopnowShoppingGuide() {
 
   // Open Edit Modal with fresh backend data (/api/super-admin/blogs/:id)
   const handleOpenEditModal = async (guide) => {
-    setFormTitle(guide.title || '')
-    setFormCategory(guide.category || 'Shopping Tips')
-    setFormAuthor(guide.author || 'Admin')
-    setFormReadTime(guide.readTime || '4 min read')
-    setFormCoverImage(guide.coverImage || '')
+    if (!guide || typeof guide !== 'object') return
+    const seq = ++editFetchSeqRef.current
+    const targetId = guide?._id || guide?.id
+    const initialCategory = resolveCategoryName(guide?.category, guide?.categoryId) || 'Health'
+    const initialTitle = resolveTextField(guide?.title, '')
+    const initialShortDesc = stripEmbeddedCoverComment(resolveTextField(guide?.shortDescription ?? guide?.excerpt, ''))
+    const initialRawContent = typeof guide?.content === 'string'
+      ? guide.content
+      : (typeof guide?.content === 'object' && guide?.content !== null
+          ? (guide.content.html || guide.content.body || guide.content.text || '')
+          : '')
+
+    setFormTitle(initialTitle)
+    setFormCategory(initialCategory)
+    setFormAuthor(resolveAuthorName(guide?.author))
+    setFormReadTime(resolveTextField(guide?.readTime, '4 min read'))
+    setFormCoverImage(resolveCoverImageValue(guide, ''))
     setFormCoverFile(null)
-    setFormExcerpt(guide.shortDescription || guide.excerpt || '')
-    setFormContent(guide.content || '')
-    setFormStatus((guide.status || 'DRAFT').toUpperCase() === 'PUBLISHED' ? 'PUBLISHED' : 'DRAFT')
-    setFormSeoTitle(guide.seoTitle || guide.title || '')
-    setFormSeoDescription(guide.seoDescription || guide.shortDescription || guide.excerpt || '')
-    setFormFeatured(Boolean(guide.featured))
-    setFormTags(Array.isArray(guide.tags) ? [...guide.tags] : [])
+    setFormExcerpt(initialShortDesc)
+    setFormContent(stripEmbeddedCoverFromContent(initialRawContent))
+    setFormStatus(String(guide?.status || 'DRAFT').trim().toUpperCase() === 'PUBLISHED' ? 'PUBLISHED' : 'DRAFT')
+    setFormSeoTitle(resolveTextField(guide?.seoTitle ?? guide?.title, ''))
+    setFormSeoDescription(stripEmbeddedCoverComment(resolveTextField(guide?.seoDescription ?? guide?.shortDescription ?? guide?.excerpt, '')))
+    setFormFeatured(Boolean(guide?.featured))
+    setFormTags(safeParseTags(guide?.tags, []))
     setFormTagInput('')
     setIsEditMode(true)
-    setEditingGuideId(guide.id || guide._id)
+    setEditingGuideId(targetId ? String(targetId) : null)
+    setIsLoadingEditBlog(false)
     setIsUploadModalOpen(true)
 
     // Sync latest details from backend if it's a backend blog
-    const blogId = guide?._id || guide?.id
-    if (blogId && (guide?._id || String(blogId).length >= 24)) {
+    if (targetId && (guide?._id || String(targetId).length >= 24)) {
       try {
-        const res = await getBlogById(blogId)
-        const blogDetail = res?.data?.blog || res?.data || res?.blog || (res?._id ? res : null)
-        if (blogDetail) {
-          if (blogDetail.title) setFormTitle(blogDetail.title)
-          if (blogDetail.category) setFormCategory(blogDetail.category)
-          if (blogDetail.author) setFormAuthor(resolveAuthorName(blogDetail.author))
-          if (blogDetail.readTime) setFormReadTime(blogDetail.readTime)
-          const resolvedCover = extractBlogCoverImage(blogDetail) || blogDetail.coverImage
-          if (resolvedCover) setFormCoverImage(resolvedCover)
-          if (blogDetail.shortDescription) setFormExcerpt(blogDetail.shortDescription)
-          if (blogDetail.content) setFormContent(blogDetail.content)
-          if (blogDetail.status) {
-            setFormStatus(String(blogDetail.status).toUpperCase() === 'PUBLISHED' ? 'PUBLISHED' : 'DRAFT')
-          }
-          if (blogDetail.seoTitle) setFormSeoTitle(blogDetail.seoTitle)
-          if (blogDetail.seoDescription) setFormSeoDescription(blogDetail.seoDescription)
-          if (blogDetail.featured !== undefined) setFormFeatured(Boolean(blogDetail.featured))
-          setFormTags(safeParseTags(blogDetail.tags, Array.isArray(guide.tags) ? [...guide.tags] : []))
+        setIsLoadingEditBlog(true)
+        const res = await getBlogById(targetId)
+        if (seq !== editFetchSeqRef.current) return
+        const blogDetail = res?.data?.blog || res?.data?.data || res?.data || res?.blog || (res?._id ? res : null)
+        if (blogDetail && typeof blogDetail === 'object' && !Array.isArray(blogDetail)) {
+          const normalized = normalizeBlogRecord(blogDetail, 0, guide)
+          setFormTitle(normalized.title)
+          setFormCategory(normalized.category)
+          setFormAuthor(normalized.author)
+          setFormReadTime(normalized.readTime)
+          if (normalized.coverImage) setFormCoverImage(normalized.coverImage)
+          setFormExcerpt(normalized.shortDescription || normalized.excerpt)
+          if (normalized.content) setFormContent(stripEmbeddedCoverFromContent(normalized.content))
+          setFormStatus(normalized.status === 'Published' ? 'PUBLISHED' : 'DRAFT')
+          setFormSeoTitle(normalized.seoTitle)
+          setFormSeoDescription(stripEmbeddedCoverComment(normalized.seoDescription))
+          setFormFeatured(normalized.featured)
+          setFormTags(normalized.tags)
         }
       } catch (err) {
-        console.warn('Failed to fetch blog by id for edit:', err.message)
+        console.warn('Failed to fetch blog by id for edit:', err?.message)
+      } finally {
+        if (seq === editFetchSeqRef.current) {
+          setIsLoadingEditBlog(false)
+        }
       }
     }
   }
@@ -784,114 +889,157 @@ export default function ShopnowShoppingGuide() {
 
   // Add Tag
   const handleAddTag = () => {
-    const trimmed = formTagInput.trim().replace(/^#/, '')
-    if (trimmed && !formTags.includes(trimmed)) {
-      setFormTags([...formTags, trimmed])
+    const trimmed = String(formTagInput || '').trim().replace(/^#/, '')
+    if (trimmed && !(Array.isArray(formTags) ? formTags : []).includes(trimmed)) {
+      setFormTags([...(Array.isArray(formTags) ? formTags : []), trimmed])
       setFormTagInput('')
     }
   }
 
   const handleRemoveTag = (tagToRemove) => {
-    setFormTags(formTags.filter(t => t !== tagToRemove))
+    setFormTags((Array.isArray(formTags) ? formTags : []).filter(t => t !== tagToRemove))
+  }
+
+  const extractSaveErrorMessage = (err, fallback = 'Failed to save blog guide') => {
+    const respData = err?.response?.data
+    const errList = Array.isArray(respData?.errors)
+      ? respData.errors
+      : (Array.isArray(respData?.data) ? respData.data : null)
+    if (errList && errList.length > 0) {
+      const details = errList
+        .map((item) => {
+          if (typeof item === 'string') return item
+          if (item && typeof item === 'object') {
+            return item.message || item.msg || (item.field ? `${item.field}: invalid value` : '')
+          }
+          return ''
+        })
+        .filter(Boolean)
+      if (details.length > 0) return details.join(', ')
+    }
+    return respData?.message || err?.message || fallback
   }
 
   // Handle Form Submit (Create or Update with Backend Integration)
   const handleSaveGuide = async (e) => {
     e.preventDefault()
 
-    if (!formTitle.trim()) {
+    const cleanTitle = String(formTitle || '').trim()
+    const rawContent = typeof formContent === 'string' ? formContent : ''
+    const plainContent = stripHtml(rawContent)
+    const hasRichContent = Boolean(plainContent) || /<(img|video|iframe|svg|ul|ol)\b/i.test(rawContent)
+
+    if (!cleanTitle) {
       triggerToast('Please provide a blog title', 'error')
       return
     }
 
-    if (!formContent.trim()) {
+    if (!hasRichContent) {
       triggerToast('Please provide blog content', 'error')
       return
     }
 
     setIsSubmittingBlog(true)
 
-    const imageToUse = formCoverImage.trim() || ''
-    const dateStr = new Date().toISOString().split('T')[0]
-    const slugStr = formTitle.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '')
-
-    const blogStatus = formStatus.toUpperCase() === 'PUBLISHED' ? 'PUBLISHED' : 'DRAFT'
-    const finalAuthor = formAuthor.trim() || 'Admin'
-    const finalShortDesc = formExcerpt.trim() || (formContent ? stripHtml(formContent).slice(0, 160) + '...' : '')
-    const finalSeoTitle = formSeoTitle.trim() || formTitle.trim()
-    const finalSeoDesc = formSeoDescription.trim() || finalShortDesc
-    const finalTags = formTags.length > 0 ? formTags : ['Shopping Tips', 'Guide']
+    const slugStr = cleanTitle.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '')
+    const blogStatus = String(formStatus || 'DRAFT').trim().toUpperCase() === 'PUBLISHED' ? 'PUBLISHED' : 'DRAFT'
+    const finalAuthor = String(formAuthor || '').trim() || 'Admin'
+    const finalCategory = String(formCategory || '').trim() || 'Health'
+    const finalReadTime = String(formReadTime || '').trim() || '4 min read'
+    const finalCoverUrl = String(formCoverImage || '').trim()
+    const finalShortDesc = String(formExcerpt || '').trim() || (plainContent ? `${plainContent.slice(0, 160)}...` : cleanTitle)
+    const finalSeoTitle = String(formSeoTitle || '').trim() || cleanTitle
+    const finalSeoDesc = String(formSeoDescription || '').trim() || finalShortDesc
+    const finalTags = Array.isArray(formTags) && formTags.length > 0 ? formTags : ['Shopping Tips', 'Guide']
 
     try {
       if (isEditMode && editingGuideId) {
         // Update existing blog
         const updatePayload = {
-          title: formTitle.trim(),
+          title: cleanTitle,
           shortDescription: finalShortDesc,
-          content: formContent.trim(),
-          category: formCategory,
+          content: rawContent.trim(),
+          category: finalCategory,
           tags: finalTags,
           author: finalAuthor,
-          readTime: formReadTime.trim() || '4 min read',
-          featured: formFeatured,
+          readTime: finalReadTime,
+          featured: Boolean(formFeatured),
           status: blogStatus,
           seoTitle: finalSeoTitle,
           seoDescription: finalSeoDesc,
-          coverImage: formCoverFile || formCoverImage
+          coverImage: formCoverFile || finalCoverUrl
         }
 
         const apiRes = await updateBlog(editingGuideId, updatePayload)
-        const updatedBackendBlog = apiRes?.data?.blog || apiRes?.data || apiRes?.blog || null
-        triggerToast(apiRes?.message || 'Blog updated successfully.', 'success')
+        const rawUpdated = apiRes?.data?.blog || apiRes?.data?.data || apiRes?.data || apiRes?.blog || null
+        const updatedBackendBlog = rawUpdated && typeof rawUpdated === 'object' && !Array.isArray(rawUpdated) ? rawUpdated : null
+        const existingGuide = guides.find((g) => String(g._id || g.id) === String(editingGuideId)) || null
+
+        const localFallbackGuide = {
+          ...(existingGuide || {}),
+          id: String(editingGuideId),
+          _id: String(updatedBackendBlog?._id || existingGuide?._id || editingGuideId),
+          title: cleanTitle,
+          slug: updatedBackendBlog?.slug || slugStr,
+          category: finalCategory,
+          author: finalAuthor,
+          readTime: finalReadTime,
+          coverImage: resolveCoverImageValue(updatedBackendBlog || {}, finalCoverUrl),
+          excerpt: finalShortDesc,
+          shortDescription: finalShortDesc,
+          content: rawContent.trim(),
+          status: resolveStatusDisplay(updatedBackendBlog?.status || blogStatus),
+          featured: updatedBackendBlog?.featured !== undefined ? Boolean(updatedBackendBlog.featured) : Boolean(formFeatured),
+          tags: finalTags,
+          seoTitle: finalSeoTitle,
+          seoDescription: finalSeoDesc,
+          updatedAt: updatedBackendBlog?.updatedAt || new Date().toISOString(),
+        }
+
+        const normalizedUpdated = normalizeBlogRecord(
+          updatedBackendBlog || localFallbackGuide,
+          0,
+          localFallbackGuide
+        )
+        normalizedUpdated.readTime = resolveTextField(updatedBackendBlog?.readTime, finalReadTime)
+        normalizedUpdated.featured = updatedBackendBlog?.featured !== undefined
+          ? Boolean(updatedBackendBlog.featured)
+          : Boolean(formFeatured)
+        if (!finalCoverUrl && !formCoverFile) {
+          normalizedUpdated.coverImage = ''
+        } else if (!normalizedUpdated.coverImage && finalCoverUrl) {
+          normalizedUpdated.coverImage = finalCoverUrl
+        }
 
         setGuides(prev =>
-          prev.map(g => {
-            if (g.id === editingGuideId || g._id === editingGuideId) {
-              const effStatus = String(updatedBackendBlog?.status || blogStatus).toUpperCase()
-              return {
-                ...g,
-                title: updatedBackendBlog?.title || formTitle.trim(),
-                slug: updatedBackendBlog?.slug || slugStr,
-                category: updatedBackendBlog?.category || formCategory,
-                author: resolveAuthorName(updatedBackendBlog?.author) || finalAuthor,
-                readTime: updatedBackendBlog?.readTime || formReadTime.trim() || '4 min read',
-                coverImage: extractBlogCoverImage(updatedBackendBlog) || updatedBackendBlog?.coverImage || formCoverImage || g.coverImage || '',
-                coverImageKey: updatedBackendBlog?.coverImageKey || g.coverImageKey,
-                excerpt: updatedBackendBlog?.shortDescription || finalShortDesc,
-                shortDescription: updatedBackendBlog?.shortDescription || finalShortDesc,
-                content: updatedBackendBlog?.content || formContent.trim(),
-                status: effStatus === 'PUBLISHED' ? 'Published' : 'Draft',
-                featured: updatedBackendBlog?.featured !== undefined ? Boolean(updatedBackendBlog.featured) : formFeatured,
-                tags: safeParseTags(updatedBackendBlog?.tags, finalTags),
-                seoTitle: updatedBackendBlog?.seoTitle || finalSeoTitle,
-                seoDescription: updatedBackendBlog?.seoDescription || finalSeoDesc,
-                updatedAt: updatedBackendBlog?.updatedAt || new Date().toISOString(),
-                backendData: updatedBackendBlog || g.backendData
-              }
-            }
-            return g
-          })
+          prev.map((g) => (
+            String(g._id || g.id) === String(editingGuideId) ? normalizedUpdated : g
+          ))
         )
-        await fetchRemoteBlogs(currentPage, pageSize, true)
+        setPreviewGuide((prev) => (
+          prev && String(prev._id || prev.id) === String(editingGuideId) ? normalizedUpdated : prev
+        ))
+
+        triggerToast(apiRes?.message || 'Blog updated successfully.', 'success')
+        await fetchRemoteBlogs(currentPage, pageSize, true, normalizedUpdated)
       } else {
         // Create Blog on Backend (POST /api/super-admin/blogs)
         const blogPayload = {
-          title: formTitle.trim(),
+          title: cleanTitle,
           shortDescription: finalShortDesc,
-          content: formContent.trim(),
-          category: formCategory,
+          content: rawContent.trim(),
+          category: finalCategory,
           tags: finalTags,
           author: finalAuthor,
-          readTime: formReadTime.trim() || '4 min read',
-          featured: formFeatured,
+          readTime: finalReadTime,
+          featured: Boolean(formFeatured),
           status: blogStatus,
           seoTitle: finalSeoTitle,
           seoDescription: finalSeoDesc,
-          coverImage: formCoverFile || formCoverImage
+          coverImage: formCoverFile || finalCoverUrl
         }
 
         const apiRes = await createBlog(blogPayload)
-        const createdBackendBlog = apiRes?.data?.blog || apiRes?.data || apiRes?.blog || null
         triggerToast(apiRes?.message || 'Blog created successfully.', 'success')
         await fetchRemoteBlogs(1, pageSize, true)
       }
@@ -900,7 +1048,7 @@ export default function ShopnowShoppingGuide() {
       resetForm()
     } catch (err) {
       console.error('Error saving blog guide:', err)
-      triggerToast(err.message || 'Failed to save blog guide', 'error')
+      triggerToast(extractSaveErrorMessage(err), 'error')
     } finally {
       setIsSubmittingBlog(false)
     }
@@ -959,7 +1107,7 @@ export default function ShopnowShoppingGuide() {
       setTotalBlogs(prev => Math.max(0, prev - 1))
       setDeleteConfirmGuide(null)
     } catch (err) {
-      console.warn('Backend deleteBlog failed, deleting locally:', err.message)
+      console.warn('Backend deleteBlog failed, deleting locally:', err?.message)
       setGuides(prev => prev.filter(g => (g.id !== guideId && g._id !== guideId)))
       triggerToast(`Deleted "${deleteConfirmGuide.title}" successfully`, 'success')
       setDeleteConfirmGuide(null)
@@ -988,7 +1136,7 @@ export default function ShopnowShoppingGuide() {
         }
         triggerToast(res?.message || `Blog status updated to ${newStatusBackend}.`, 'success')
       } catch (err) {
-        console.warn('Backend updateBlogStatus failed, updating locally:', err.message)
+        console.warn('Backend updateBlogStatus failed, updating locally:', err?.message)
         triggerToast(`Guide status changed to ${newStatusDisplay}`, 'info')
       }
     } else {
@@ -1003,7 +1151,7 @@ export default function ShopnowShoppingGuide() {
             status: newStatusDisplay,
             publishedAt: updatedData?.publishedAt || (newStatusBackend === 'PUBLISHED' ? new Date().toISOString() : null),
             publishedDate: updatedData?.publishedAt
-              ? updatedData.publishedAt.split('T')[0]
+              ? resolveDateOnly(updatedData.publishedAt, g.publishedDate)
               : (newStatusBackend === 'PUBLISHED' ? new Date().toISOString().split('T')[0] : g.publishedDate),
             backendData: updatedData || g.backendData
           }
@@ -1014,7 +1162,9 @@ export default function ShopnowShoppingGuide() {
         localStorage.setItem('shopnow4u_shopping_guides', JSON.stringify(updated))
         localStorage.setItem('shopnow4u_backend_blogs', JSON.stringify(updated.filter(u => u.status === 'Published')))
         window.dispatchEvent(new Event('storage'))
-      } catch (_) {}
+      } catch {
+        // Ignore storage quota errors
+      }
       return updated
     })
   }
@@ -1030,22 +1180,26 @@ export default function ShopnowShoppingGuide() {
   const filteredGuides = useMemo(() => {
     return guides.filter(guide => {
       // Search matches
-      const query = searchQuery.toLowerCase().trim()
+      const query = String(searchQuery || '').toLowerCase().trim()
+      const titleStr = String(guide?.title || '').toLowerCase()
+      const excerptStr = String(guide?.excerpt || '').toLowerCase()
+      const authorStr = String(guide?.author || '').toLowerCase()
+      const categoryStr = String(guide?.category || '').toLowerCase()
       const matchesSearch =
         !query ||
-        guide.title.toLowerCase().includes(query) ||
-        (guide.excerpt && guide.excerpt.toLowerCase().includes(query)) ||
-        (guide.author && guide.author.toLowerCase().includes(query)) ||
-        (guide.category && guide.category.toLowerCase().includes(query)) ||
-        (guide.tags && guide.tags.some(t => t.toLowerCase().includes(query)))
+        titleStr.includes(query) ||
+        excerptStr.includes(query) ||
+        authorStr.includes(query) ||
+        categoryStr.includes(query) ||
+        (Array.isArray(guide?.tags) && guide.tags.some(t => String(t || '').toLowerCase().includes(query)))
 
       // Category matches
       const matchesCategory =
-        selectedCategory === 'All Categories' || guide.category === selectedCategory
+        selectedCategory === 'All Categories' || guide?.category === selectedCategory
 
       // Status matches
       const matchesStatus =
-        selectedStatus === 'All Status' || guide.status === selectedStatus
+        selectedStatus === 'All Status' || guide?.status === selectedStatus
 
       return matchesSearch && matchesCategory && matchesStatus
     }).sort((a, b) => {
@@ -1056,10 +1210,10 @@ export default function ShopnowShoppingGuide() {
         return getGuideTimestamp(a) - getGuideTimestamp(b)
       }
       if (sortBy === 'views') {
-        return (b.views || 0) - (a.views || 0)
+        return (b?.views || 0) - (a?.views || 0)
       }
       if (sortBy === 'title') {
-        return a.title.localeCompare(b.title)
+        return String(a?.title || '').localeCompare(String(b?.title || ''))
       }
       return 0
     })
@@ -1121,6 +1275,34 @@ export default function ShopnowShoppingGuide() {
           </button>
         </div>
       </div>
+
+      {fetchError && (
+        <div
+          style={{
+            marginBottom: '16px',
+            padding: '12px 16px',
+            borderRadius: '10px',
+            background: '#fef2f2',
+            border: '1px solid #fecaca',
+            color: '#991b1b',
+            fontSize: '13px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '12px'
+          }}
+        >
+          <span>{fetchError}</span>
+          <button
+            type="button"
+            className="sg-btn-secondary"
+            onClick={() => fetchRemoteBlogs(currentPage, pageSize)}
+            style={{ padding: '6px 12px', fontSize: '12px' }}
+          >
+            Retry
+          </button>
+        </div>
+      )}
 
       {/* ─────────────────────────────────────────
           Metrics Overview Cards
@@ -1239,7 +1421,15 @@ export default function ShopnowShoppingGuide() {
       {/* ─────────────────────────────────────────
           Content: Grid View or Table View
       ───────────────────────────────────────── */}
-      {filteredGuides.length === 0 ? (
+      {isLoadingBlogs && guides.length === 0 ? (
+        <div className="sg-empty-state">
+          <div className="sg-empty-icon">
+            <RotateCw size={32} className="animate-spin" />
+          </div>
+          <h3>Loading Shopping Guides...</h3>
+          <p>Fetching available blogs and guide information from the server.</p>
+        </div>
+      ) : filteredGuides.length === 0 ? (
         <div className="sg-empty-state">
           <div className="sg-empty-icon">
             <FileText size={32} />
@@ -1314,8 +1504,8 @@ export default function ShopnowShoppingGuide() {
 
                 {Array.isArray(guide.tags) && guide.tags.length > 0 && (
                   <div className="sg-card-tags">
-                    {guide.tags.map(t => (
-                      <span key={t} className="sg-tag-pill">#{t}</span>
+                    {guide.tags.map((t, idx) => (
+                      <span key={`${t}-${idx}`} className="sg-tag-pill">#{t}</span>
                     ))}
                   </div>
                 )}
@@ -1526,22 +1716,28 @@ export default function ShopnowShoppingGuide() {
           Modal 1: Upload / Edit Shopping Guide
       ───────────────────────────────────────── */}
       {isUploadModalOpen && (
-        <div className="sg-modal-overlay" onClick={() => setIsUploadModalOpen(false)}>
+        <div className="sg-modal-overlay" onClick={handleCloseUploadModal}>
           <div className="sg-modal-container extra-large" onClick={(e) => e.stopPropagation()}>
             <div className="sg-modal-header">
               <h2>
                 <BookOpen size={22} color="#84cc16" />
                 {isEditMode ? 'Edit Shopping Guide Blog' : 'Upload New Shopping Guide Blog'}
+                {isEditMode && isLoadingEditBlog && (
+                  <span style={{ fontSize: '12px', fontWeight: 500, color: '#64748b', marginLeft: '10px' }}>
+                    (Syncing latest...)
+                  </span>
+                )}
               </h2>
               <button
+                type="button"
                 className="sg-modal-close-btn"
-                onClick={() => setIsUploadModalOpen(false)}
+                onClick={handleCloseUploadModal}
               >
                 <X size={18} />
               </button>
             </div>
 
-            <form onSubmit={handleSaveGuide} style={{ display: 'flex', flexDirection: 'column', flex: 1, overflow: 'hidden' }}>
+            <form noValidate onSubmit={handleSaveGuide} style={{ display: 'flex', flexDirection: 'column', flex: 1, overflow: 'hidden' }}>
               <div className="sg-modal-body">
                 <div className="sg-form-grid">
                   {/* Blog Title */}
@@ -1567,6 +1763,9 @@ export default function ShopnowShoppingGuide() {
                       value={formCategory}
                       onChange={(e) => setFormCategory(e.target.value)}
                     >
+                      {formCategory && !CATEGORIES_LIST.includes(formCategory) && (
+                        <option value={formCategory}>{formCategory}</option>
+                      )}
                       {CATEGORIES_LIST.filter(c => c !== 'All Categories').map(cat => (
                         <option key={cat} value={cat}>{cat}</option>
                       ))}
@@ -1620,6 +1819,10 @@ export default function ShopnowShoppingGuide() {
                           src={formCoverImage}
                           alt="Cover Preview"
                           className="sg-upload-preview-img"
+                          onError={(e) => {
+                            e.currentTarget.onerror = null
+                            e.currentTarget.src = 'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="320" height="160" viewBox="0 0 320 160" fill="%23f1f5f9"><rect width="320" height="160" fill="%23f1f5f9"/><text x="50%" y="50%" dominant-baseline="middle" text-anchor="middle" fill="%2394a3b8" font-family="sans-serif" font-size="13">Image preview unavailable</text></svg>'
+                          }}
                         />
                         <button
                           type="button"
@@ -1664,11 +1867,14 @@ export default function ShopnowShoppingGuide() {
                         Or enter direct image URL:
                       </label>
                       <input
-                        type="url"
+                        type="text"
                         className="sg-input"
                         placeholder="https://images.unsplash.com/... or S3 image URL"
                         value={formCoverImage}
-                        onChange={(e) => setFormCoverImage(e.target.value)}
+                        onChange={(e) => {
+                          setFormCoverImage(e.target.value)
+                          setFormCoverFile(null)
+                        }}
                       />
                     </div>
                   </div>
@@ -1707,7 +1913,7 @@ export default function ShopnowShoppingGuide() {
                   <div className="sg-form-group full">
                     <label className="sg-label">Tags / Keywords</label>
                     <div className="sg-tags-input-container">
-                      {formTags.map(tag => (
+                      {(Array.isArray(formTags) ? formTags : []).map(tag => (
                         <span key={tag} className="sg-tag-chip">
                           #{tag}
                           <button
@@ -1793,7 +1999,7 @@ export default function ShopnowShoppingGuide() {
                 <button
                   type="button"
                   className="sg-btn-secondary"
-                  onClick={() => setIsUploadModalOpen(false)}
+                  onClick={handleCloseUploadModal}
                 >
                   Cancel
                 </button>
@@ -1803,7 +2009,7 @@ export default function ShopnowShoppingGuide() {
                   disabled={isSubmittingBlog}
                   style={{ opacity: isSubmittingBlog ? 0.7 : 1, cursor: isSubmittingBlog ? 'not-allowed' : 'pointer' }}
                 >
-                  {isSubmittingBlog ? 'Publishing...' : (isEditMode ? 'Save Changes' : 'Publish Blog Guide')}
+                  {isSubmittingBlog ? (isEditMode ? 'Saving...' : 'Publishing...') : (isEditMode ? 'Save Changes' : 'Publish Blog Guide')}
                 </button>
               </div>
             </form>
@@ -1882,8 +2088,8 @@ export default function ShopnowShoppingGuide() {
                 {Array.isArray(previewGuide.tags) && previewGuide.tags.length > 0 && (
                   <div className="sg-preview-tags-section">
                     <Tag size={16} color="#64748b" />
-                    {previewGuide.tags.map(t => (
-                      <span key={t} className="sg-tag-pill">#{t}</span>
+                    {previewGuide.tags.map((t, idx) => (
+                      <span key={`${t}-${idx}`} className="sg-tag-pill">#{t}</span>
                     ))}
                   </div>
                 )}

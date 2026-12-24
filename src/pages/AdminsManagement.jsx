@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect, useCallback } from 'react'
 import { Users, UserCheck, UserMinus, Search, MoreVertical, Plus, ArrowLeft, Upload, X, Edit, Trash2, RotateCw, Key, CheckCircle, CheckCircle2, XCircle, Clock, Shield, CheckSquare, Square } from 'lucide-react'
 import { CheckboxColumnHeader, CheckboxColumnCell, RecordListControls } from '../components/RecordListControls'
 import { registerAdmin, createSuperAdmin, getAllAdmins, getAdminById, updateAdmin, updateAdminStatus, approveAdmin, rejectAdmin, deleteAdmin, assignPermissions, getAllPermissions, getPermissionsByAdminId, updatePermissions, deletePermissions, checkModulePermission } from '../services/superAdminService'
+import { uploadFileToS3 } from '../services/s3Service'
 import './AdminsManagement.css'
 
 const PERMISSION_MODULES = [
@@ -59,37 +60,147 @@ export const removeImageOverride = (adminId, userId) => {
   }
 }
 
+const AVATAR_PALETTES = [
+  { bg: '#e0f2fe', color: '#0284c7', border: '#bae6fd' },
+  { bg: '#f3e8ff', color: '#9333ea', border: '#e9d5ff' },
+  { bg: '#dcfce7', color: '#16a34a', border: '#bbf7d0' },
+  { bg: '#fef3c7', color: '#d97706', border: '#fde68a' },
+  { bg: '#ffe4e6', color: '#e11d48', border: '#fecdd3' },
+  { bg: '#e0e7ff', color: '#4f46e5', border: '#c7d2fe' },
+  { bg: '#ccfbf1', color: '#0d9488', border: '#99f6e4' },
+  { bg: '#ffedd5', color: '#ea580c', border: '#fed7aa' }
+]
+
+const getAdminAvatarPalette = (name = '') => {
+  const str = String(name || '').trim()
+  if (!str) return AVATAR_PALETTES[0]
+  let hash = 0
+  for (let i = 0; i < str.length; i++) {
+    hash = str.charCodeAt(i) + ((hash << 5) - hash)
+  }
+  return AVATAR_PALETTES[Math.abs(hash) % AVATAR_PALETTES.length]
+}
+
+const extractImageString = (val) => {
+  if (!val) return ''
+  if (typeof val === 'string') return val.trim()
+  if (typeof val === 'object') return String(val.url || val.secure_url || val.imageUrl || val.path || '').trim()
+  return ''
+}
+
+export const normalizeAdminAvatarUrl = (rawUrl) => {
+  const clean = extractImageString(rawUrl)
+  if (!clean || clean === '__REMOVED__' || clean.toUpperCase() === 'N/A' || clean.toUpperCase() === 'NULL' || clean === 'undefined') {
+    return ''
+  }
+  if (/^(https?:|data:|blob:)/i.test(clean)) {
+    return clean
+  }
+  if (clean.startsWith('//')) {
+    return `https:${clean}`
+  }
+  if (clean.startsWith('/uploads/') || clean.startsWith('uploads/')) {
+    const apiBase = (import.meta.env.VITE_API_BASE_URL || 'https://e-commerce-backend-1-we80.onrender.com/api').replace(/\/api\/?$/, '')
+    return `${apiBase}${clean.startsWith('/') ? clean : `/${clean}`}`
+  }
+  if (/^(admins|profiles|avatars|users|products|uploads)\//i.test(clean)) {
+    return `https://s3-noi.aces3.ai/ecommerce/${clean}`
+  }
+  const apiBase = (import.meta.env.VITE_API_BASE_URL || 'https://e-commerce-backend-1-we80.onrender.com/api').replace(/\/api\/?$/, '')
+  return `${apiBase}${clean.startsWith('/') ? clean : `/${clean}`}`
+}
+
 export const resolveAdminImage = (admin, imageOverrides = null) => {
   const overrides = imageOverrides || getStoredImageOverrides()
   const adminId = admin?.id || admin?._id || admin?.userId?._id || admin?.userId?.id
-  const userId = admin?.userId?._id || admin?.userId?.id
+  const userId = admin?.userId?._id || admin?.userId?.id || (typeof admin?.userId === 'string' ? admin.userId : '')
 
   // 1. Explicitly removed by user in Super Admin panel
   if ((adminId && overrides[adminId] === '__REMOVED__') || (userId && overrides[userId] === '__REMOVED__')) {
     return ''
   }
 
-  // 2. Persistent local image override
-  if (adminId && overrides[adminId] && overrides[adminId] !== '__REMOVED__') return overrides[adminId]
-  if (userId && overrides[userId] && overrides[userId] !== '__REMOVED__') return overrides[userId]
+  // 2. Live API image fields across top-level and nested user objects
+  const candidates = [
+    admin?.profileImage,
+    admin?.image,
+    admin?.avatar,
+    admin?.profilePicture,
+    admin?.photo,
+    admin?.userId?.profileImage,
+    admin?.userId?.image,
+    admin?.userId?.avatar,
+    admin?.user?.profileImage,
+    admin?.user?.image,
+    admin?.user?.avatar,
+  ]
+  for (const cand of candidates) {
+    const normalized = normalizeAdminAvatarUrl(cand)
+    if (normalized) return normalized
+  }
 
-  // 3. Direct explicit image on admin
-  if (admin?.profileImage && typeof admin.profileImage === 'string' && admin.profileImage.trim()) {
-    return admin.profileImage.trim()
+  // 3. Persistent local image override fallback
+  if (adminId && overrides[adminId] && overrides[adminId] !== '__REMOVED__') {
+    return normalizeAdminAvatarUrl(overrides[adminId])
   }
-  if (admin?.image && typeof admin.image === 'string' && admin.image.trim()) {
-    return admin.image.trim()
-  }
-
-  // 4. Image inside admin.userId
-  if (admin?.userId?.profileImage && typeof admin.userId.profileImage === 'string' && admin.userId.profileImage.trim()) {
-    return admin.userId.profileImage.trim()
-  }
-  if (admin?.userId?.image && typeof admin.userId.image === 'string' && admin.userId.image.trim()) {
-    return admin.userId.image.trim()
+  if (userId && overrides[userId] && overrides[userId] !== '__REMOVED__') {
+    return normalizeAdminAvatarUrl(overrides[userId])
   }
 
   return ''
+}
+
+const AdminAvatar = ({ admin, size = 'table', className = '' }) => {
+  const [imgError, setImgError] = useState(false)
+  const displayName = admin?.fullName || admin?.name || admin?.email || 'Admin'
+  const avatarSrc = resolveAdminImage(admin)
+
+  useEffect(() => {
+    setImgError(false)
+  }, [avatarSrc])
+
+  const sizePx = size === 'profile' ? 72 : 32
+  const fontSize = size === 'profile' ? '26px' : '13px'
+  const initial = String(displayName).trim().charAt(0).toUpperCase() || 'A'
+  const palette = getAdminAvatarPalette(displayName)
+
+  if (!avatarSrc || imgError) {
+    return (
+      <div
+        className={`admin-avatar-placeholder ${size === 'profile' ? 'admin-profile-avatar' : 'table-admin-avatar'} ${className}`}
+        style={{
+          width: `${sizePx}px`,
+          height: `${sizePx}px`,
+          minWidth: `${sizePx}px`,
+          minHeight: `${sizePx}px`,
+          borderRadius: '50%',
+          backgroundColor: palette.bg,
+          color: palette.color,
+          border: `1px solid ${palette.border}`,
+          display: 'inline-flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          fontWeight: '700',
+          fontSize,
+          flexShrink: 0,
+          userSelect: 'none',
+        }}
+        title={displayName}
+      >
+        {initial}
+      </div>
+    )
+  }
+
+  return (
+    <img
+      src={avatarSrc}
+      alt={displayName}
+      className={`${size === 'profile' ? 'admin-profile-avatar' : 'table-admin-avatar'} ${className}`}
+      style={{ flexShrink: 0 }}
+      onError={() => setImgError(true)}
+    />
+  )
 }
 
 export const getStoredStatusOverrides = () => {
@@ -321,17 +432,22 @@ function AdminsManagement() {
 
       if (requestId !== requestIdRef.current) return
 
-        setAdminsList(response.data.map(admin => ({
-          ...admin,
-          id: admin.id || admin._id,
-          name: admin.fullName,
-          phone: admin.mobile,
-          joinedDate: admin.joinedOn,
-          image: admin.profileImage,
-          apiStatus: admin.status,
-          status: String(admin.status || '').toLowerCase(),
-          approval: String(admin.approvalStatus || '').toLowerCase()
-        })))
+        setAdminsList(response.data.map(admin => {
+          const resolvedImg = resolveAdminImage(admin)
+          return {
+            ...admin,
+            id: admin.id || admin._id,
+            name: admin.fullName || admin.name || 'Admin',
+            fullName: admin.fullName || admin.name || 'Admin',
+            phone: admin.mobile || admin.phone,
+            joinedDate: admin.joinedOn,
+            image: resolvedImg,
+            profileImage: resolvedImg,
+            apiStatus: admin.status,
+            status: String(admin.status || '').toLowerCase(),
+            approval: String(admin.approvalStatus || '').toLowerCase()
+          }
+        }))
       setSummary(response.summary)
       setActivities(response.recentActivities)
       setPagination(response.pagination)
@@ -394,13 +510,18 @@ function AdminsManagement() {
               : String(rawJoined))
           : admin.joinedDate || 'N/A'
 
-        const viewImage = data.profileImage || data.image || data.userId?.profileImage || admin.image || ''
+        const viewImage = resolveAdminImage({
+          ...admin,
+          ...data,
+          userId: data.userId || admin.userId,
+        })
 
         setViewedAdmin({
           ...admin,
           id: rawId,
           userId: userId,
           name: rawName,
+          fullName: rawName,
           email: rawEmail,
           phone: rawPhone,
           gender: rawGender,
@@ -413,6 +534,7 @@ function AdminsManagement() {
           joinedDate: joinedDateFormatted,
           lastLogin: data.lastLogin || admin.lastLogin || 'N/A',
           image: viewImage,
+          profileImage: viewImage,
           activities: data.activities || admin.activities,
           loginHistory: data.loginHistory || admin.loginHistory
         })
@@ -668,7 +790,17 @@ function AdminsManagement() {
       const adminId = editingAdmin.id || editingAdmin._id
       const adminUserId = editingAdmin.userId?._id || editingAdmin.userId?.id || editingAdmin.userId
       try {
-        const uploadedImg = (formData.imagePreview || '').trim()
+        let uploadedImg = (formData.imagePreview || '').trim()
+        if (formData.imageFile || (uploadedImg && uploadedImg.startsWith('data:'))) {
+          try {
+            const s3Res = await uploadFileToS3(formData.imageFile || uploadedImg, 'admins')
+            if (s3Res?.url) {
+              uploadedImg = s3Res.url
+            }
+          } catch (s3Err) {
+            console.warn('S3 admin avatar upload warning:', s3Err?.message)
+          }
+        }
         const updatePayload = {
           name: formData.name.trim(),
           fullName: formData.name.trim(),
@@ -818,7 +950,17 @@ function AdminsManagement() {
       }
     } else {
       try {
-        const uploadedImg = (formData.imagePreview || '').trim()
+        let uploadedImg = (formData.imagePreview || '').trim()
+        if (formData.imageFile || (uploadedImg && uploadedImg.startsWith('data:'))) {
+          try {
+            const s3Res = await uploadFileToS3(formData.imageFile || uploadedImg, 'admins')
+            if (s3Res?.url) {
+              uploadedImg = s3Res.url
+            }
+          } catch (s3Err) {
+            console.warn('S3 admin avatar upload warning:', s3Err?.message)
+          }
+        }
 
         const createPayload = {
           fullName: formData.name.trim(),
@@ -1969,11 +2111,7 @@ function AdminsManagement() {
         <div className="admin-profile-card">
           <div className="admin-profile-row">
             <div className="admin-profile-left">
-              <img
-                src={viewedAdmin.image || undefined}
-                alt={viewedAdmin.name}
-                className="admin-profile-avatar"
-              />
+              <AdminAvatar admin={viewedAdmin} size="profile" />
               <div className="admin-profile-info">
                 <h3>{viewedAdmin.name}</h3>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '4px' }}>
@@ -2401,16 +2539,12 @@ function AdminsManagement() {
                     </td>
                     <td>
                       <div className="table-admin-name-cell">
-                        <img
-                          src={admin.profileImage || undefined}
-                          alt={admin.fullName}
-                          className="table-admin-avatar"
-                        />
+                        <AdminAvatar admin={admin} size="table" />
                         <span
                           className="table-link-name"
                           onClick={() => handleViewAdmin(admin)}
                         >
-                          {admin.fullName}
+                          {admin.fullName || admin.name}
                         </span>
                       </div>
                     </td>

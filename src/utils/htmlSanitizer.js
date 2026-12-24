@@ -116,7 +116,7 @@ const normalizeStructuralDom = (html) => {
   // Unwrap single <p> inside <li> (common in AI/Google Docs pastes like <li><p><b>Fabric:</b>...</p></li>)
   container.querySelectorAll('li').forEach((li) => {
     const nonEmptyChildren = Array.from(li.childNodes).filter(
-      (node) => !(node.nodeType === 3 && !node.textContent.trim())
+      (node) => !(node.nodeType === 3 && !String(node.textContent || '').trim())
     )
     if (nonEmptyChildren.length === 1 && nonEmptyChildren[0].nodeName === 'P') {
       const p = nonEmptyChildren[0]
@@ -137,7 +137,7 @@ const normalizeStructuralDom = (html) => {
         container.insertBefore(currentUl, node)
       }
       currentUl.appendChild(node)
-    } else if (node.nodeType !== 3 || node.textContent.trim() !== '') {
+    } else if (node.nodeType !== 3 || String(node.textContent || '').trim() !== '') {
       currentUl = null
     }
   })

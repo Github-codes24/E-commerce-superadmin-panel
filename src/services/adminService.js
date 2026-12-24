@@ -923,22 +923,14 @@ export const getOrdersByVendor = async (vendorId, vendorMeta = {}, params = {}) 
 
 export const getProductsByVendor = async (vendorId, vendorMeta = {}, params = {}) => {
   const cleanId = String(vendorId || '').trim();
-
-  if (cleanId && cleanId.length === 24) {
-    try {
-      const response = await api.get(`/super-admin/products/vendor/${cleanId}`, { params });
-      const prods = response?.data?.products || response?.products || response?.data;
-      if (Array.isArray(prods) && prods.length > 0) {
-        return { success: true, data: { products: prods }, products: prods, total: prods.length };
-      }
-    } catch {
-      // Fall through to fallback
-    }
-  }
+  const { preloadedProducts, ...queryParams } = params || {};
 
   try {
-    const prodRes = await getAllProducts({ limit: 1000, ...params });
-    const prodList = prodRes?.data?.products || prodRes?.products || prodRes?.data || [];
+    let prodList = Array.isArray(preloadedProducts) ? preloadedProducts : null;
+    if (!prodList) {
+      const prodRes = await getAllProducts({ limit: 1000, ...queryParams });
+      prodList = prodRes?.data?.products || prodRes?.products || prodRes?.data || [];
+    }
     if (Array.isArray(prodList)) {
       const targetId = cleanId.toLowerCase();
       const targetNames = [

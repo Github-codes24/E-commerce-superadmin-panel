@@ -1282,22 +1282,14 @@ function OrderDetailView({
           )}
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-          <button 
-            type="button" 
-            className="orders-download-invoice-btn"
-            onClick={handleDownloadInvoice}
-            title="Download Invoice in PDF format"
-          >
-            <Download style={{ width: '14px', height: '14px' }} />
-            <span>Download Invoice</span>
-          </button>
           {onRefresh && (
-            <button 
-              className="orders-refresh-btn" 
+            <button
+              type="button"
+              className="orders-refresh-btn"
               onClick={() => {
                 onRefresh()
                 triggerToast('Orders refreshed successfully')
-              }} 
+              }}
               title="Refresh Order Details"
               disabled={loading}
             >
@@ -1309,11 +1301,11 @@ function OrderDetailView({
 
       {/* Order number + status badge + Status updaters */}
       <div className="orders-detail-id-row">
-        <div className="orders-title-info" style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+        <div className="orders-title-info">
           <span className="orders-detail-order-no">Order {order.id || order._id}</span>
           <span className="orders-detail-invoice-no">Invoice ID: {d.orderNo}</span>
-          <button 
-            type="button" 
+          <button
+            type="button"
             className="orders-download-invoice-btn"
             onClick={handleDownloadInvoice}
             title="Download Invoice in PDF format"
@@ -1322,7 +1314,7 @@ function OrderDetailView({
             <span>Download Invoice (PDF)</span>
           </button>
         </div>
-        
+
         <div className="orders-detail-actions-panel">
           <div className="orders-action-select-group">
             <label htmlFor="order-status-dropdown">Status:</label>
@@ -1365,7 +1357,7 @@ function OrderDetailView({
               title="Cancel this order"
             >
               <XCircle style={{ width: '14px', height: '14px' }} />
-              {cancellingOrder ? 'Cancelling...' : 'Cancel Order'}
+              <span>{cancellingOrder ? 'Cancelling...' : 'Cancel Order'}</span>
             </button>
           )}
 
@@ -1376,27 +1368,17 @@ function OrderDetailView({
               className="orders-refund-btn"
               onClick={() => handleOpenRefundModal()}
               title="Issue payment refund"
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '6px',
-                padding: '6px 14px',
-                fontSize: '12px',
-                fontWeight: '600',
-                borderRadius: '8px',
-                cursor: 'pointer'
-              }}
             >
               <RotateCcw style={{ width: '13px', height: '13px' }} />
-              Refund Payment
+              <span>Refund Payment</span>
             </button>
           )}
 
-          <div className="orders-action-select-group" style={{ display: 'flex', flexDirection: 'column', gap: '2px', alignItems: 'flex-start' }}>
-            <span className="payment-label" style={{ fontSize: '11px', fontWeight: '600', color: 'var(--text-muted)' }}>
+          <div className="orders-action-select-group orders-payment-meta-group">
+            <span className="payment-label">
               Method: <strong style={{ color: 'var(--text-dark)' }}>{order.paymentMethod || 'Online'}</strong>
             </span>
-            <span className="payment-label" style={{ fontSize: '11px', fontWeight: '600', color: 'var(--text-muted)' }}>
+            <span className="payment-label">
               Transaction: <strong style={{ color: 'var(--text-dark)', fontFamily: 'monospace' }}>{order.transactionId || 'Not available'}</strong>
             </span>
           </div>

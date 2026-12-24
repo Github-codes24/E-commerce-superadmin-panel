@@ -20,6 +20,7 @@ export const toSafeString = (val, fallback = '') => {
   if (typeof val === 'number' || typeof val === 'boolean') return String(val)
   if (typeof val === 'object') {
     if (typeof val.name === 'string') return val.name
+    if (typeof val.subcategoryName === 'string') return val.subcategoryName
     if (typeof val.title === 'string') return val.title
     if (typeof val.categoryName === 'string') return val.categoryName
     if (typeof val.productName === 'string') return val.productName
@@ -228,6 +229,89 @@ const getStoredCustomProducts = () => {
   }
 }
 
+// Inline SVG fallback avoids external placeholder host failures
+const CATEGORY_FALLBACK_IMG =
+  'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80" viewBox="0 0 80 80" fill="none"><rect width="80" height="80" rx="8" fill="%23f1f5f9"/><path d="M24 52L34 40L42 49L50 39L58 52H24Z" fill="%23cbd5e1"/><circle cx="31" cy="30" r="4" fill="%23cbd5e1"/></svg>'
+
+const handleFallbackImgError = (e) => {
+  if (e?.currentTarget?.dataset?.fallbackApplied) return
+  if (e?.currentTarget?.dataset) e.currentTarget.dataset.fallbackApplied = '1'
+  if (e?.currentTarget) e.currentTarget.src = CATEGORY_FALLBACK_IMG
+}
+
+const extractCategoriesPayload = (res) => {
+  if (!res) return { categories: null, pagination: null, summary: null }
+  if (Array.isArray(res)) return { categories: res, pagination: null, summary: null }
+
+  const categoriesCandidates = [
+    res?.data?.categories,
+    res?.data?.data?.categories,
+    res?.categories,
+    res?.message?.categories,
+    res?.data?.items,
+    res?.data?.data?.items,
+    res?.items,
+    res?.data?.results,
+    res?.results,
+    res?.data?.data,
+    res?.data,
+    res?.message?.data,
+    res?.message,
+  ]
+  const categories = categoriesCandidates.find(Array.isArray) || null
+
+  const paginationCandidates = [
+    res?.data?.pagination,
+    res?.data?.data?.pagination,
+    res?.pagination,
+    res?.message?.pagination,
+    res?.data?.meta,
+    res?.meta,
+  ]
+  const pagination = paginationCandidates.find(
+    (item) => item && typeof item === 'object' && !Array.isArray(item)
+  ) || null
+
+  const summaryCandidates = [
+    res?.data?.summary,
+    res?.data?.data?.summary,
+    res?.summary,
+    res?.message?.summary,
+    res?.data?.stats,
+    res?.stats,
+  ]
+  const summary = summaryCandidates.find(
+    (item) => item && typeof item === 'object' && !Array.isArray(item)
+  ) || null
+
+  return { categories, pagination, summary }
+}
+
+const resolvePaginationMeta = (pagination, fallbackCount = 0, fallbackLimit = 10) => {
+  if (!pagination || typeof pagination !== 'object') {
+    const safeLimit = Math.max(1, Number(fallbackLimit) || 10)
+    const safeTotal = Math.max(0, Number(fallbackCount) || 0)
+    return {
+      currentPage: 1,
+      limit: safeLimit,
+      totalCategories: safeTotal,
+      totalPages: Math.max(1, Math.ceil(safeTotal / safeLimit) || 1)
+    }
+  }
+  const currentPage = Number(pagination.currentPage ?? pagination.page) || 1
+  const limit = Number(pagination.limit ?? pagination.perPage ?? pagination.pageSize) || fallbackLimit || 10
+  const rawTotal = pagination.totalCategories ?? pagination.total ?? pagination.totalItems ?? pagination.totalCount ?? pagination.count
+  const totalCategories = rawTotal !== undefined && rawTotal !== null && rawTotal !== '' && Number.isFinite(Number(rawTotal))
+    ? Math.max(0, Number(rawTotal))
+    : Math.max(0, Number(fallbackCount) || 0)
+  const rawPages = pagination.totalPages ?? pagination.pages
+  const totalPages = rawPages !== undefined && rawPages !== null && rawPages !== '' && Number.isFinite(Number(rawPages))
+    ? Math.max(1, Number(rawPages))
+    : Math.max(1, Math.ceil(totalCategories / Math.max(1, limit)) || 1)
+
+  return { currentPage, limit, totalCategories, totalPages }
+}
+
 // Universal response extractor for products API responses
 const extractProductsList = (res) => {
   if (!res) return []
@@ -302,12 +386,6 @@ function CategoryManagement() {
   const [categoryDetailsLoading, setCategoryDetailsLoading] = useState(false)
   const [fetchError, setFetchError] = useState(null)
   const [summary, setSummary] = useState(null)
-  const [paginationData, setPaginationData] = useState({
-    currentPage: 1,
-    totalPages: 1,
-    totalCategories: 0,
-    limit: 10
-  })
   const categoryRequestRef = useRef(0)
   const categoryViewRequestRef = useRef(0)
 
@@ -400,10 +478,15 @@ function CategoryManagement() {
     let resolvedStatus = 'active'
     if (typeof cat.isActive === 'boolean') {
       resolvedStatus = cat.isActive ? 'active' : 'inactive'
+    } else if (typeof cat.isVisible === 'boolean') {
+      resolvedStatus = cat.isVisible ? 'active' : 'inactive'
     } else if (typeof cat.status === 'boolean') {
       resolvedStatus = cat.status ? 'active' : 'inactive'
     } else if (typeof cat.status === 'string' && cat.status.trim() !== '') {
-      resolvedStatus = cat.status.toLowerCase() === 'inactive' ? 'inactive' : 'active'
+      const loweredStatus = cat.status.trim().toLowerCase()
+      resolvedStatus = ['inactive', 'false', '0', 'disabled', 'hidden', 'deactivated'].includes(loweredStatus)
+        ? 'inactive'
+        : 'active'
     }
 
     const rawImg = cat.image || cat.imageUrl || cat.categoryImage || cat.icon || ''
@@ -413,17 +496,28 @@ function CategoryManagement() {
       cat.subCategoryCount ??
       cat.subcategoriesCount ??
       cat.subcatsCount ??
+      cat.totalSubcategories ??
       (Array.isArray(cat.subcategories) ? cat.subcategories.length : 0),
       0
     )
 
-    const mappedByName = productCountsMap[catName.toLowerCase()]
-    const mappedByCanonical = productCountsMap[getCanonicalCategoryKey(catName)]
-    const mappedById = productCountsMap[catId.toLowerCase()]
-    const liveCalculatedCount = mappedByCanonical !== undefined ? mappedByCanonical : (mappedByName !== undefined ? mappedByName : (mappedById !== undefined ? mappedById : undefined))
-    const explicitProductCount = cat.productCount ?? cat.productsCount
-    const productsCount = explicitProductCount !== undefined && explicitProductCount !== null
+    const idSet = productCountsMap?.byId?.[catId.toLowerCase()]
+    const nameSet = productCountsMap?.byName?.[catName.toLowerCase()]
+    const canonSet = productCountsMap?.byCanonical?.[getCanonicalCategoryKey(catName)]
+    let liveCalculatedCount
+    if (idSet || nameSet || canonSet) {
+      const mergedProdIds = new Set()
+      if (idSet) idSet.forEach(k => mergedProdIds.add(k))
+      if (nameSet) nameSet.forEach(k => mergedProdIds.add(k))
+      if (canonSet) canonSet.forEach(k => mergedProdIds.add(k))
+      liveCalculatedCount = mergedProdIds.size
+    }
+    const explicitProductCount = cat.productCount ?? cat.productsCount ?? cat.totalProducts
+    const numericExplicit = explicitProductCount !== undefined && explicitProductCount !== null && explicitProductCount !== ''
       ? toSafeNumber(explicitProductCount, 0)
+      : null
+    const productsCount = numericExplicit !== null
+      ? Math.max(numericExplicit, toSafeNumber(liveCalculatedCount, 0))
       : toSafeNumber(liveCalculatedCount, 0)
 
     return {
@@ -449,53 +543,184 @@ function CategoryManagement() {
     }
   }
 
-  // Fetch categories from the paginated Super Admin endpoint.
+  // Fetch all available categories & products for accurate statistics and full table listing
   const fetchCategories = useCallback(async () => {
     const requestId = ++categoryRequestRef.current
     try {
       setLoading(true)
       setFetchError(null)
 
-      const params = {
-        page: categoryPage,
-        limit: categoryItemsPerPage,
+      const fetchAllCategoryPages = async () => {
+        let initialLimit = 1000
+        let firstResponse
+        try {
+          firstResponse = await getAllCategories({ page: 1, limit: initialLimit })
+        } catch (err) {
+          if (err?.response?.status === 400) {
+            initialLimit = 100
+            firstResponse = await getAllCategories({ page: 1, limit: initialLimit })
+          } else {
+            throw err
+          }
+        }
+
+        const firstExtracted = extractCategoriesPayload(firstResponse)
+        if (!Array.isArray(firstExtracted.categories)) {
+          throw new Error('The Categories API returned an unexpected response.')
+        }
+
+        const meta = resolvePaginationMeta(firstExtracted.pagination, firstExtracted.categories.length, initialLimit)
+        let combinedRaw = [...firstExtracted.categories]
+
+        if (meta.totalPages > 1 && firstExtracted.categories.length < meta.totalCategories) {
+          const maxPages = Math.min(meta.totalPages, 25)
+          const remainingPages = await Promise.allSettled(
+            Array.from({ length: maxPages - 1 }, (_, index) =>
+              getAllCategories({ page: index + 2, limit: meta.limit })
+            )
+          )
+          remainingPages.forEach((res) => {
+            if (res.status === 'fulfilled') {
+              const extracted = extractCategoriesPayload(res.value)
+              if (Array.isArray(extracted.categories)) {
+                combinedRaw.push(...extracted.categories)
+              }
+            }
+          })
+        }
+
+        return {
+          rawCategories: combinedRaw,
+          meta,
+          summary: firstExtracted.summary
+        }
       }
 
-      if (statusFilter !== 'all') {
-        params.status = statusFilter.toUpperCase()
+      const fetchAllProductsForCounts = async () => {
+        let firstProdRes
+        let limitUsed = 1000
+        try {
+          firstProdRes = await getAllProducts({ page: 1, limit: limitUsed })
+        } catch (err) {
+          if (err?.response?.status === 400) {
+            limitUsed = 100
+            firstProdRes = await getAllProducts({ page: 1, limit: limitUsed })
+          } else {
+            throw err
+          }
+        }
+
+        const products = [...extractProductsList(firstProdRes)]
+        const prodPagination =
+          firstProdRes?.pagination ||
+          firstProdRes?.data?.pagination ||
+          firstProdRes?.data?.data?.pagination ||
+          firstProdRes?.message?.pagination
+        const prodTotalPages = Math.max(1, Number(prodPagination?.totalPages ?? prodPagination?.pages) || 1)
+        const rawTotalProducts = prodPagination?.totalProducts ?? prodPagination?.total ?? prodPagination?.totalItems ?? prodPagination?.totalCount
+        const numericTotalProducts = rawTotalProducts !== undefined && rawTotalProducts !== null && rawTotalProducts !== '' && Number.isFinite(Number(rawTotalProducts))
+          ? Math.max(0, Number(rawTotalProducts))
+          : null
+
+        if (prodTotalPages > 1 && (numericTotalProducts === null || products.length < numericTotalProducts)) {
+          const maxProdPages = Math.min(prodTotalPages, 15)
+          const rest = await Promise.allSettled(
+            Array.from({ length: maxProdPages - 1 }, (_, index) =>
+              getAllProducts({ page: index + 2, limit: Number(prodPagination?.limit) || limitUsed })
+            )
+          )
+          rest.forEach((res) => {
+            if (res.status === 'fulfilled') {
+              products.push(...extractProductsList(res.value))
+            }
+          })
+        }
+
+        const backendProductSummaryTotal =
+          firstProdRes?.summary?.totalProducts ??
+          firstProdRes?.data?.summary?.totalProducts ??
+          firstProdRes?.data?.totalProducts
+        const resolvedTotalProducts =
+          numericTotalProducts !== null && numericTotalProducts >= products.length
+            ? numericTotalProducts
+            : (products.length > 0
+                ? products.length
+                : (Number.isFinite(Number(backendProductSummaryTotal)) ? Number(backendProductSummaryTotal) : null))
+
+        return { products, totalProducts: resolvedTotalProducts }
       }
 
-      if (searchQuery.trim()) {
-        params.search = searchQuery.trim()
-      }
-
-      const productCountsMap = {}
-      const [prodResult, catResult] = await Promise.allSettled([
-        getAllProducts({ page: 1, limit: 1000 }),
-        getAllCategories(params)
+      const [prodResult, catResult, subcatResult] = await Promise.allSettled([
+        fetchAllProductsForCounts(),
+        fetchAllCategoryPages(),
+        fetchAllSubcategoryPages(params => getSuperAdminSubcategories(params))
       ])
 
       if (requestId !== categoryRequestRef.current) return
 
+      if (subcatResult.status === 'fulfilled' && Array.isArray(subcatResult.value)) {
+        const nextSubMap = {}
+        subcatResult.value.forEach((sc) => {
+          if (!sc || typeof sc !== 'object') return
+          const scId = toSafeString(sc._id ?? sc.id, '').trim()
+          const scName = toSafeString(sc.name ?? sc.subcategoryName ?? sc.title, '').trim()
+          if (scId && scName) nextSubMap[scId] = scName
+        })
+        setSubcategoriesById(nextSubMap)
+      }
+
+      const productCountsMap = { byId: {}, byName: {}, byCanonical: {} }
+      let fetchedTotalProducts = null
+
       if (prodResult.status === 'fulfilled') {
-        const apiProducts = extractProductsList(prodResult.value)
+        const { products: apiProducts, totalProducts } = prodResult.value
+        fetchedTotalProducts = totalProducts
         setLiveProductsList(apiProducts)
-        apiProducts.forEach(p => {
+
+        apiProducts.forEach((p, prodIdx) => {
+          const prodKey = String(p._id || p.id || p.sku || p.name || `prod-${prodIdx}`)
           const catObj = typeof p.categoryId === 'object' && p.categoryId !== null ? p.categoryId : null
-          const pCatId = catObj?._id || catObj?.id || (typeof p.categoryId === 'string' ? p.categoryId : '')
-          const pCatName = catObj?.name || (typeof p.category === 'object' ? p.category?.name : p.category) || p.categoryName || ''
-          if (pCatId) {
-            const idKey = String(pCatId).toLowerCase()
-            productCountsMap[idKey] = (productCountsMap[idKey] || 0) + 1
-          }
-          if (pCatName) {
-            const nameKey = String(pCatName).trim().toLowerCase()
-            const canonKey = getCanonicalCategoryKey(pCatName)
-            productCountsMap[nameKey] = (productCountsMap[nameKey] || 0) + 1
-            if (canonKey && canonKey !== nameKey) {
-              productCountsMap[canonKey] = (productCountsMap[canonKey] || 0) + 1
+          const mainCatObj = typeof p.mainCategoryId === 'object' && p.mainCategoryId !== null ? p.mainCategoryId : null
+          const nestedCatObj = typeof p.category === 'object' && p.category !== null ? p.category : null
+
+          const candidateIds = [
+            catObj?._id,
+            catObj?.id,
+            typeof p.categoryId === 'string' ? p.categoryId : '',
+            mainCatObj?._id,
+            mainCatObj?.id,
+            typeof p.mainCategoryId === 'string' ? p.mainCategoryId : '',
+            nestedCatObj?._id,
+            nestedCatObj?.id,
+          ].filter(Boolean)
+
+          candidateIds.forEach((cid) => {
+            const idKey = String(cid).trim().toLowerCase()
+            if (!idKey) return
+            if (!productCountsMap.byId[idKey]) productCountsMap.byId[idKey] = new Set()
+            productCountsMap.byId[idKey].add(prodKey)
+          })
+
+          const candidateNames = [
+            catObj?.name,
+            mainCatObj?.name,
+            nestedCatObj?.name,
+            typeof p.category === 'string' ? p.category : '',
+            p.categoryName,
+          ].filter(Boolean)
+
+          candidateNames.forEach((cName) => {
+            const nameKey = String(cName).trim().toLowerCase()
+            const canonKey = getCanonicalCategoryKey(cName)
+            if (nameKey) {
+              if (!productCountsMap.byName[nameKey]) productCountsMap.byName[nameKey] = new Set()
+              productCountsMap.byName[nameKey].add(prodKey)
             }
-          }
+            if (canonKey) {
+              if (!productCountsMap.byCanonical[canonKey]) productCountsMap.byCanonical[canonKey] = new Set()
+              productCountsMap.byCanonical[canonKey].add(prodKey)
+            }
+          })
         })
       }
 
@@ -503,31 +728,44 @@ function CategoryManagement() {
         throw catResult.reason
       }
 
-      const response = catResult.value
-      const categoriesData = response?.data?.categories
-      const pagination = response?.data?.pagination
-      if (!Array.isArray(categoriesData) || !pagination || typeof pagination !== 'object') {
-        throw new Error('The Categories API returned an unexpected response.')
-      }
+      const { rawCategories, meta, summary: backendSummary } = catResult.value
 
-      const formattedCategories = categoriesData
+      // Deduplicate in case backend paginated overlap occurred
+      const seenCategoryIds = new Set()
+      const uniqueRawCategories = rawCategories.filter((item, idx) => {
+        if (!item || typeof item !== 'object') return false
+        const dedupeKey = item._id || item.id
+          ? `id:${String(item._id || item.id)}`
+          : `idx:${idx}:${toSafeString(item.slug || item.name || item.categoryName)}`
+        if (seenCategoryIds.has(dedupeKey)) return false
+        seenCategoryIds.add(dedupeKey)
+        return true
+      })
+
+      const formattedCategories = uniqueRawCategories
         .map((item, idx) => formatCategoryItem(item, idx, productCountsMap))
         .filter(Boolean)
 
-      const summaryData =
-        (response?.data?.summary && typeof response.data.summary === 'object' && !Array.isArray(response.data.summary))
-          ? response.data.summary
-          : ((response?.summary && typeof response.summary === 'object' && !Array.isArray(response.summary))
-              ? response.summary
-              : null)
-      const currentPageValue = Number(pagination.currentPage) || categoryPage
-      const limitValue = Number(pagination.limit) || categoryItemsPerPage
-      const totalCategories = Number(pagination.totalCategories ?? formattedCategories.length) || 0
-      const totalPages = Math.max(1, Number(pagination.totalPages) || Math.ceil(totalCategories / limitValue) || 1)
+      // Compute accurate category & product statistics across ALL fetched categories
+      const totalCategoriesCount = Math.max(formattedCategories.length, Number(meta.totalCategories) || 0)
+      const activeCategoriesCount = formattedCategories.filter(c => c.status === 'active').length
+      const inactiveCategoriesCount = formattedCategories.filter(c => c.status !== 'active').length
+      const sumCategoryProducts = formattedCategories.reduce((sum, c) => sum + toSafeNumber(c.productCount, 0), 0)
 
-      setSummary(summaryData)
+      const backendTotalProducts = backendSummary?.totalProducts !== undefined && backendSummary?.totalProducts !== null && Number.isFinite(Number(backendSummary.totalProducts))
+        ? Number(backendSummary.totalProducts)
+        : null
+      const totalProductsCount = fetchedTotalProducts !== null
+        ? Math.max(fetchedTotalProducts, backendTotalProducts ?? 0)
+        : (backendTotalProducts !== null ? Math.max(backendTotalProducts, sumCategoryProducts) : sumCategoryProducts)
+
+      setSummary({
+        totalCategories: totalCategoriesCount,
+        totalProducts: totalProductsCount,
+        activeCategories: activeCategoriesCount,
+        inactiveCategories: inactiveCategoriesCount
+      })
       setCategoriesList(formattedCategories)
-      setCategoryPage(currentPageValue)
 
       try {
         localStorage.setItem(
@@ -543,12 +781,6 @@ function CategoryManagement() {
         console.warn('Could not sync zyvora_all_categories:', storageErr)
       }
 
-      setPaginationData({
-        currentPage: currentPageValue,
-        limit: limitValue,
-        totalCategories,
-        totalPages
-      })
       return true
     } catch (err) {
       if (requestId !== categoryRequestRef.current) return false
@@ -557,19 +789,13 @@ function CategoryManagement() {
       setFetchError(errorMsg)
       setSummary(null)
       setCategoriesList([])
-      setPaginationData({
-        currentPage: categoryPage,
-        totalPages: 1,
-        totalCategories: 0,
-        limit: categoryItemsPerPage
-      })
       return false
     } finally {
       if (requestId === categoryRequestRef.current) setLoading(false)
     }
-  }, [categoryPage, statusFilter, searchQuery, categoryItemsPerPage])
+  }, [])
 
-  // Trigger fetch on mount and filter/page changes
+  // Trigger fetch on mount and manual refresh
   useEffect(() => {
     fetchCategories()
   }, [fetchCategories])
@@ -603,6 +829,7 @@ function CategoryManagement() {
   const [parentSubcatStatusFilter, setParentSubcatStatusFilter] = useState('all')
   const [parentSubcatLoading, setParentSubcatLoading] = useState(false)
   const [liveProductsList, setLiveProductsList] = useState([])
+  const [subcategoriesById, setSubcategoriesById] = useState({})
   const [associatedProdSearch, setAssociatedProdSearch] = useState('')
   const [associatedProdStatusFilter, setAssociatedProdStatusFilter] = useState('all')
   const [associatedProdPage, setAssociatedProdPage] = useState(1)
@@ -1569,7 +1796,11 @@ function CategoryManagement() {
       if (isParentCategoryItem(subcategory)) {
         setCategoriesList(prev => prev.map(category =>
           String(category.rawId || category._id || category.id) === String(viewedCategory?.rawId || viewedCategory?._id || viewedCategory?.id)
-            ? { ...category, subcatsCount: Math.max(0, toSafeNumber(category.subcatsCount) - 1) }
+            ? {
+                ...category,
+                subcatsCount: Math.max(0, toSafeNumber(category.subcatsCount) - 1),
+                subCategoryCount: Math.max(0, toSafeNumber(category.subCategoryCount) - 1)
+              }
             : category
         ))
         setViewedCategory(prev => prev ? ({ ...prev, subcatsCount: Math.max(0, toSafeNumber(prev.subcatsCount) - 1) }) : null)
@@ -1868,7 +2099,11 @@ function CategoryManagement() {
         if (isParentCategory && !editingSubcat) {
           setCategoriesList(prev => prev.map(category =>
             String(category.rawId || category._id || category.id) === String(categoryId)
-              ? { ...category, subcatsCount: toSafeNumber(category.subcatsCount) + 1 }
+              ? {
+                  ...category,
+                  subcatsCount: toSafeNumber(category.subcatsCount) + 1,
+                  subCategoryCount: toSafeNumber(category.subCategoryCount) + 1
+                }
               : category
           ))
           setViewedCategory(prev => prev ? ({ ...prev, subcatsCount: toSafeNumber(prev.subcatsCount) + 1 }) : null)
@@ -2018,11 +2253,25 @@ function CategoryManagement() {
     setEditingProduct(null)
   }
 
-  const totalCatItems = Number(paginationData.totalCategories) || 0
-  const totalCatPages = Math.max(1, Number(paginationData.totalPages) || 1)
-  const pageLimit = Number(paginationData.limit) || categoryItemsPerPage
-  const catStartIndex = (categoryPage - 1) * pageLimit
-  const paginatedCategories = categoriesList
+  const filteredCategories = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase()
+    return categoriesList.filter((cat) => {
+      const matchesStatus = statusFilter === 'all' ? true : cat.status === statusFilter
+      if (!matchesStatus) return false
+      if (!query) return true
+      return (
+        toSafeString(cat.name).toLowerCase().includes(query) ||
+        toSafeString(cat.slug).toLowerCase().includes(query) ||
+        toSafeString(cat.description).toLowerCase().includes(query)
+      )
+    })
+  }, [categoriesList, statusFilter, searchQuery])
+
+  const totalCatItems = filteredCategories.length
+  const pageLimit = Math.max(1, Number(categoryItemsPerPage) || 10)
+  const totalCatPages = Math.max(1, Math.ceil(totalCatItems / pageLimit) || 1)
+  const catStartIndex = (Math.min(categoryPage, totalCatPages) - 1) * pageLimit
+  const paginatedCategories = filteredCategories.slice(catStartIndex, catStartIndex + pageLimit)
 
   // Clamp current page when total pages shrink
   useEffect(() => {
@@ -2561,15 +2810,69 @@ function CategoryManagement() {
     const subcatStartIndex = (subcatPage - 1) * subcatItemsPerPage
     const paginatedSubcats = filteredSubcats.slice(subcatStartIndex, subcatStartIndex + subcatItemsPerPage)
 
+    // Lookup map for resolving unpopulated subCategoryId/subcategoryId references
+    const subcatLookup = new Map(Object.entries(subcategoriesById || {}))
+    subcategoriesData.forEach((sc) => {
+      if (!sc || typeof sc !== 'object') return
+      const scId = toSafeString(sc._id ?? sc.id, '').trim()
+      const scName = toSafeString(sc.name ?? sc.subcategoryName ?? sc.title, '').trim()
+      if (scId && scName) subcatLookup.set(scId, scName)
+    })
+
+    const resolveAssocSubcategoryName = (p) => {
+      const subObjCandidates = [p?.subCategoryId, p?.subcategoryId, p?.subCategory, p?.subcategory]
+      for (const candidate of subObjCandidates) {
+        if (candidate && typeof candidate === 'object') {
+          const nestedName = toSafeString(
+            candidate.name ?? candidate.subcategoryName ?? candidate.title ?? candidate.categoryName,
+            ''
+          ).trim()
+          if (nestedName) return nestedName
+        }
+      }
+      const directName = toSafeString(
+        p?.subCategoryName ?? p?.subcategoryName ?? p?.subcatName,
+        ''
+      ).trim()
+      if (directName) return directName
+
+      for (const candidate of subObjCandidates) {
+        const refId = toSafeString(getReferenceId(candidate), '').trim()
+        if (refId && subcatLookup.has(refId)) {
+          return subcatLookup.get(refId)
+        }
+        if (typeof candidate === 'string') {
+          const trimmed = candidate.trim()
+          if (trimmed && !/^[0-9a-fA-F]{24}$/.test(trimmed)) {
+            return trimmed
+          }
+        }
+      }
+      return 'General'
+    }
+
     // Associated Products for this category
     const seenProdIds = new Set()
     const categoryAssociatedProducts = []
 
     // 1. From liveProductsList (backend products + custom products created in ProductManagement)
     liveProductsList.forEach((p, idx) => {
-      const pCatObj = typeof p.categoryId === 'object' && p.categoryId !== null ? p.categoryId : null
-      const pCatName = (pCatObj?.name || (typeof p.category === 'object' ? p.category?.name : p.category) || p.categoryName || '').trim()
-      const pCatId = toSafeString(pCatObj?._id || pCatObj?.id || (typeof p.categoryId === 'string' ? p.categoryId : '')).toLowerCase()
+      const pCatObj = typeof p.categoryId === 'object' && p.categoryId !== null
+        ? p.categoryId
+        : (typeof p.mainCategoryId === 'object' && p.mainCategoryId !== null ? p.mainCategoryId : null)
+      const pCatName = (
+        pCatObj?.name ||
+        pCatObj?.categoryName ||
+        (typeof p.category === 'object' ? p.category?.name : p.category) ||
+        p.categoryName ||
+        ''
+      ).trim()
+      const pCatId = toSafeString(
+        pCatObj?._id ||
+        pCatObj?.id ||
+        (typeof p.categoryId === 'string' ? p.categoryId : '') ||
+        (typeof p.mainCategoryId === 'string' ? p.mainCategoryId : '')
+      ).toLowerCase()
 
       const matches =
         (pCatName && getCanonicalCategoryKey(pCatName) === catCanonicalKey) ||
@@ -2585,11 +2888,11 @@ function CategoryManagement() {
             id: prodId,
             name: pName,
             sku: toSafeString(p.sku || p.SKU, 'N/A'),
-            price: toSafeNumber(p.price || p.regularPrice || p.salePrice, 0),
+            price: toSafeNumber(p.basePrice ?? p.price ?? p.regularPrice ?? p.salePrice, 0),
             stock: toSafeNumber(p.stockQuantity ?? p.stock ?? p.quantity, 0),
             status: typeof p.isActive === 'boolean' ? (p.isActive ? 'active' : 'inactive') : (toSafeString(p.status, 'active') === 'inactive' ? 'inactive' : 'active'),
-            image: pImg ? getFullImageUrl(pImg) : 'https://images.unsplash.com/photo-1596462502278-27bfdc403348?auto=format&fit=crop&q=80&w=100&h=100',
-            subcatName: toSafeString(p.subcatName || p.subcategory || (typeof p.subcategory === 'object' ? p.subcategory?.name : ''), 'General'),
+            image: pImg ? getFullImageUrl(pImg) : CATEGORY_FALLBACK_IMG,
+            subcatName: resolveAssocSubcategoryName(p),
           })
         }
       }
@@ -3810,7 +4113,9 @@ function CategoryManagement() {
                 <Icon />
               </div>
               <div className="stat-label">{stat.label}</div>
-              <div className="stat-value">{stat.value.toLocaleString()}</div>
+              <div className="stat-value">
+                {typeof stat.value === 'number' ? stat.value.toLocaleString() : toSafeString(stat.value, '—')}
+              </div>
             </div>
           )
         })}
@@ -3926,16 +4231,18 @@ function CategoryManagement() {
                         }}
                       />
                     </td>
-                    <td style={{ textAlign: 'center', fontWeight: '500', color: '#64748b' }}>{cat.serialNumber ?? '—'}</td>
+                    <td style={{ textAlign: 'center', fontWeight: '500', color: '#64748b' }}>
+                      {cat.serialNumber ?? (catStartIndex + idx + 1)}
+                    </td>
                     <td>
                       <img
-                        src={cat.image}
+                        src={cat.image || CATEGORY_FALLBACK_IMG}
                         alt={cat.name}
                         className="product-thumbnail-img"
-                        style={{ cursor: 'pointer' }}
-                        title="Click to view full screen"
-                        onClick={() => setFullscreenImage({ url: toSafeString(cat.image), title: toSafeString(cat.name) })}
-                        onError={(e) => { e.target.src = 'https://via.placeholder.com/50' }}
+                        style={{ cursor: cat.image ? 'pointer' : 'default' }}
+                        title={cat.image ? 'Click to view full screen' : 'No category image'}
+                        onClick={() => cat.image && setFullscreenImage({ url: toSafeString(cat.image), title: toSafeString(cat.name) })}
+                        onError={handleFallbackImgError}
                       />
                     </td>
                     <td style={{ fontWeight: '700' }}>
