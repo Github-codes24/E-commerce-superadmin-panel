@@ -98,7 +98,14 @@ export default function RichTextEditor({
   const lastEmittedRef = useRef(value || '')
   const [activeTab, setActiveTab] = useState('visual') // 'visual' | 'preview' | 'html'
   const [isFullscreen, setIsFullscreen] = useState(false)
-  const [htmlCode, setHtmlCode] = useState(() => sanitizeEditorHtml(value || '', { preserveRichStyles }))
+  const [htmlCode, setHtmlCode] = useState(() =>
+    sanitizeEditorHtml(
+      typeof value === 'string'
+        ? value
+        : (value && typeof value === 'object' ? (value.html || value.body || value.text || '') : String(value || '')),
+      { preserveRichStyles }
+    )
+  )
 
   // Color picker popover states
   const [showTextColorPicker, setShowTextColorPicker] = useState(false)
@@ -130,7 +137,9 @@ export default function RichTextEditor({
 
   // Sync internal HTML with incoming value prop when changed externally or switching tabs
   useEffect(() => {
-    const incoming = value || ''
+    const incoming = typeof value === 'string'
+      ? value
+      : (value && typeof value === 'object' ? (value.html || value.body || value.text || '') : String(value || ''))
     if (activeTab === 'html' && incoming === lastEmittedRef.current) {
       return
     }
@@ -323,7 +332,7 @@ export default function RichTextEditor({
       return
     }
 
-    let validUrl = linkUrl.trim()
+    let validUrl = String(linkUrl || '').trim()
     if (!validUrl.startsWith('http://') && !validUrl.startsWith('https://') && !validUrl.startsWith('mailto:')) {
       validUrl = 'https://' + validUrl
     }
@@ -342,7 +351,7 @@ export default function RichTextEditor({
       }
     } else {
       // Insert link with custom text
-      const displayText = linkText.trim() || validUrl
+      const displayText = String(linkText || '').trim() || validUrl
       const linkHtml = `<a href="${validUrl}" target="_blank" rel="noopener noreferrer">${displayText}</a>`
       document.execCommand('insertHTML', false, linkHtml)
     }
@@ -356,13 +365,15 @@ export default function RichTextEditor({
   // Image Dialog submit
   const handleApplyImage = () => {
     restoreSelection()
-    if (!imageUrl.trim()) {
+    const cleanImgUrl = String(imageUrl || '').trim()
+    if (!cleanImgUrl) {
       setShowImageDialog(false)
       return
     }
 
-    const alt = imageAlt.trim() || 'Blog illustration'
-    const imgHtml = `<figure style="margin: 1.5em 0;"><img src="${imageUrl.trim()}" alt="${alt}" style="max-width: 100%; height: auto; border-radius: 8px;" />${imageAlt.trim() ? `<figcaption style="text-align: center; font-size: 13px; color: #64748b; margin-top: 6px;">${alt}</figcaption>` : ''}</figure><p><br></p>`
+    const rawAlt = String(imageAlt || '').trim()
+    const alt = rawAlt || 'Blog illustration'
+    const imgHtml = `<figure style="margin: 1.5em 0;"><img src="${cleanImgUrl}" alt="${alt}" style="max-width: 100%; height: auto; border-radius: 8px;" />${rawAlt ? `<figcaption style="text-align: center; font-size: 13px; color: #64748b; margin-top: 6px;">${alt}</figcaption>` : ''}</figure><p><br></p>`
     document.execCommand('insertHTML', false, imgHtml)
 
     handleContentChange()

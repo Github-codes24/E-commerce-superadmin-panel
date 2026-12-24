@@ -422,8 +422,12 @@
 
 .orders-title-info {
   display: flex;
-  flex-direction: column;
-  gap: 4px;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .orders-detail-invoice-no {
@@ -763,25 +767,56 @@
 /* Status editor style */
 .orders-detail-id-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
+  gap: 16px 24px;
   background-color: #ffffff;
   border: 1px solid var(--border-light);
   border-radius: 16px;
   padding: 20px 24px;
   box-shadow: 0 4px 20px rgba(0, 0, 0, 0.02);
+  max-width: 100%;
+  box-sizing: border-box;
 }
 
 .orders-detail-actions-panel {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 16px;
+  justify-content: flex-end;
+  gap: 10px 14px;
+  flex: 1 1 520px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .orders-action-select-group {
-  display: flex;
+  display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
+  flex-shrink: 0;
+  max-width: 100%;
+}
+
+.orders-payment-meta-group {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  flex-shrink: 1;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.orders-payment-meta-group .payment-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .orders-action-select-group label {
@@ -898,6 +933,9 @@
 }
 
 .orders-refund-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   background-color: #fee2e2;
   border: 1px solid #fca5a5;
   color: #b91c1c;
@@ -906,7 +944,34 @@
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  white-space: nowrap;
+  flex-shrink: 0;
   transition: all 0.2s ease;
+}
+
+.orders-refund-btn span,
+.orders-refund-btn svg {
+  cursor: pointer;
+  user-select: none;
+  pointer-events: none;
+}
+
+@media (max-width: 960px) {
+  .orders-detail-id-row {
+    flex-direction: column;
+    align-items: flex-start;
+    padding: 16px 18px;
+    gap: 14px;
+  }
+
+  .orders-detail-actions-panel {
+    width: 100%;
+    flex: none;
+    justify-content: flex-start;
+    gap: 10px 12px;
+  }
 }
 
 .orders-refund-btn:hover {
@@ -1180,7 +1245,18 @@
   background-color: #fef2f2;
   color: #dc2626;
   cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  white-space: nowrap;
+  flex-shrink: 0;
   transition: all 0.2s ease;
+}
+
+.orders-cancel-btn span,
+.orders-cancel-btn svg {
+  cursor: pointer;
+  user-select: none;
+  pointer-events: none;
 }
 
 .orders-cancel-btn:hover:not(:disabled) {
@@ -2015,9 +2091,21 @@
   font-size: 12.5px;
   font-weight: 600;
   cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  white-space: nowrap;
+  flex-shrink: 0;
   transition: all 0.18s ease;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
   font-family: var(--admin-font, 'Outfit', 'Plus Jakarta Sans', sans-serif);
+}
+
+.orders-download-invoice-btn span,
+.orders-download-invoice-btn svg {
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  pointer-events: none;
 }
 
 .orders-download-invoice-btn:hover {

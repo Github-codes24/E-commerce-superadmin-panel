@@ -380,7 +380,15 @@ function AdminLayout({ onLogout }) {
             <Route path="payments" element={<PaymentMonitoring />} />
             <Route path="payment-monitoring" element={<Navigate to={ADMIN_ROUTES.payments} replace />} />
             <Route path="shopping-guide" element={<ShopnowShoppingGuide />} />
-            <Route path="notifications" element={<Notifications onBack={handleBackFromUtility} />} />
+            <Route
+              path="notifications"
+              element={
+                <Notifications
+                  onBack={handleBackFromUtility}
+                  onNavigate={handleTabClick}
+                />
+              }
+            />
             <Route
               path="profile"
               element={

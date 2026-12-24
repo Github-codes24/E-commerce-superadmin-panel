@@ -20,6 +20,7 @@ import {
   getSuperAdminParentCategories,
   getSuperAdminParentCategorySubcategories,
   getSuperAdminMainCategorySubcategories,
+  getSuperAdminSubcategories,
   createCategory
 } from '../services/superAdminService'
 import { uploadFileToS3 } from '../services/s3Service'
@@ -1682,6 +1683,40 @@ function ProductManagement() {
   const subFetchSeqRef = useRef(0)
   const productEditRequestRef = useRef(0)
   const variantDirtyRef = useRef(false)
+  const [subcategoriesById, setSubcategoriesById] = useState({})
+  const subcategoriesByIdRef = useRef({})
+
+  const resolveProductSubCategoryName = useCallback((product, extraMap = {}) => {
+    if (!product || typeof product !== 'object') return ''
+    const objCandidates = [product.subCategoryId, product.subcategoryId, product.subCategory, product.subcategory]
+    for (const candidate of objCandidates) {
+      if (candidate && typeof candidate === 'object') {
+        const nestedName = String(
+          candidate.name || candidate.subcategoryName || candidate.title || candidate.categoryName || ''
+        ).trim()
+        if (nestedName) return nestedName
+      }
+    }
+    const directName = String(
+      product.subCategoryName || product.subcategoryName || product.subcatName || ''
+    ).trim()
+    if (directName) return directName
+
+    for (const candidate of objCandidates) {
+      const refId = extractRefId(candidate)
+      if (refId) {
+        const mapped = extraMap[refId] || subcategoriesById[refId] || subcategoriesByIdRef.current[refId]
+        if (mapped) return mapped
+      }
+      if (typeof candidate === 'string') {
+        const trimmed = candidate.trim()
+        if (trimmed && !isMongoObjectId(trimmed)) {
+          return trimmed
+        }
+      }
+    }
+    return ''
+  }, [subcategoriesById])
 
   // Helper to get backend base URL for relative image paths
   // Helper to get backend base URL for relative image paths
@@ -1834,11 +1869,16 @@ function ProductManagement() {
       ''
     const resolvedSubCategoryId = extractRefId(product.subCategoryId || product.subcategoryId || product.subCategory || product.subcategory)
     const resolvedSubCategoryName =
-      (typeof product.subCategoryId === 'object' && product.subCategoryId !== null ? product.subCategoryId.name || product.subCategoryId.subcategoryName : '') ||
-      (typeof product.subcategoryId === 'object' && product.subcategoryId !== null ? product.subcategoryId.name || product.subcategoryId.subcategoryName : '') ||
-      (typeof product.subCategory === 'object' && product.subCategory !== null ? product.subCategory.name || product.subCategory.subcategoryName : '') ||
+      (typeof product.subCategoryId === 'object' && product.subCategoryId !== null ? product.subCategoryId.name || product.subCategoryId.subcategoryName || product.subCategoryId.title : '') ||
+      (typeof product.subcategoryId === 'object' && product.subcategoryId !== null ? product.subcategoryId.name || product.subcategoryId.subcategoryName || product.subcategoryId.title : '') ||
+      (typeof product.subCategory === 'object' && product.subCategory !== null ? product.subCategory.name || product.subCategory.subcategoryName || product.subCategory.title : '') ||
+      (typeof product.subcategory === 'object' && product.subcategory !== null ? product.subcategory.name || product.subcategory.subcategoryName || product.subcategory.title : '') ||
       product.subCategoryName ||
       product.subcategoryName ||
+      product.subcatName ||
+      (resolvedSubCategoryId ? subcategoriesByIdRef.current[resolvedSubCategoryId] : '') ||
+      (typeof product.subCategory === 'string' && !isMongoObjectId(product.subCategory.trim()) ? product.subCategory.trim() : '') ||
+      (typeof product.subcategory === 'string' && !isMongoObjectId(product.subcategory.trim()) ? product.subcategory.trim() : '') ||
       ''
     const categoryName =
       categoryObj?.name ||
@@ -2063,18 +2103,53 @@ function ProductManagement() {
     }
   }
 
+  const fetchAllSubcategoriesLookup = useCallback(async () => {
+    try {
+      const firstRes = await getSuperAdminSubcategories({ page: 1, limit: 100 })
+      const firstList = extractTaxonomyList(firstRes, 'subcategories')
+      const pagination = firstRes?.pagination || firstRes?.data?.pagination || firstRes?.message?.pagination
+      const totalPages = Math.max(1, Number(pagination?.totalPages ?? pagination?.pages) || 1)
+      let allSubs = [...firstList]
+      if (totalPages > 1) {
+        const rest = await Promise.allSettled(
+          Array.from({ length: Math.min(totalPages, 25) - 1 }, (_, i) =>
+            getSuperAdminSubcategories({ page: i + 2, limit: Number(pagination?.limit) || 100 })
+          )
+        )
+        rest.forEach((r) => {
+          if (r.status === 'fulfilled') {
+            allSubs.push(...extractTaxonomyList(r.value, 'subcategories'))
+          }
+        })
+      }
+      const nextMap = {}
+      allSubs.forEach((sc) => {
+        if (!sc || typeof sc !== 'object') return
+        const scId = extractRefId(sc)
+        const scName = String(sc.name || sc.subcategoryName || sc.title || '').trim()
+        if (scId && scName) nextMap[scId] = scName
+      })
+      subcategoriesByIdRef.current = nextMap
+      setSubcategoriesById(nextMap)
+    } catch (err) {
+      console.warn('Could not load global subcategories lookup for ProductManagement:', err)
+    }
+  }, [])
+
   // Initial fetch on mount
   useEffect(() => {
     fetchCategories()
+    fetchAllSubcategoriesLookup()
 
     const handleCatsUpdated = () => {
       fetchCategories()
+      fetchAllSubcategoriesLookup()
     }
     window.addEventListener('zyvora_categories_updated', handleCatsUpdated)
     return () => {
       window.removeEventListener('zyvora_categories_updated', handleCatsUpdated)
     }
-  }, [])
+  }, [fetchAllSubcategoriesLookup])
 
 
 
@@ -2334,6 +2409,15 @@ function ProductManagement() {
           ''
         )
         const rawCategorySlug = data.categoryId?.slug || ''
+        const rawParentCategoryId = extractRefId(data.parentCategoryId || data.parentCategory) || product.parentCategoryId || ''
+        const rawParentCategoryName =
+          (typeof data.parentCategoryId === 'object' && data.parentCategoryId !== null ? data.parentCategoryId.name || data.parentCategoryId.categoryName : '') ||
+          (typeof data.parentCategory === 'object' && data.parentCategory !== null ? data.parentCategory.name || data.parentCategory.categoryName : '') ||
+          data.parentCategoryName ||
+          product.parentCategoryName ||
+          ''
+        const rawSubCategoryId = extractRefId(data.subCategoryId || data.subcategoryId || data.subCategory || data.subcategory) || product.subCategoryId || ''
+        const rawSubCategoryName = resolveProductSubCategoryName(data) || product.subCategoryName || ''
 
         const rawVendorName =
           data.vendorId?.storeName ||
@@ -2376,7 +2460,13 @@ function ProductManagement() {
           color: rawColor,
           status: rawStatus,
           category: rawCategory,
+          categoryName: rawCategory,
           categorySlug: rawCategorySlug,
+          parentCategoryId: rawParentCategoryId,
+          parentCategoryName: rawParentCategoryName,
+          subCategoryId: rawSubCategoryId,
+          subCategoryName: rawSubCategoryName,
+          subCategoryIdObj: typeof data.subCategoryId === 'object' ? data.subCategoryId : undefined,
           vendor: rawVendorName,
           vendorEmail: rawVendorEmail,
           vendorPhone: rawVendorPhone,
@@ -3950,6 +4040,8 @@ function ProductManagement() {
         const targetParentCategoryId = String(formData.parentCategoryId || '').trim()
         const targetSubCategoryId = String(formData.subCategoryId || '').trim()
 
+        const createStatusStr = nextStatus === 'active' ? 'ACTIVE' : (nextStatus === 'out-of-stock' ? 'OUT_OF_STOCK' : 'INACTIVE')
+
         // 3. Build comprehensive Multipart FormData (no vendorId needed)
         const fd = new FormData()
         // Name
@@ -3967,6 +4059,8 @@ function ProductManagement() {
         fd.append('stock', String(formData.stock || 0))
         fd.append('quantity', String(formData.stock || 0))
         fd.append('countInStock', String(formData.stock || 0))
+        fd.append('status', createStatusStr)
+        fd.append('isActive', String(Boolean(formData.isActive)))
         // SKU
         if (formData.sku) {
           fd.append('sku', formData.sku.trim())
@@ -4077,7 +4171,7 @@ function ProductManagement() {
           deliveryTime: formData.deliveryTime ? formData.deliveryTime.trim() : undefined,
           image: effectivePrimaryImage,
           images: effectiveImages,
-          status: nextStatus,
+          status: createStatusStr,
           isActive: formData.isActive,
           ...variantPayload,
         }
@@ -4148,6 +4242,31 @@ function ProductManagement() {
               ...(Array.isArray(createdContainer?.variants) ? { variants: createdContainer.variants } : {}),
             }
           : createdContainer
+
+        // Ensure newly added Super Admin active products are active & approved so they are visible on the Customer Panel
+        const createdProdId = createdData?._id || createdData?.id
+        if (isMongoObjectId(String(createdProdId || '')) && formData.isActive) {
+          const returnedStatus = String(createdData?.status || '').trim().toUpperCase()
+          if (createdData?.isActive === false || returnedStatus === 'INACTIVE') {
+            try {
+              await updateProductStatus(createdProdId, createStatusStr)
+              createdData.status = createStatusStr
+              createdData.isActive = true
+            } catch (statusSyncErr) {
+              console.warn('Auto-activate newly created product warning:', statusSyncErr?.message)
+            }
+          }
+          const returnedApproval = String(createdData?.approvalStatus || createdData?.adminApprovalStatus || '').trim().toUpperCase()
+          if (!returnedApproval || returnedApproval === 'PENDING') {
+            try {
+              await approveProduct(createdProdId)
+              createdData.approvalStatus = 'APPROVED'
+            } catch (approveSyncErr) {
+              console.warn('Auto-approve newly created product warning:', approveSyncErr?.message)
+            }
+          }
+        }
+
         let createdNewProduct = formatProductItem(createdData, 0)
 
         if (createdNewProduct) {
@@ -5061,6 +5180,13 @@ function ProductManagement() {
                     Category
                   </span>
                   <span className="product-prop-value">{viewedProduct.categoryId?.name || viewedProduct.category}</span>
+                </div>
+                <div className="product-prop-row">
+                  <span className="product-prop-left">
+                    <LayoutGrid style={{ width: '15px', height: '15px' }} />
+                    Sub-Category
+                  </span>
+                  <span className="product-prop-value">{resolveProductSubCategoryName(viewedProduct) || 'N/A'}</span>
                 </div>
                 <div className="product-prop-row">
                   <span className="product-prop-left">
@@ -7460,6 +7586,7 @@ function ProductManagement() {
                 <th className="col-name">Product Name</th>
                 <th className="col-vendor">Vendor</th>
                 <th className="col-cat">Category</th>
+                <th className="col-subcat">Sub-Category</th>
                 <th className="col-price">Actual Price</th>
                 <th className="col-disc-pct">Discount %</th>
                 <th className="col-disc-price">Discount Price</th>
@@ -7472,7 +7599,7 @@ function ProductManagement() {
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan="13" style={{ textAlign: 'center', padding: '40px', color: '#64748b' }}>
+                  <td colSpan="14" style={{ textAlign: 'center', padding: '40px', color: '#64748b' }}>
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '10px' }}>
                       <RotateCw style={{ width: '18px', height: '18px', animation: 'spin 1s linear infinite' }} />
                       <span>Loading products...</span>
@@ -7534,6 +7661,7 @@ function ProductManagement() {
                     </td>
                     <td className="col-vendor" title={product.vendorName || ''}>{product.vendorName || '—'}</td>
                     <td className="col-cat" title={product.categoryName || ''}>{product.categoryName || '—'}</td>
+                    <td className="col-subcat" title={resolveProductSubCategoryName(product) || ''}>{resolveProductSubCategoryName(product) || '—'}</td>
                     <td className="col-price" style={{ fontWeight: '700', color: 'var(--text-dark, #0f172a)' }}>
                       {pricing.actualPrice !== null ? `₹${pricing.actualPrice.toLocaleString('en-IN')}` : '—'}
                     </td>
@@ -7676,7 +7804,7 @@ function ProductManagement() {
                 })
               ) : (
                 <tr>
-                  <td colSpan="13" style={{ textAlign: 'center', padding: '60px 20px', color: '#64748b' }}>
+                  <td colSpan="14" style={{ textAlign: 'center', padding: '60px 20px', color: '#64748b' }}>
                     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '8px' }}>
                       <Search style={{ width: '42px', height: '42px', color: '#94a3b8', strokeWidth: 1.5, marginBottom: '4px' }} />
                       <div style={{ fontSize: '16px', fontWeight: '700', color: '#1e293b' }}>{fetchError ? 'Products could not be loaded' : 'No products found'}</div>

@@ -1943,8 +1943,8 @@ textarea {
   background-color: var(--bg-hover) !important;
 }
 
-/* Ensure background of avatar placeholders and bulk actions match theme */
-.table-admin-avatar {
+/* Ensure background of image avatars and bulk actions match theme without overriding letter-avatar palettes */
+.table-admin-avatar:not(.admin-avatar-placeholder) {
   background-color: var(--bg-primary) !important;
 }
 

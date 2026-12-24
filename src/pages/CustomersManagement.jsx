@@ -636,6 +636,7 @@ function CustomersManagement({ initialFilter = 'all' }) {
   // Format single customer item from API
   const formatCustomerItem = (customer) => {
     const rawAvatar = customer.avatar || customer.profileImage || customer.image || ''
+    const resolvedStatus = resolveCustomerStatus(customer)
     return {
       ...customer,
       id: customer._id,
@@ -644,8 +645,8 @@ function CustomersManagement({ initialFilter = 'all' }) {
       mobile: customer.mobile || '',
       phone: customer.mobile || '',
       joinedOn: customer.joinedOn || '',
-      status: String(customer.status || '').toLowerCase(),
-      isBlocked: customer.isBlocked === true,
+      status: resolvedStatus,
+      isBlocked: Boolean(customer.isBlocked === true || customer.isBanned === true || resolvedStatus === 'blocked'),
       orders: customer.totalOrders ?? customer.orders ?? 0,
       spent: typeof customer.totalSpent === 'number'
         ? `₹${customer.totalSpent.toLocaleString('en-IN')}`
@@ -1744,8 +1745,8 @@ function CustomersManagement({ initialFilter = 'all' }) {
                 <th>Mobile Number</th>
                 <th>Email</th>
                 <th>Joined On</th>
-                <th>Status</th>
-                <th style={{ width: '190px', textAlign: 'center' }}>Actions</th>
+                <th style={{ width: '130px', textAlign: 'center' }}>Status</th>
+                <th style={{ width: '180px', textAlign: 'center' }}>Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -1796,72 +1797,51 @@ function CustomersManagement({ initialFilter = 'all' }) {
                     <td>{customer.mobile}</td>
                     <td>{customer.email || '—'}</td>
                     <td>{customer.joinedOn || '—'}</td>
-                    <td>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-                        <span
-                          className={`admin-status-badge ${customer.status}`}
-                          style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            padding: '4px 10px',
-                            borderRadius: '20px',
-                            fontSize: '11px',
-                            fontWeight: 700,
-                            backgroundColor: customer.status === 'active' ? '#e8f5e9' : customer.status === 'blocked' ? '#ffebee' : '#fff3e0',
-                            color: customer.status === 'active' ? '#2e7d32' : customer.status === 'blocked' ? '#c62828' : '#b45309',
-                            border: `1px solid ${customer.status === 'active' ? '#c8e6c9' : customer.status === 'blocked' ? '#ffcdd2' : '#fde68a'}`
-                          }}
-                        >
-                          {customer.status === 'active' ? 'Active' : customer.status === 'inactive' ? 'Inactive' : customer.status === 'blocked' ? 'Blocked' : '—'}
-                        </span>
-                        {customer.isBlocked && customer.status !== 'blocked' && (
-                          <span
-                            className="admin-status-badge blocked"
-                            style={{
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              padding: '4px 10px',
-                              borderRadius: '20px',
-                              fontSize: '11px',
-                              fontWeight: 700,
-                              backgroundColor: '#ffebee',
-                              color: '#c62828',
-                              border: '1px solid #ffcdd2'
-                            }}
-                          >
-                            Blocked
+                    <td className="customer-status-cell">
+                      {(() => {
+                        const effectiveStatus = resolveCustomerStatus(customer)
+                        const statusLabel = effectiveStatus === 'active'
+                          ? 'Active'
+                          : effectiveStatus === 'blocked'
+                            ? 'Blocked'
+                            : effectiveStatus === 'inactive'
+                              ? 'Inactive'
+                              : '—'
+                        return (
+                          <span className={`admin-status-badge customer-table-status-badge ${effectiveStatus}`}>
+                            {statusLabel}
                           </span>
-                        )}
-                      </div>
+                        )
+                      })()}
                     </td>
                     <td style={{ textAlign: 'center' }}>
                       <div className="action-icon-group">
-                        <button
-                          className={`btn-action-icon ${customer.status === 'active' ? 'ban-active' : 'ban-inactive'}`}
-                          title={customer.status === 'active' ? 'Deactivate Customer' : 'Activate Customer'}
-                          aria-label={customer.status === 'active' ? 'Deactivate Customer' : 'Activate Customer'}
-                          onClick={() => handleUpdateCustomerStatus(customer, customer.status === 'active' ? 'inactive' : 'active')}
-                          disabled={statusUpdatingId === (customer._id || customer.id)}
-                          style={{ opacity: statusUpdatingId === (customer._id || customer.id) ? 0.6 : 1 }}
-                        >
-                          {statusUpdatingId === (customer._id || customer.id) ? (
-                            <RotateCw style={{ width: '16px', height: '16px', animation: 'spin 1s linear infinite' }} />
-                          ) : (
-                            <ShieldAlert style={{ width: '16px', height: '16px' }} />
-                          )}
-                        </button>
+                        {(() => {
+                          const targetId = customer._id || customer.id
+                          const isActive = customer.status === 'active'
+                          const isUpdating = statusUpdatingId === targetId
+                          return (
+                            <button
+                              type="button"
+                              role="switch"
+                              aria-checked={isActive}
+                              className={`customer-status-toggle-btn ${isActive ? 'is-active' : 'is-inactive'}`}
+                              title={isActive ? 'Deactivate Customer' : 'Activate Customer'}
+                              aria-label={isActive ? `Deactivate ${customer.fullName || 'customer'}` : `Activate ${customer.fullName || 'customer'}`}
+                              onClick={() => handleUpdateCustomerStatus(customer, isActive ? 'inactive' : 'active')}
+                              disabled={isUpdating}
+                            >
+                              <span className="customer-toggle-track" aria-hidden="true">
+                                <span className="customer-toggle-thumb">
+                                  {isUpdating && (
+                                    <RotateCw style={{ width: '10px', height: '10px', animation: 'spin 1s linear infinite' }} />
+                                  )}
+                                </span>
+                              </span>
+                            </button>
+                          )
+                        })()}
 
-                        <button
-                          className={`btn-action-icon ${customer.isBlocked ? 'ban-blocked' : 'ban-active'}`}
-                          title={customer.isBlocked ? 'Unblock Customer' : 'Block Customer'}
-                          aria-label={customer.isBlocked ? 'Unblock Customer' : 'Block Customer'}
-                          onClick={() => handleToggleBan(customer)}
-                          disabled={statusUpdatingId === (customer._id || customer.id)}
-                          style={{ opacity: statusUpdatingId === (customer._id || customer.id) ? 0.6 : 1 }}
-                        >
-                          <ShieldAlert style={{ width: '16px', height: '16px' }} />
-                        </button>
-                        
                         {/* View Details Profile Link */}
                         <button 
                           className="btn-action-icon view-details"

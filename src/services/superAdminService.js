@@ -751,9 +751,125 @@ export const getVendorById = async (id, secondaryId = null) => {
 };
 
 // 28. Update Vendor (PUT /api/superadmin/vendors/:id)
-export const updateVendor = async (id, data) => {
-  const response = await api.put(`/superadmin/vendors/${id}`, data);
-  return response.data;
+const cleanVendorFieldValue = (value) => {
+  if (value === null || value === undefined) return undefined;
+  const trimmed = String(value).trim();
+  if (!trimmed) return undefined;
+  const upper = trimmed.toUpperCase();
+  if (upper === 'N/A' || upper === 'NA' || upper === 'NULL' || upper === 'UNDEFINED') {
+    return undefined;
+  }
+  return trimmed;
+};
+
+export const sanitizeVendorUpdatePayload = (data = {}, { coreOnly = false } = {}) => {
+  if (typeof FormData !== 'undefined' && data instanceof FormData) {
+    return data;
+  }
+
+  const rawAvatar = cleanVendorFieldValue(data.avatar ?? data.image ?? data.logo ?? data.profileImage);
+  const cleanAvatar =
+    rawAvatar && !rawAvatar.startsWith('data:') && !rawAvatar.startsWith('blob:')
+      ? rawAvatar
+      : undefined;
+
+  const rawEmail = cleanVendorFieldValue(data.email);
+  const rawGst = cleanVendorFieldValue(data.gstNumber ?? data.gst);
+  const rawPan = cleanVendorFieldValue(data.panNumber ?? data.pan);
+  const rawGender = cleanVendorFieldValue(data.gender);
+  const rawPassword = typeof data.password === 'string' && data.password.trim()
+    ? data.password.trim()
+    : undefined;
+
+  const candidates = {
+    fullName: cleanVendorFieldValue(data.fullName ?? data.name),
+    mobile: cleanVendorFieldValue(data.mobile ?? data.phone),
+    email: rawEmail ? rawEmail.toLowerCase() : undefined,
+    storeName: cleanVendorFieldValue(data.storeName ?? data.shopName),
+    businessType: cleanVendorFieldValue(data.businessType ?? data.bizType),
+    gstNumber: rawGst ? rawGst.toUpperCase() : undefined,
+    panNumber: rawPan ? rawPan.toUpperCase() : undefined,
+    businessAddress: cleanVendorFieldValue(data.businessAddress ?? data.address),
+    avatar: cleanAvatar,
+    password: rawPassword,
+    ...(!coreOnly
+      ? {
+          dateOfBirth: cleanVendorFieldValue(data.dateOfBirth ?? data.dob),
+          gender: rawGender ? rawGender.toUpperCase() : undefined,
+          country: cleanVendorFieldValue(data.country),
+          city: cleanVendorFieldValue(data.city),
+          pincode: cleanVendorFieldValue(data.pincode),
+        }
+      : {}),
+  };
+
+  return Object.fromEntries(
+    Object.entries(candidates).filter(([, val]) => val !== undefined)
+  );
+};
+
+const isStrictOrUnknownKeyVendorError = (err) => {
+  const status = err?.response?.status;
+  if (status !== 400) return false;
+  const rawData = err?.response?.data;
+  const listText = Array.isArray(rawData?.data)
+    ? rawData.data.map((item) => `${item?.field || ''} ${item?.message || ''}`).join(' ')
+    : '';
+  const msg = `${rawData?.message || ''} ${rawData?.error || ''} ${listText}`.toLowerCase();
+  return (
+    msg.includes('unrecognized key') ||
+    msg.includes('unknown') ||
+    msg.includes('not allowed') ||
+    msg.includes('unexpected')
+  );
+};
+
+const isVendorIdLookupError = (err) => {
+  const status = err?.response?.status;
+  if (status === 404) return true;
+  if (status !== 400) return false;
+  const msg = String(err?.response?.data?.message || err?.response?.data?.error || '').toLowerCase();
+  return (
+    msg.includes('vendor not found') ||
+    msg.includes('user not found') ||
+    msg.includes('invalid vendor id') ||
+    msg.includes('invalid user id') ||
+    msg.includes('invalid id') ||
+    msg.includes('cast to objectid')
+  );
+};
+
+export const updateVendor = async (id, data, secondaryId = null) => {
+  const cleanId = String(id || '').trim();
+  const cleanSecondary = secondaryId ? String(secondaryId).trim() : null;
+  const fullPayload = sanitizeVendorUpdatePayload(data, { coreOnly: false });
+  const corePayload = sanitizeVendorUpdatePayload(data, { coreOnly: true });
+
+  const executePut = async (targetId) => {
+    try {
+      const response = await api.put(`/superadmin/vendors/${encodeURIComponent(targetId)}`, fullPayload);
+      return response.data;
+    } catch (err) {
+      if (
+        !(fullPayload instanceof FormData) &&
+        Object.keys(corePayload).length < Object.keys(fullPayload).length &&
+        isStrictOrUnknownKeyVendorError(err)
+      ) {
+        const retryRes = await api.put(`/superadmin/vendors/${encodeURIComponent(targetId)}`, corePayload);
+        return retryRes.data;
+      }
+      throw err;
+    }
+  };
+
+  try {
+    return await executePut(cleanId);
+  } catch (err1) {
+    if (cleanSecondary && cleanSecondary !== cleanId && isVendorIdLookupError(err1)) {
+      return await executePut(cleanSecondary);
+    }
+    throw err1;
+  }
 };
 
 // 28b. Register Vendor (POST /api/vendors/register)
@@ -979,14 +1095,18 @@ export const deleteVendor = async (id, secondaryId = null) => {
 
 // 33. Get All Categories (GET /api/superadmin/categories with fallbacks)
 export const getAllCategories = async (params = {}) => {
-  const routes = ['/superadmin/categories', '/categories', '/super-admin/categories'];
+  const cleanParams = Object.fromEntries(
+    Object.entries(params || {}).filter(([, value]) => value !== undefined && value !== null && value !== '')
+  );
+  const routes = ['/superadmin/categories', '/super-admin/categories', '/admin/categories', '/categories'];
   let lastErr = null;
   for (const route of routes) {
     try {
-      const response = await api.get(route, { params });
+      const response = await api.get(route, { params: cleanParams });
       return response.data;
     } catch (err) {
-      if (err?.response?.status === 404) {
+      const status = err?.response?.status;
+      if (status === 404 || status === 405) {
         lastErr = err;
         continue;
       }
@@ -1495,25 +1615,15 @@ export const getOrdersByVendor = async (vendorId, vendorMeta = {}, params = {}) 
 // 44b. Get Products By Vendor
 export const getProductsByVendor = async (vendorId, vendorMeta = {}, params = {}) => {
   const cleanId = String(vendorId || '').trim();
+  const { preloadedProducts, ...queryParams } = params || {};
 
-  // 1. Try dedicated vendor products endpoint if valid
-  if (cleanId && cleanId.length === 24) {
-    try {
-      const response = await api.get(`/superadmin/products/vendor/${cleanId}`, { params });
-      const body = response?.data;
-      const prods = body?.data?.products || body?.products || (Array.isArray(body?.data) ? body.data : null) || (Array.isArray(body) ? body : null);
-      if (Array.isArray(prods)) {
-        return { success: true, data: { products: prods }, products: prods, total: prods.length };
-      }
-    } catch {
-      // Proceed to fallback
-    }
-  }
-
-  // 2. Fallback: Query all products and filter by vendor
+  // Query all products (or reuse preloaded list) and filter by vendor without hitting non-existent /vendor/:id endpoint
   try {
-    const prodRes = await getAllProducts({ limit: 1000, ...params });
-    const prodList = prodRes?.data?.products || prodRes?.products || prodRes?.data || [];
+    let prodList = Array.isArray(preloadedProducts) ? preloadedProducts : null;
+    if (!prodList) {
+      const prodRes = await getAllProducts({ page: 1, limit: 1000, ...queryParams });
+      prodList = prodRes?.data?.products || prodRes?.products || (Array.isArray(prodRes?.data) ? prodRes.data : []);
+    }
     if (Array.isArray(prodList)) {
       const targetId = cleanId.toLowerCase();
       const targetNames = [
@@ -1551,14 +1661,46 @@ export const getProductsByVendor = async (vendorId, vendorMeta = {}, params = {}
 
 // 45. Get All Commissions (GET /api/super-admin/commissions)
 export const getAllCommissions = async (params = {}) => {
-  const response = await api.get('/super-admin/commissions', { params });
-  return response.data;
+  const cleanParams = Object.fromEntries(
+    Object.entries(params || {}).filter(([, value]) => value !== undefined && value !== null && value !== '')
+  );
+  const routes = ['/super-admin/commissions', '/superadmin/commissions', '/commissions'];
+  let lastErr = null;
+  for (const route of routes) {
+    try {
+      const response = await api.get(route, { params: cleanParams });
+      return response.data;
+    } catch (err) {
+      const status = err?.response?.status;
+      if (status === 404 || status === 405) {
+        lastErr = err;
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastErr || new Error('Commissions endpoint not found');
 };
 
 // 46. Get Commission By ID (GET /api/super-admin/commissions/:id)
 export const getCommissionById = async (id) => {
-  const response = await api.get(`/super-admin/commissions/${id}`);
-  return response.data;
+  const cleanId = encodeURIComponent(String(id || '').trim());
+  const routes = [`/super-admin/commissions/${cleanId}`, `/superadmin/commissions/${cleanId}`, `/commissions/${cleanId}`];
+  let lastErr = null;
+  for (const route of routes) {
+    try {
+      const response = await api.get(route);
+      return response.data;
+    } catch (err) {
+      const status = err?.response?.status;
+      if (status === 404 || status === 405) {
+        lastErr = err;
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastErr || new Error('Commission detail endpoint not found');
 };
 
 // 47. Create Commission (POST /api/super-admin/commissions)
@@ -1805,62 +1947,29 @@ export const getAllOffersCoupons = async (params = {}) => {
 
 export const getOffersCoupons = getAllOffersCoupons;
 
-// Global persistent cross-device cloud sync for vendor approval and rejection
+const VENDOR_SYNC_STORAGE_KEY = 'zyvora_vendor_sync_cache';
+
+// Vendor approvals and status now persist directly via /superadmin/vendors endpoints.
+// Keep local cache helpers without posting synthetic OFFER payloads to /super-admin/offers-coupons/*.
 export const getCloudVendorSync = async () => {
   try {
-    const res = await api.get('/super-admin/offers-coupons/get-all');
-    const offers = res.data?.data?.offers || res.data?.offers || (Array.isArray(res.data?.data) ? res.data.data : (Array.isArray(res.data) ? res.data : []));
-    const syncDoc = offers.find(o => o && (o.title === VENDOR_SYNC_TITLE || o.offerName === VENDOR_SYNC_TITLE));
-    if (syncDoc && syncDoc.description) {
-      try {
-        const parsed = JSON.parse(syncDoc.description);
-        return { id: syncDoc._id, overrides: parsed || {} };
-      } catch {
-        return { id: syncDoc._id, overrides: {} };
-      }
-    }
-    return { id: syncDoc?._id || null, overrides: {} };
-  } catch (e) {
-    console.warn('getCloudVendorSync note:', e?.message);
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(VENDOR_SYNC_STORAGE_KEY) : null;
+    const parsed = raw ? JSON.parse(raw) : {};
+    return { id: null, overrides: parsed && typeof parsed === 'object' ? parsed : {} };
+  } catch {
     return { id: null, overrides: {} };
   }
 };
 
-export const saveCloudVendorSync = async (syncId, overrides) => {
+export const saveCloudVendorSync = async (_syncId, overrides = {}) => {
   try {
-    const todayStr = new Date().toISOString().split('T')[0];
-    const defaultEndStr = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
-    const payload = {
-      type: 'OFFER',
-      title: VENDOR_SYNC_TITLE,
-      offerName: VENDOR_SYNC_TITLE,
-      name: VENDOR_SYNC_TITLE,
-      discount: 1,
-      value: '1%',
-      location: 'System',
-      description: JSON.stringify(overrides),
-      startDate: todayStr,
-      endDate: defaultEndStr,
-      status: 'Inactive',
-    };
-
-    if (syncId) {
-      try {
-        const res = await api.put(`/super-admin/offers-coupons/update/${syncId}`, payload);
-        return res.data;
-      } catch (putErr) {
-        console.warn('PUT with syncId failed, checking existing doc:', putErr?.message);
-      }
+    const cleanOverrides = overrides && typeof overrides === 'object' ? overrides : {};
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(VENDOR_SYNC_STORAGE_KEY, JSON.stringify(cleanOverrides));
     }
-    const existing = await getCloudVendorSync();
-    if (existing.id) {
-      const res = await api.put(`/super-admin/offers-coupons/update/${existing.id}`, payload);
-      return res.data;
-    }
-    const res = await api.post('/super-admin/offers-coupons/create', payload);
-    return res.data;
-  } catch (e) {
-    console.warn('saveCloudVendorSync note:', e?.message);
+    return { success: true, overrides: cleanOverrides };
+  } catch {
+    return { success: false, overrides: {} };
   }
 };
 
@@ -2335,12 +2444,20 @@ const ensureBlobOrFile = (val, filename = 'coverImage.jpg') => {
  * Extracts from direct coverImage, HTML content (comment/img), seoDescription, or localStorage
  */
 export const extractBlogCoverImage = (blog) => {
-  if (!blog) return '';
-  // 1. Direct coverImage property if it's a valid remote URL or data URL
-  if (typeof blog.coverImage === 'string' && blog.coverImage.trim() !== '') {
-    const trimmed = blog.coverImage.trim();
-    if (trimmed.startsWith('http://') || trimmed.startsWith('https://') || trimmed.startsWith('data:')) {
-      return trimmed;
+  if (!blog || typeof blog !== 'object') return '';
+  // 1. Direct coverImage/image property (string or object { url, secure_url })
+  const directCandidates = [
+    blog.coverImage,
+    blog.image,
+    blog.thumbnail,
+    blog.banner,
+  ];
+  for (const candidate of directCandidates) {
+    const urlStr = typeof candidate === 'string'
+      ? candidate.trim()
+      : (candidate && typeof candidate === 'object' ? String(candidate.url || candidate.secure_url || candidate.imageUrl || '').trim() : '');
+    if (urlStr && (urlStr.startsWith('http://') || urlStr.startsWith('https://') || urlStr.startsWith('data:'))) {
+      return urlStr;
     }
   }
   // 2. Extract from content (embedded comment <!--coverImage:...-->, data attribute, or img src)
@@ -2421,32 +2538,33 @@ export const createBlog = async (blogData) => {
     }
   }
 
-  const rawStatus = (blogData.status || 'DRAFT').toUpperCase();
+  const rawStatus = String(blogData?.status || 'DRAFT').trim().toUpperCase();
   const initialStatus = rawStatus === 'PUBLISHED' ? 'PUBLISHED' : 'DRAFT';
 
   // Embed coverImageUrl into content so it is permanently stored in MongoDB
-  let finalContent = (blogData.content || '').trim();
+  let finalContent = String(blogData?.content || '').trim();
   if (coverImageUrl) {
-    const coverMarker = `<!--coverImage:${coverImageUrl}-->\n<div class="blog-lead-cover-wrap" data-cover-image="${coverImageUrl}"><img src="${coverImageUrl}" alt="${blogData.title || 'Blog'}" class="blog-lead-cover-img" /></div>\n`;
+    const safeAlt = String(blogData?.title || 'Blog').replace(/"/g, '&quot;');
+    const coverMarker = `<!--coverImage:${coverImageUrl}-->\n<div class="blog-lead-cover-wrap" data-cover-image="${coverImageUrl}"><img src="${coverImageUrl}" alt="${safeAlt}" class="blog-lead-cover-img" /></div>\n`;
     if (!finalContent.includes(coverImageUrl)) {
       finalContent = `${coverMarker}${finalContent}`;
     }
   }
 
-  let finalSeoDesc = (blogData.seoDescription || shortDesc || '').trim();
+  let finalSeoDesc = String(blogData?.seoDescription || shortDesc || '').trim();
   if (coverImageUrl && !finalSeoDesc.includes('<!--coverImage:')) {
     finalSeoDesc = `${finalSeoDesc} <!--coverImage:${coverImageUrl}-->`;
   }
 
   const jsonPayload = {
-    title: (blogData.title || '').trim(),
-    shortDescription: shortDesc.trim(),
+    title: String(blogData?.title || '').trim(),
+    shortDescription: String(shortDesc || '').trim(),
     content: finalContent,
-    category: (blogData.category || 'Health').trim(),
+    category: String(blogData?.category || 'Health').trim(),
     tags: tagsArray,
-    author: (blogData.author || 'Super Admin').trim(),
+    author: String(blogData?.author || 'Super Admin').trim(),
     status: initialStatus,
-    seoTitle: (blogData.seoTitle || blogData.title || '').trim(),
+    seoTitle: String(blogData?.seoTitle || blogData?.title || '').trim(),
     seoDescription: finalSeoDesc,
     coverImage: coverImageUrl || ''
   };
@@ -2564,9 +2682,15 @@ export const getAllBlogs = async (pageOrParams = 1, limit = 10) => {
     try {
       const response = await api.get(endpoint, { params });
       if (response?.data) {
-        const blogs = response.data?.data?.blogs || response.data?.blogs || [];
+        const blogs =
+          response.data?.data?.blogs ||
+          response.data?.blogs ||
+          response.data?.data?.items ||
+          response.data?.items ||
+          (Array.isArray(response.data?.data) ? response.data.data : (Array.isArray(response.data) ? response.data : []));
         if (Array.isArray(blogs)) {
           blogs.forEach(b => {
+            if (!b || typeof b !== 'object') return;
             const ext = extractBlogCoverImage(b);
             if (ext) b.coverImage = ext;
           });
@@ -2604,7 +2728,11 @@ export const getBlogById = async (id) => {
     try {
       const response = await api.get(endpoint);
       if (response?.data) {
-        const blogObj = response.data?.data || response.data?.blog || response.data;
+        const blogObj =
+          response.data?.data?.blog ||
+          response.data?.blog ||
+          response.data?.data ||
+          response.data;
         if (blogObj && typeof blogObj === 'object') {
           const ext = extractBlogCoverImage(blogObj);
           if (ext) blogObj.coverImage = ext;
@@ -2633,13 +2761,29 @@ export const updateBlog = async (id, blogData) => {
   const cleanId = String(id || '').trim();
   if (!cleanId) throw new Error('Blog ID is required for update');
 
+  const safeBlogData = blogData instanceof FormData ? {} : (blogData && typeof blogData === 'object' ? { ...blogData } : {});
   let coverImageUrl = '';
-  const fileCandidate = blogData.coverImage || blogData.coverFile || blogData.file;
+  const fileCandidate = safeBlogData.coverImage || safeBlogData.coverFile || safeBlogData.file;
+  const hasUploadableBinary =
+    (typeof File !== 'undefined' && fileCandidate instanceof File) ||
+    (typeof Blob !== 'undefined' && fileCandidate instanceof Blob);
 
   if (fileCandidate) {
-    if (typeof fileCandidate === 'string' && (fileCandidate.startsWith('http://') || fileCandidate.startsWith('https://'))) {
-      coverImageUrl = fileCandidate.trim();
-    } else {
+    if (typeof fileCandidate === 'string') {
+      const trimmedCover = fileCandidate.trim();
+      if (trimmedCover.startsWith('http://') || trimmedCover.startsWith('https://')) {
+        coverImageUrl = trimmedCover;
+      } else if (trimmedCover.startsWith('data:')) {
+        try {
+          const s3Res = await uploadToS3(trimmedCover, 'blogs');
+          if (s3Res?.url) {
+            coverImageUrl = s3Res.url;
+          }
+        } catch (s3Err) {
+          console.warn('Direct S3 upload note on blog update:', s3Err?.message || s3Err);
+        }
+      }
+    } else if (hasUploadableBinary) {
       try {
         const s3Res = await uploadToS3(fileCandidate, 'blogs');
         if (s3Res?.url) {
@@ -2651,7 +2795,9 @@ export const updateBlog = async (id, blogData) => {
     }
   }
 
-  const plainBlogData = blogData instanceof FormData ? {} : { ...blogData };
+  const plainBlogData = { ...safeBlogData };
+  delete plainBlogData.coverFile;
+  delete plainBlogData.file;
 
   // Strip any previous embedded coverImage markers before applying the latest cover image
   if (typeof plainBlogData.content === 'string') {
@@ -2668,29 +2814,65 @@ export const updateBlog = async (id, blogData) => {
 
   // Embed coverImageUrl into content if available
   if (coverImageUrl && plainBlogData.content) {
-    const coverMarker = `<!--coverImage:${coverImageUrl}-->\n<div class="blog-lead-cover-wrap" data-cover-image="${coverImageUrl}"><img src="${coverImageUrl}" alt="${plainBlogData.title || 'Blog'}" class="blog-lead-cover-img" /></div>\n`;
+    const safeAlt = String(plainBlogData.title || 'Blog').replace(/"/g, '&quot;');
+    const coverMarker = `<!--coverImage:${coverImageUrl}-->\n<div class="blog-lead-cover-wrap" data-cover-image="${coverImageUrl}"><img src="${coverImageUrl}" alt="${safeAlt}" class="blog-lead-cover-img" /></div>\n`;
     plainBlogData.content = `${coverMarker}${plainBlogData.content}`;
   }
 
   if (coverImageUrl) {
-    const finalSeoDesc = (plainBlogData.seoDescription || plainBlogData.shortDescription || '').trim();
+    const finalSeoDesc = String(plainBlogData.seoDescription || plainBlogData.shortDescription || '').trim();
     plainBlogData.seoDescription = `${finalSeoDesc} <!--coverImage:${coverImageUrl}-->`.trim();
     plainBlogData.coverImage = coverImageUrl;
-  } else if (plainBlogData.coverImage === '') {
-    try {
-      if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
-        const mapRaw = localStorage.getItem('shopnow4u_blog_images');
-        if (mapRaw) {
-          const imgMap = JSON.parse(mapRaw);
-          delete imgMap[cleanId];
-          if (plainBlogData.title) delete imgMap[String(plainBlogData.title).toLowerCase()];
-          localStorage.setItem('shopnow4u_blog_images', JSON.stringify(imgMap));
+  } else if (typeof plainBlogData.coverImage === 'string') {
+    const trimmedRawCover = plainBlogData.coverImage.trim();
+    if (trimmedRawCover === '') {
+      plainBlogData.coverImage = '';
+      try {
+        if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
+          const mapRaw = localStorage.getItem('shopnow4u_blog_images');
+          if (mapRaw) {
+            const imgMap = JSON.parse(mapRaw);
+            delete imgMap[cleanId];
+            if (plainBlogData.title) delete imgMap[String(plainBlogData.title).toLowerCase()];
+            localStorage.setItem('shopnow4u_blog_images', JSON.stringify(imgMap));
+          }
         }
-      }
-    } catch (_) {}
+      } catch (_) {}
+    } else if (trimmedRawCover.startsWith('data:') || trimmedRawCover.startsWith('blob:')) {
+      delete plainBlogData.coverImage;
+    } else {
+      plainBlogData.coverImage = trimmedRawCover;
+    }
+  } else {
+    // Never serialize a File/Blob object as `{}` in JSON
+    delete plainBlogData.coverImage;
   }
 
-  const payload = plainBlogData;
+  const normalizedStatus = String(plainBlogData.status || '').trim().toUpperCase();
+  if (normalizedStatus === 'PUBLISHED' || normalizedStatus === 'DRAFT') {
+    plainBlogData.status = normalizedStatus;
+  } else if (!normalizedStatus) {
+    delete plainBlogData.status;
+  }
+
+  const corePayload = {
+    title: String(plainBlogData.title || '').trim(),
+    shortDescription: String(plainBlogData.shortDescription || '').trim(),
+    content: typeof plainBlogData.content === 'string' ? plainBlogData.content : '',
+    category: String(plainBlogData.category || 'Health').trim(),
+    tags: Array.isArray(plainBlogData.tags) ? plainBlogData.tags : [],
+    author: String(plainBlogData.author || 'Admin').trim(),
+    status: plainBlogData.status || 'DRAFT',
+    seoTitle: String(plainBlogData.seoTitle || plainBlogData.title || '').trim(),
+    seoDescription: String(plainBlogData.seoDescription || '').trim(),
+    ...(plainBlogData.coverImage !== undefined ? { coverImage: plainBlogData.coverImage } : {})
+  };
+
+  const payloadCandidates = [plainBlogData];
+  if (plainBlogData.readTime !== undefined || plainBlogData.featured !== undefined) {
+    payloadCandidates.push(corePayload);
+  }
+
   const headers = { 'Content-Type': 'application/json' };
 
   // Primary method is PUT as specified in the contract
@@ -2704,36 +2886,84 @@ export const updateBlog = async (id, blogData) => {
 
   let lastError = null;
   let updateResult = null;
-  for (const ep of endpoints) {
-    try {
-      const response = await api[ep.method](ep.url, payload, { headers });
-      if (response?.data) {
-        updateResult = response.data;
-        break;
-      }
-    } catch (err) {
-      lastError = err;
-      const status = err.response?.status;
-      if (status !== 404 && status !== 405) {
-        throw err;
+  let resolvedEndpoint = null;
+
+  for (const candidatePayload of payloadCandidates) {
+    if (updateResult) break;
+    const targets = resolvedEndpoint ? [resolvedEndpoint] : endpoints;
+    for (const ep of targets) {
+      try {
+        const response = await api[ep.method](ep.url, candidatePayload, { headers });
+        if (response?.data) {
+          updateResult = response.data;
+          break;
+        }
+      } catch (err) {
+        lastError = err;
+        const status = err.response?.status;
+        if (status !== 404 && status !== 405) {
+          resolvedEndpoint = ep;
+          break;
+        }
       }
     }
   }
 
+  // Fallback to multipart FormData if a binary cover file could not be uploaded to S3 or JSON was rejected
+  if (!updateResult && (hasUploadableBinary || blogData instanceof FormData || lastError?.response?.status === 400 || lastError?.response?.status === 415)) {
+    const fd = blogData instanceof FormData ? blogData : new FormData();
+    if (!(blogData instanceof FormData)) {
+      Object.entries(corePayload).forEach(([k, v]) => {
+        if (v === undefined || v === null) return;
+        if (k === 'tags' && Array.isArray(v)) fd.append(k, JSON.stringify(v));
+        else fd.append(k, v);
+      });
+      if (hasUploadableBinary) {
+        fd.delete('coverImage');
+        fd.append('coverImage', fileCandidate);
+      }
+    }
+
+    const targets = resolvedEndpoint ? [resolvedEndpoint] : endpoints;
+    for (const ep of targets) {
+      try {
+        const response = await api[ep.method](ep.url, fd);
+        if (response?.data) {
+          updateResult = response.data;
+          break;
+        }
+      } catch (err) {
+        lastError = err;
+        const status = err.response?.status;
+        if (status !== 404 && status !== 405) {
+          break;
+        }
+      }
+    }
+  }
+
+  if (!updateResult) {
+    throw lastError || new Error('Failed to update blog guide');
+  }
+
   // Auto-sync status if status was provided in blogData
-  if (blogData.status && (blogData.status === 'PUBLISHED' || blogData.status === 'DRAFT')) {
+  const targetStatus = String(safeBlogData.status || '').trim().toUpperCase();
+  if (targetStatus === 'PUBLISHED' || targetStatus === 'DRAFT') {
     try {
-      await api.patch(`/super-admin/blogs/${cleanId}/status`, { status: blogData.status });
+      await api.patch(`/super-admin/blogs/${cleanId}/status`, { status: targetStatus });
     } catch (statusErr) {
       console.warn('Status patch note on updateBlog:', statusErr?.message);
     }
   }
 
-  if (updateResult?.data) {
+  const updatedRecord = updateResult?.data?.blog || updateResult?.data || updateResult?.blog || null;
+  if (updatedRecord && typeof updatedRecord === 'object') {
     if (coverImageUrl) {
-      updateResult.data.coverImage = coverImageUrl;
+      updatedRecord.coverImage = coverImageUrl;
+    } else if (plainBlogData.coverImage === '') {
+      updatedRecord.coverImage = '';
     } else {
-      updateResult.data.coverImage = extractBlogCoverImage(updateResult.data);
+      updatedRecord.coverImage = extractBlogCoverImage(updatedRecord);
     }
 
     try {
@@ -2741,15 +2971,14 @@ export const updateBlog = async (id, blogData) => {
         const mapRaw = localStorage.getItem('shopnow4u_blog_images') || '{}';
         const imgMap = JSON.parse(mapRaw);
         imgMap[cleanId] = coverImageUrl;
-        if (updateResult.data.slug) imgMap[String(updateResult.data.slug).toLowerCase()] = coverImageUrl;
-        if (updateResult.data.title) imgMap[String(updateResult.data.title).toLowerCase()] = coverImageUrl;
+        if (updatedRecord.slug) imgMap[String(updatedRecord.slug).toLowerCase()] = coverImageUrl;
+        if (updatedRecord.title) imgMap[String(updatedRecord.title).toLowerCase()] = coverImageUrl;
         localStorage.setItem('shopnow4u_blog_images', JSON.stringify(imgMap));
         window.dispatchEvent(new Event('storage'));
       }
     } catch (_) {}
   }
 
-  if (!updateResult) throw lastError;
   return updateResult;
 };
 
